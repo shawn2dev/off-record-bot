@@ -260,7 +260,7 @@ export class XpEconomy {
     );
   }
 
-  shop(actor, input) {
+  async shop(actor, input) {
     if (input.manage) this.allowed(actor, 'shop.manage');
     let afterSort = -1000001;
     let afterId = 0;
@@ -292,12 +292,11 @@ export class XpEconomy {
         afterSort,
         afterId,
       );
+    const roles = rows.length ? await this.discord.roles({ cached: true }) : [];
+    this.assertAvailable();
+    const roleNames = new Map(roles.map((role) => [role.id, role.name]));
     const items = rows.map((row) => {
-      const purchased = this.db
-        .prepare(
-          'SELECT 1 FROM xp_entitlements WHERE guild_id = ? AND user_id = ? AND role_id = ?',
-        )
-        .get(this.guildId, actor.userId, row.role_id);
+      const owned = actor.roleIds.includes(row.role_id);
       const pending = this.db
         .prepare(
           "SELECT 1 FROM xp_orders WHERE guild_id = ? AND user_id = ? AND role_id = ? AND state IN ('pending','processing','review') LIMIT 1",
@@ -305,8 +304,9 @@ export class XpEconomy {
         .get(this.guildId, actor.userId, row.role_id);
       return {
         ...productShape(row),
-        purchased: Boolean(purchased),
-        owned: actor.roleIds.includes(row.role_id),
+        roleName: roleNames.get(row.role_id) ?? null,
+        purchased: owned,
+        owned,
         pending: Boolean(pending),
       };
     });
@@ -487,14 +487,6 @@ export class XpEconomy {
       if (row.version !== input.version) fail('PRODUCT_CONFLICT');
       this.assertSafeRole(row.role_id, roles);
       if (actor.roleIds.includes(row.role_id)) fail('ROLE_OWNED');
-      if (
-        this.db
-          .prepare(
-            'SELECT 1 FROM xp_entitlements WHERE guild_id = ? AND user_id = ? AND role_id = ?',
-          )
-          .get(this.guildId, actor.userId, row.role_id)
-      )
-        fail('ALREADY_PURCHASED');
       if (
         this.db
           .prepare(

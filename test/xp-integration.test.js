@@ -131,6 +131,64 @@ describe('Dashboard and bot shared-service integration', () => {
     );
   }
 
+  it('uses current role ownership for API purchase completion and allows a new keyed purchase after role loss', async () => {
+    await economy.execute('xp.adjust', XP_OWNER_ID, {
+      userId: USER,
+      amount: 1000,
+      operation: 'add',
+      reason: '상점 검증',
+      key: 'shop-credit',
+    });
+    const { product } = await call(XP_OWNER_ID, '/api/products', {
+      version: 0,
+      key: randomUUID(),
+      product: {
+        title: '역할 상품',
+        description: '검증',
+        roleId: PRODUCT_ROLE,
+        priceXp: 100,
+        enabled: true,
+        sortOrder: 0,
+      },
+    });
+    const first = {
+      productId: product.id,
+      version: product.version,
+      key: randomUUID(),
+    };
+    const order = await call(USER, '/api/purchases', first);
+    expect((await call(USER, '/api/shop')).items[0]).to.include({
+      roleName: '서버 역할',
+      owned: true,
+      purchased: true,
+    });
+    members.get(USER).roleIds = [];
+    expect((await call(USER, '/api/shop')).items[0]).to.include({
+      owned: false,
+      purchased: false,
+    });
+    expect((await call(USER, '/api/purchases', first)).order.id).to.equal(
+      order.order.id,
+    );
+    expect(store.profile(GUILD, USER).xp).to.equal(900);
+    const rebuy = { ...first, key: randomUUID() };
+    const second = await call(USER, '/api/purchases', rebuy);
+    expect(second.order.state).to.equal('completed');
+    expect(second.order.id).not.to.equal(order.order.id);
+    expect((await call(USER, '/api/purchases', rebuy)).order.id).to.equal(
+      second.order.id,
+    );
+    expect(store.profile(GUILD, USER).xp).to.equal(800);
+    expect(roleCalls).to.equal(2);
+    await call(USER, '/api/purchases', { ...rebuy, key: randomUUID() }, 409);
+    members.get(OTHER).roleIds = [PRODUCT_ROLE];
+    expect((await call(OTHER, '/api/shop')).items[0]).to.include({
+      purchased: true,
+      owned: true,
+    });
+    expect(verifyXpLedger(store.database).valid).to.equal(true);
+  });
+
   async function call(
     userId,
     path,

@@ -5,7 +5,9 @@ import {
   EmbedBuilder,
   SlashCommandBuilder,
   StringSelectMenuBuilder,
+  escapeMarkdown,
 } from 'discord.js';
+import { randomBytes } from 'node:crypto';
 import { XP_KO } from './xp-locale-ko.js';
 import { XpError } from './xp-errors.js';
 import { levelProgress } from './xp.js';
@@ -191,7 +193,7 @@ export async function shopReply(
                 label: item.title,
                 value: item.id,
                 description: cut(
-                  `${item.purchased ? XP_KO.shopBought : item.owned ? XP_KO.shopOwned : item.pending ? XP_KO.shopPending : XP_KO.shopUnowned} · ${XP_KO.xpValue(item.priceXp)} · ${item.description.replace(/\s+/g, ' ')}`,
+                  `${item.owned ? XP_KO.shopBought : item.pending ? XP_KO.shopPending : XP_KO.shopUnowned} · ${XP_KO.xpValue(item.priceXp)} · ${item.description.replace(/\s+/g, ' ')}`,
                   100,
                 ),
                 default: item.id === productId,
@@ -202,22 +204,22 @@ export async function shopReply(
     );
   if (selected) {
     const afterXp = Math.max(0, page.profile.xp - selected.priceXp);
-    const state = selected.purchased
-      ? selected.owned
-        ? XP_KO.shopBought
-        : XP_KO.shopRoleMissing
-      : selected.owned
-        ? XP_KO.shopOwned
-        : selected.pending
-          ? XP_KO.shopPending
-          : XP_KO.shopUnowned;
+    const state = selected.owned
+      ? XP_KO.shopBought
+      : selected.pending
+        ? XP_KO.shopPending
+        : XP_KO.shopUnowned;
     embed.addFields(
       {
         name: XP_KO.priceLabel,
         value: XP_KO.xpValue(selected.priceXp),
         inline: true,
       },
-      { name: XP_KO.roleLabel, value: `<@&${selected.roleId}>`, inline: true },
+      {
+        name: XP_KO.roleLabel,
+        value: escapeMarkdown(selected.roleName ?? XP_KO.shopMissingRole),
+        inline: true,
+      },
       {
         name: XP_KO.balanceLabel,
         value: XP_KO.xpValue(page.profile.xp),
@@ -242,12 +244,11 @@ export async function shopReply(
             confirm ? 'confirm' : 'buy',
             userId,
             expires,
-            `${selected.id}.${selected.version}`,
+            `${selected.id}.${selected.version}${confirm ? `.${randomBytes(8).toString('hex')}` : ''}`,
           ),
           confirm ? XP_KO.confirmButton : XP_KO.buyButton,
           ButtonStyle.Success,
           !page.enabled ||
-            selected.purchased ||
             selected.owned ||
             selected.pending ||
             page.profile.xp < selected.priceXp,
@@ -351,7 +352,9 @@ export async function economyReply(economy, interaction) {
         expires: Number(expiry),
       });
     if (action === 'buy' || action === 'confirm') {
-      const [productId, versionString] = extra.split('.');
+      if (!/^\d{1,16}\.\d{1,16}(?:\.[a-f0-9]{16})?$/.test(extra))
+        throw new XpError('INVALID_ACTION');
+      const [productId, versionString, attempt] = extra.split('.');
       const version = Number(versionString);
       if (action === 'buy')
         return shopReply(economy, userId, {
@@ -363,7 +366,7 @@ export async function economyReply(economy, interaction) {
       const result = await economy.execute('purchase', userId, {
         productId,
         version,
-        key: `shop:${interaction.message.id}:${productId}:${version}`,
+        key: `shop:${interaction.message.id}:${productId}:${version}${attempt ? `:${attempt}` : ''}`,
       });
       return payload(XP_KO.orderResult(result.order), [
         row(button(componentId('page', userId, expires), XP_KO.refreshButton)),

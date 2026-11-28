@@ -126,6 +126,7 @@ export const XP_KO = Object.freeze({
   shopPending: '지급 중',
   shopUnowned: '구매 가능',
   shopRoleMissing: '구매 완료 · 역할 확인 필요',
+  shopMissingRole: '확인할 수 없는 역할',
   buyButton: '구매',
   confirmButton: '최종 확인',
   cancelButton: '취소',

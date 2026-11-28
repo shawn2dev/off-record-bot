@@ -224,11 +224,20 @@ minus `floor(amount * feePercent / 100)`. The default fee is 15%, configurable
 from 0-100%. Deliberately splitting small transfers to avoid rounded fees is
 allowed. Gifts cannot target self, bots or inactive/nonmembers.
 
-Role products have versioned titles, descriptions, prices and permanent role
-entitlements. Discord uses a native scrollable select menu, grouped beyond
+Role products have versioned titles, descriptions, prices and roles without
+automatic expiry. Discord uses a native scrollable select menu, grouped beyond
 25 options, followed by an explicit confirmation. Web and bot purchases use
-the same service. Existing roles are never charged again; a completed purchase
-remains purchased after role removal, departure or product replacement.
+the same service. Current role holders see purchase completion and cannot be
+charged again, regardless of how the role was obtained. If the role is removed
+or lost on departure, a new purchase at the current price is allowed after
+rejoining. Historical orders/entitlements remain as audit records, not a
+permanent repurchase ban. Pending, processing and review orders still block
+another purchase for the same role. New bot confirmations carry distinct
+attempt keys so a later repurchase works on the same message; duplicate clicks
+on one confirmation replay the same order without another charge.
+Shop lists include current `roleName` from one cached roles lookup per page.
+Buyer screens hide product versions, but purchase requests still send them
+and stale versions are rejected.
 Any order permanently locks its product's role, even after refund.
 Dangerous, managed, above-bot and delegated administrator roles cannot be sold.
 Role delivery is attempted immediately after the charge commits, with bounded

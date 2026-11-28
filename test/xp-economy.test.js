@@ -272,7 +272,7 @@ describe('XP economy transactions and durable recovery', () => {
     expect((await economy.execute('shop.list', alice)).profile.xp).to.equal(0);
   });
 
-  it('enforces versions, permanent role locks and role entitlements across re-registration', async () => {
+  it('enforces versions and permanent role locks while allowing repurchases after role loss and re-registration', async () => {
     await credit(alice);
     const { product: saved } = await product();
     const result = await economy.execute('purchase', alice, {
@@ -305,18 +305,182 @@ describe('XP economy transactions and durable recovery', () => {
     await product({ enabled: false }, { id: saved.id, version: 1 });
     const { product: replacement } = await product();
     members.get(alice).roleIds = [];
+    expect((await economy.execute('shop.list', alice)).items[0]).to.include({
+      purchased: false,
+      owned: false,
+      roleName: '상품 역할',
+    });
+    const rebought = await economy.execute('purchase', alice, {
+      productId: replacement.id,
+      version: 1,
+      key: 'rebuy',
+    });
+    expect(rebought.order.state).to.equal('completed');
+    expect(rebought.order.id).not.to.equal(result.order.id);
+    expect(store.profile(guildId, alice).xp).to.equal(9800);
+    expect(roleCalls).to.deep.equal([
+      [alice, roleId],
+      [alice, roleId],
+    ]);
+    expect((await economy.execute('shop.list', alice)).items[0]).to.include({
+      purchased: true,
+      owned: true,
+    });
     await rejects(
       economy.execute('purchase', alice, {
         productId: replacement.id,
         version: 1,
-        key: 'rebuy',
+        key: 'already-has-role',
       }),
-      'ALREADY_PURCHASED',
+      'ROLE_OWNED',
     );
-    expect((await economy.execute('shop.list', alice)).items[0]).to.include({
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_orders').get().n,
+    ).to.equal(2);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_entitlements').get()
+        .n,
+    ).to.equal(1);
+  });
+
+  it('reports completion for any role holder and names roles with one cached lookup per shop page', async () => {
+    const { product: saved } = await product();
+    members.get(bob).roleIds = [roleId];
+    const original = discord.roles;
+    const options = [];
+    discord.roles = async (option) => {
+      options.push(option);
+      return original();
+    };
+    expect((await economy.execute('shop.list', bob)).items[0]).to.include({
       purchased: true,
-      owned: false,
+      owned: true,
+      roleName: '상품 역할',
     });
+    expect(options).to.deep.equal([{ cached: true }]);
+    roles[0].name = '변경된 역할 이름';
+    expect(
+      (await economy.execute('shop.list', bob)).items[0].roleName,
+    ).to.equal('변경된 역할 이름');
+    await rejects(
+      economy.execute('purchase', bob, {
+        productId: saved.id,
+        version: 1,
+        key: 'external-role',
+      }),
+      'ROLE_OWNED',
+    );
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_orders').get().n,
+    ).to.equal(0);
+    roles.length = 0;
+    expect(
+      (await economy.execute('shop.list', alice)).items[0].roleName,
+    ).to.equal(null);
+    await rejects(
+      economy.execute('purchase', alice, {
+        productId: saved.id,
+        version: 1,
+        key: 'deleted-role',
+      }),
+      'UNSAFE_ROLE',
+    );
+    discord.roles = async () => {
+      throw new Error('role lookup failed');
+    };
+    await rejects(economy.execute('shop.list', alice), 'role lookup failed');
+  });
+
+  it('rechecks current role ownership immediately before charging instead of trusting the earlier shop view', async () => {
+    await credit(alice);
+    const { product: saved } = await product();
+    expect((await economy.execute('shop.list', alice)).items[0].owned).to.equal(
+      false,
+    );
+    const original = discord.roles;
+    discord.roles = async (options) => {
+      expect(options).to.equal(undefined);
+      members.get(alice).roleIds = [roleId];
+      return original();
+    };
+    await rejects(
+      economy.execute('purchase', alice, {
+        productId: saved.id,
+        version: 1,
+        key: 'late-role-grant',
+      }),
+      'ROLE_OWNED',
+    );
+    expect(store.profile(guildId, alice).xp).to.equal(10000);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_orders').get().n,
+    ).to.equal(0);
+  });
+
+  it('allows a new purchase after rejoining without a role and preserves history and duplicate protection', async () => {
+    await credit(alice);
+    const { product: saved } = await product();
+    const first = await economy.execute('purchase', alice, {
+      productId: saved.id,
+      version: 1,
+      key: 'first-generation',
+    });
+    store.leave(guildId, alice, now);
+    store.activate(guildId, alice, now + 1, 2);
+    members.get(alice).joinedAt = 2;
+    members.get(alice).roleIds = [];
+    await credit(alice);
+    expect(
+      (await economy.execute('shop.list', alice)).items[0].purchased,
+    ).to.equal(false);
+    const second = await economy.execute('purchase', alice, {
+      productId: saved.id,
+      version: 1,
+      key: 'second-generation',
+    });
+    expect(second.order.state).to.equal('completed');
+    expect(second.order.id).not.to.equal(first.order.id);
+    expect(store.profile(guildId, alice).xp).to.equal(9900);
+    expect((await economy.execute('orders.list', alice)).items).to.have.length(
+      2,
+    );
+  });
+
+  it('blocks concurrent repurchases while delivery is pending and does not reuse old completion keys', async () => {
+    await credit(alice);
+    const { product: saved } = await product();
+    const original = {
+      productId: saved.id,
+      version: 1,
+      key: 'original-purchase',
+    };
+    const first = await economy.execute('purchase', alice, original);
+    members.get(alice).roleIds = [];
+    const replay = await economy.execute('purchase', alice, original);
+    expect(replay.order.id).to.equal(first.order.id);
+    expect(store.profile(guildId, alice).xp).to.equal(9900);
+    expect(roleCalls).to.have.length(1);
+    discord.addRole = async () => {};
+    const retry = { productId: saved.id, version: 1, key: 'new-purchase' };
+    const pending = await economy.execute('purchase', alice, retry);
+    expect(pending.order.state).to.equal('pending');
+    expect((await economy.execute('shop.list', alice)).items[0]).to.include({
+      purchased: false,
+      owned: false,
+      pending: true,
+    });
+    await rejects(
+      economy.execute('purchase', alice, {
+        ...retry,
+        key: 'another-purchase',
+      }),
+      'ORDER_PENDING',
+    );
+    await economy.execute('purchase', alice, retry);
+    expect(store.profile(guildId, alice).xp).to.equal(9800);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_orders').get().n,
+    ).to.equal(2);
   });
 
   it('prevents dangerous/delegated role sales and inverse delegation conflicts atomically', async () => {
@@ -1383,6 +1547,50 @@ describe('XP economy transactions and durable recovery', () => {
     expect(result.content).to.include(XP_KO.shopBought);
     const purchased = await shopReply(economy, alice, { productId: '1' });
     expect(purchased.components[1].components[0].disabled).to.equal(true);
+  });
+
+  it('creates a fresh bot confirmation key for repurchases on the same message while duplicate confirms stay idempotent', async () => {
+    await credit(alice);
+    await product();
+    const selected = await shopReply(economy, alice, { productId: '1' });
+    const role = selected.embeds[0].fields.find(
+      (field) => field.name === XP_KO.roleLabel,
+    );
+    expect(role.value).to.equal('상품 역할');
+    expect(role.value).not.to.include(roleId);
+    const confirm = () =>
+      economyReply(economy, {
+        customId: selected.components[1].components[0].custom_id,
+        user: { id: alice },
+      });
+    const first = await confirm();
+    const click = (reply) =>
+      economyReply(economy, {
+        id: 'interaction',
+        customId: reply.components[1].components[0].custom_id,
+        message: { id: '777777777777777777' },
+        user: { id: alice },
+      });
+    await click(first);
+    await click(first);
+    expect(store.profile(guildId, alice).xp).to.equal(9900);
+    members.get(alice).roleIds = [];
+    const restored = await shopReply(economy, alice, { productId: '1' });
+    expect(restored.components[1].components[0].disabled).to.equal(false);
+    expect(
+      restored.components[0].components[0].options[0].description,
+    ).to.include(XP_KO.shopUnowned);
+    const second = await confirm();
+    expect(second.components[1].components[0].custom_id).not.to.equal(
+      first.components[1].components[0].custom_id,
+    );
+    await click(second);
+    await click(second);
+    expect(store.profile(guildId, alice).xp).to.equal(9800);
+    expect(roleCalls).to.have.length(2);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_orders').get().n,
+    ).to.equal(2);
   });
 
   it('defers commands before trusted membership and permission fetches', async () => {
