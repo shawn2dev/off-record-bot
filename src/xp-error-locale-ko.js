@@ -24,6 +24,10 @@ export const XP_ERRORS_KO = Object.freeze({
   DUPLICATE_ROLE: '같은 역할을 판매하는 활성 상품이 이미 있습니다.',
   UNSAFE_ROLE:
     '관리자·위험 권한·역할 위치 등의 이유로 사용할 수 없는 역할입니다.',
+  ADMIN_ROLE_PRODUCT:
+    '상점 상품에 등록된 역할은 관리자 역할로 지정할 수 없습니다. 관리자용 역할과 상품 지급 역할을 따로 사용해 주세요.',
+  ADMIN_ROLE_MISSING:
+    '서버에서 찾을 수 없는 역할입니다. 역할 목록을 새로고침한 후 다시 선택해 주세요.',
   ROLE_OWNED: '이미 해당 역할을 보유하고 있습니다.',
   ALREADY_PURCHASED:
     '이미 구매한 영구 역할입니다. 역할 복원이 필요하면 관리자에게 문의해 주세요.',

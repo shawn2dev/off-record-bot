@@ -407,6 +407,68 @@ describe('Dashboard and bot shared-service integration', () => {
     await call(XP_OWNER_ID, '/api/roles?after=invalid', undefined, 400);
   });
 
+  it('identifies the exact blocked role while allowing Discord-admin and ordinary raffle roles', async () => {
+    const normalRole = '789012345678901234';
+    api.api.discord.roles = async () => [
+      { id: PRODUCT_ROLE, name: '상품 역할', manageable: true },
+      {
+        id: ADMIN_ROLE,
+        name: '서버 관리자',
+        dangerous: true,
+        managed: true,
+        manageable: false,
+      },
+      { id: normalRole, name: '일반 역할', manageable: true },
+    ];
+    await economy.execute('products.save', XP_OWNER_ID, {
+      version: 0,
+      product: {
+        title: '역할',
+        description: '',
+        roleId: PRODUCT_ROLE,
+        priceXp: 1,
+        enabled: true,
+        sortOrder: 0,
+      },
+    });
+    const blocked = await call(
+      XP_OWNER_ID,
+      '/api/settings/raffle',
+      { version: 0, patch: { adminRoleIds: [ADMIN_ROLE, PRODUCT_ROLE] } },
+      400,
+      'PUT',
+    );
+    expect(blocked.error.code).to.equal('ADMIN_ROLE_PRODUCT');
+    expect(blocked.error.message).to.include('상품 역할:');
+    expect(blocked.error.message).to.include('상점 상품');
+    expect(store.settings(GUILD, 'raffle').version).to.equal(0);
+    const missing = await call(
+      XP_OWNER_ID,
+      '/api/settings/raffle',
+      { version: 0, patch: { adminRoleIds: [OTHER] } },
+      400,
+      'PUT',
+    );
+    expect(missing.error.code).to.equal('ADMIN_ROLE_MISSING');
+    expect(missing.error.message).to.include(`${OTHER}:`);
+    const admin = await call(
+      XP_OWNER_ID,
+      '/api/settings/raffle',
+      { version: 0, patch: { adminRoleIds: [ADMIN_ROLE] } },
+      200,
+      'PUT',
+    );
+    expect(admin.value.adminRoleIds).to.deep.equal([ADMIN_ROLE]);
+    const ordinary = await call(
+      XP_OWNER_ID,
+      '/api/settings/raffle',
+      { version: 1, patch: { adminRoleIds: [normalRole] } },
+      200,
+      'PUT',
+    );
+    expect(ordinary.value.adminRoleIds).to.deep.equal([normalRole]);
+  });
+
   it('runs gifts, versioned role purchases, four games, raffles and nickname jobs against one ledger', async () => {
     const initialNickname = await call(XP_OWNER_ID, '/api/settings/nickname');
     expect(initialNickname.value.enabled).to.equal(false);

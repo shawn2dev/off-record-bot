@@ -20,20 +20,16 @@ function bytesFromBase64(value) {
   return bytes;
 }
 
-function base64FromBytes(bytes) {
-  let binary = '';
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-  return btoa(binary);
-}
-
 export async function decryptClientPayload(encryptedB64, secret) {
   const combined = bytesFromBase64(encryptedB64);
   const iv = combined.slice(0, 12);
   const data = combined.slice(12);
   const key = await deriveAesKey(secret);
-  const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, data);
+  const decrypted = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    data,
+  );
   return JSON.parse(new TextDecoder().decode(decrypted));
 }
 

@@ -60,6 +60,9 @@ export function xpApiError(error) {
                 )
               ? 409
               : 400;
+  const message =
+    messages[code] ?? XP_ERRORS_KO[code] ?? messages.INVALID_REQUEST;
+  const roleIssue = ['ADMIN_ROLE_PRODUCT', 'ADMIN_ROLE_MISSING'].includes(code);
   return {
     status,
     retryAfter: error.retryAfter,
@@ -67,7 +70,9 @@ export function xpApiError(error) {
       error: {
         code,
         message:
-          messages[code] ?? XP_ERRORS_KO[code] ?? messages.INVALID_REQUEST,
+          roleIssue && typeof error.roleName === 'string'
+            ? `${error.roleName}: ${message}`
+            : message,
       },
     },
   };

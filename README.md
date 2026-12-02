@@ -494,6 +494,9 @@ HTTP protection is independent of Cloudflare paid features:
   `raffle.execute` dashboard permission has no execution surface and is omitted
   from the permission catalog. Existing owner/page-management policy remains.
 - Roles configured as raffle administrators cannot also be shop product roles.
+  Administrator-setting errors identify the offending role and distinguish
+  shop-product overlap from a missing role. Discord administrator permissions
+  and role hierarchy alone do not block an explicit administrator assignment.
   Back up the DB before schema migration. Older schema-v4 code cannot open a v5 DB;
   do not roll source backward or restore a pre-deployment DB over live activity.
 

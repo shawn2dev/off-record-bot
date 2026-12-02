@@ -66,9 +66,7 @@ export async function storeClientHeaders(env, payload, headers) {
   const ttl = { expirationTtl: KV_TTL_SECONDS };
   const keys = buildStorageKeys(payload);
 
-  await Promise.all(
-    keys.map((key) => env.ALLOWED_USERS.put(key, record, ttl)),
-  );
+  await Promise.all(keys.map((key) => env.ALLOWED_USERS.put(key, record, ttl)));
 }
 
 /** Poll KV for client headers (plugin may arrive slightly after the webhook). */
@@ -85,9 +83,7 @@ export async function findClientHeaders(
     for (const key of lookupKeys) {
       const stored = await env.ALLOWED_USERS.get(key);
       if (stored) {
-        await Promise.all(
-          lookupKeys.map((k) => env.ALLOWED_USERS.delete(k)),
-        );
+        await Promise.all(lookupKeys.map((k) => env.ALLOWED_USERS.delete(k)));
         return JSON.parse(stored);
       }
     }

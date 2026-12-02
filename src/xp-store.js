@@ -179,15 +179,23 @@ export class XpStore {
             ? Object.keys(value.adminRoles)
             : value.adminRoleIds;
         for (const roleId of roleIds) {
+          const role = actor.roles?.find((item) => item.id === roleId);
           if (
             this.database
               .prepare(
                 'SELECT 1 FROM xp_products WHERE guild_id = ? AND role_id = ? LIMIT 1',
               )
-              .get(guildId, roleId) ||
-            (actor.roles && !actor.roles.some((role) => role.id === roleId))
-          )
-            throw new XpError('UNSAFE_ROLE');
+              .get(guildId, roleId)
+          ) {
+            throw Object.assign(new XpError('ADMIN_ROLE_PRODUCT'), {
+              roleName: role?.name ?? roleId,
+            });
+          }
+          if (actor.roles && !role) {
+            throw Object.assign(new XpError('ADMIN_ROLE_MISSING'), {
+              roleName: roleId,
+            });
+          }
         }
       }
       const version = current.version + 1;

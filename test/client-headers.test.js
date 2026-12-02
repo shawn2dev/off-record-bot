@@ -14,12 +14,20 @@ async function encryptJson(payload, secret) {
     'SHA-256',
     new TextEncoder().encode(secret.trim()),
   );
-  const key = await crypto.subtle.importKey('raw', keyMaterial, 'AES-GCM', false, [
-    'encrypt',
-  ]);
+  const key = await crypto.subtle.importKey(
+    'raw',
+    keyMaterial,
+    'AES-GCM',
+    false,
+    ['encrypt'],
+  );
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const plaintext = new TextEncoder().encode(JSON.stringify(payload));
-  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+  const encrypted = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    plaintext,
+  );
   const combined = new Uint8Array(iv.length + encrypted.byteLength);
   combined.set(iv);
   combined.set(new Uint8Array(encrypted), iv.length);
@@ -117,7 +125,10 @@ describe('client-headers', () => {
       channel_id: '1514661938766811409',
       command: 'TestCmd',
       timestamp,
-      signature: await signPayload({ nonce, timestamp, encrypted }, env.CLIENT_LOG_AUTH_KEY),
+      signature: await signPayload(
+        { nonce, timestamp, encrypted },
+        env.CLIENT_LOG_AUTH_KEY,
+      ),
     };
 
     const response = await handleClientHeadersRequest(

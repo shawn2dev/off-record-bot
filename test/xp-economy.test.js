@@ -648,7 +648,7 @@ describe('XP economy transactions and durable recovery', () => {
         version: 0,
         patch: { adminRoles: { [roleId]: ['xp.adjust'] } },
       }),
-      'UNSAFE_ROLE',
+      'ADMIN_ROLE_PRODUCT',
     );
     await economy.execute('settings.update', owner, {
       section: 'access',

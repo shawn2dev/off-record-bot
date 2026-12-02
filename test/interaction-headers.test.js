@@ -38,9 +38,9 @@ describe('interaction-headers', () => {
     );
 
     expect(response.status).to.equal(200);
-    expect(buildStorageKey('858648961811873824', '1514661938766811409', 'testcmd')).to.equal(
-      'ih:858648961811873824:1514661938766811409:testcmd',
-    );
+    expect(
+      buildStorageKey('858648961811873824', '1514661938766811409', 'testcmd'),
+    ).to.equal('ih:858648961811873824:1514661938766811409:testcmd');
 
     const stored = await findInteractionHeaders(
       env,

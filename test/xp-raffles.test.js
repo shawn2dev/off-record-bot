@@ -497,7 +497,7 @@ describe('Durable bot-only timed raffles', () => {
       });
     await rejects(product(ADMIN), 'UNSAFE_ROLE');
     await product(ROLE);
-    await rejects(settings({ adminRoleIds: [ROLE] }), 'UNSAFE_ROLE');
+    await rejects(settings({ adminRoleIds: [ROLE] }), 'ADMIN_ROLE_PRODUCT');
     await rejects(
       settings({ adminRoleIds: [ADMIN, ADMIN] }),
       'INVALID_SETTINGS',

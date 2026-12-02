@@ -47,7 +47,7 @@ describe('command-logger', () => {
       };
       const env = { DISCORD_TOKEN: 'bot-token' };
 
-      fetchStub = sinon.stub(global, 'fetch').resolves({ ok: true });
+      fetchStub = sinon.stub(globalThis, 'fetch').resolves({ ok: true });
 
       await postCommandLog(headers, env, interaction);
 
@@ -74,7 +74,7 @@ describe('command-logger', () => {
     });
 
     it('fetches guild name from Discord API when not in interaction', async () => {
-      fetchStub = sinon.stub(global, 'fetch');
+      fetchStub = sinon.stub(globalThis, 'fetch');
       fetchStub
         .withArgs('https://discord.com/api/v10/guilds/999', sinon.match.any)
         .resolves({
@@ -123,7 +123,7 @@ describe('command-logger', () => {
     });
 
     it('throws when DISCORD_TOKEN is missing', async () => {
-      fetchStub = sinon.stub(global, 'fetch');
+      fetchStub = sinon.stub(globalThis, 'fetch');
 
       try {
         await postCommandLog({}, {}, { data: { name: 'test' } });
@@ -136,12 +136,15 @@ describe('command-logger', () => {
     });
 
     it('uses LOG_WEBHOOK_URL when set', async () => {
-      fetchStub = sinon.stub(global, 'fetch').resolves({ ok: true });
+      fetchStub = sinon.stub(globalThis, 'fetch').resolves({ ok: true });
 
       await postCommandLog(
         { 'x-test': '1' },
         { LOG_WEBHOOK_URL: 'https://discord.com/api/webhooks/1/token' },
-        { data: { name: 'test' }, member: { user: { id: '1', username: 'u' } } },
+        {
+          data: { name: 'test' },
+          member: { user: { id: '1', username: 'u' } },
+        },
       );
 
       expect(fetchStub.calledOnce).to.be.true;

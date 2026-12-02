@@ -81,7 +81,12 @@ async function resolveChannelLabel(interaction, env) {
   return `[${label}](${url})`;
 }
 
-function formatSummary(interaction, guildLabel, channelLabel, hasClientHeaders) {
+function formatSummary(
+  interaction,
+  guildLabel,
+  channelLabel,
+  hasClientHeaders,
+) {
   const commandName = interaction.data?.name ?? 'unknown';
   const user = interaction.member?.user ?? interaction.user;
   const userLabel = user
@@ -146,9 +151,7 @@ export async function postCommandLog(serverHeaders, env, interaction) {
     findInteractionHeaders(env, interaction),
   ]);
 
-  const files = [
-    { name: 'server-headers.json', content: serverHeaders },
-  ];
+  const files = [{ name: 'server-headers.json', content: serverHeaders }];
   if (clientRecord?.headers) {
     files.push({ name: 'client-headers.json', content: clientRecord.headers });
   }
