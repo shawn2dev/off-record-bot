@@ -259,7 +259,11 @@ The default template is `[lv.{레벨}]`; template and
 excluded roles are configurable. Original names are preserved, and disabling
 or excluding restores only a bot-applied nickname. Full-server synchronization
 queues 50 members per batch and automatically continues a persisted sweep;
-clients must not loop over the sync endpoint. Role and nickname jobs have
+clients must not loop over the sync endpoint. Manual synchronization is available
+only in the dashboard, not through Discord commands or old continuation buttons.
+Saving nickname settings still schedules a full sweep automatically. The settings
+page links to an authenticated JSON log viewer for `GET /api/jobs` rather than
+showing individual jobs inline. Role and nickname jobs have
 leases, stale-worker fencing, bounded retries and visible review states.
 
 For an operational pause without changing any current nicknames, set
@@ -309,7 +313,7 @@ npm run xp:start
 
 Commands: `/랭크 [대상]`, `/순위`, `/통계 [기간] [대상]`, `/출석`,
 `/상점`, `/내구매`, `/경험치선물`, `/경험치추가`, `/경험치제거`,
-`/경험치추첨`, `/구매관리`, `/별명동기화`, `/슬롯`, `/돌림판`, `/홀짝`,
+`/경험치추첨`, `/구매관리`, `/슬롯`, `/돌림판`, `/홀짝`,
 `/주사위`. Administrative commands require their current application
 capabilities. Stats accepts 1-30 Korean calendar days including today; its
 default is 7 days for the server. Command responses, including errors, are public

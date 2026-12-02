@@ -428,7 +428,6 @@ describe('XP commands and configuration', () => {
       '출석',
       '상점',
       '내구매',
-      '별명동기화',
       '경험치선물',
       '경험치추가',
       '경험치제거',

@@ -63,8 +63,6 @@ export const XP_KO = Object.freeze({
   reviewCommand: '구매관리',
   reviewDescription:
     '현재 역할 상태를 확인하여 지급 재시도·완료·사용 경험치 반환을 처리합니다.',
-  nicknameCommand: '별명동기화',
-  nicknameDescription: '레벨 별명 전체 동기화를 작은 묶음으로 예약합니다.',
   amountOption: '경험치',
   amountDescription:
     '사용하거나 지급·조정할 경험치입니다. 양의 정수를 입력하세요.',
@@ -153,11 +151,6 @@ export const XP_KO = Object.freeze({
   ordersEmpty: '구매 내역이 없습니다.',
   raffleTitle: '경험치 추첨 확인',
   raffleConfirm: '후보와 지급 한도를 확인했습니다. 추첨 실행',
-  nicknameTitle: '별명 동기화',
-  nicknameQueued: (count) => `${count}명의 별명 동기화를 예약했습니다.`,
-  nicknameContinuing:
-    '나머지 회원도 작은 묶음으로 자동 예약합니다. 관리 화면에서 진행 상태를 확인해 주세요.',
-  moreNicknameButton: '다음 50명 예약',
   xpValue: (value) => `${value} ${XP_KO.xpUnit}`,
   orderResult: (order) =>
     `주문 #${order.id} · ${XP_KO.orderStates[order.state] ?? XP_KO.commandFailure}`,

@@ -15,7 +15,11 @@ import {
   drawGame,
   gameRtp,
 } from '../src/xp-games.js';
-import { economyReply, shopReply } from '../src/xp-economy-ui.js';
+import {
+  economyReply,
+  isEconomyCommand,
+  shopReply,
+} from '../src/xp-economy-ui.js';
 import { XP_KO } from '../src/xp-locale-ko.js';
 import { handleXpInteraction } from '../src/xp-bot.js';
 
@@ -1224,6 +1228,30 @@ describe('XP economy transactions and durable recovery', () => {
     });
     for (let index = 0; index < 4; index += 1) await economy.tick();
     expect(members.get(alice).nickname).to.equal('[lv.5] 오프라인 변경');
+  });
+
+  it('rejects retired Discord nickname commands and continuation buttons without queuing jobs', async () => {
+    const executed = [];
+    const stub = {
+      execute: async (...args) => executed.push(args),
+    };
+    expect(isEconomyCommand('별명동기화')).to.equal(false);
+    await rejects(
+      economyReply(stub, {
+        user: { id: owner },
+        commandName: '별명동기화',
+        options: {},
+      }),
+      'INVALID_ACTION',
+    );
+    await rejects(
+      economyReply(stub, {
+        user: { id: owner },
+        customId: `xe:nick:${owner}:${Math.floor(Date.now() / 1000) + 600}:${alice}`,
+      }),
+      'INVALID_ACTION',
+    );
+    expect(executed).to.deep.equal([]);
   });
 
   it('continues a full nickname sync durably in <=50-member internal batches', async () => {

@@ -56,7 +56,6 @@ export function economyCommands() {
     new SlashCommandBuilder().setName(name).setDescription(description);
   const shop = command(XP_KO.shopCommand, XP_KO.shopDescription);
   const orders = command(XP_KO.ordersCommand, XP_KO.ordersDescription);
-  const nickname = command(XP_KO.nicknameCommand, XP_KO.nicknameDescription);
   const gift = command(XP_KO.giftCommand, XP_KO.giftDescription)
     .addUserOption(targetOption)
     .addIntegerOption(amountOption);
@@ -161,23 +160,15 @@ export function economyCommands() {
       );
     return result;
   });
-  return [
-    shop,
-    orders,
-    nickname,
-    gift,
-    ...adjusts,
-    raffle,
-    review,
-    ...games,
-  ].map((value) => value.toJSON());
+  return [shop, orders, gift, ...adjusts, raffle, review, ...games].map(
+    (value) => value.toJSON(),
+  );
 }
 
 export function isEconomyCommand(name) {
   return [
     XP_KO.shopCommand,
     XP_KO.ordersCommand,
-    XP_KO.nicknameCommand,
     XP_KO.giftCommand,
     XP_KO.addCommand,
     XP_KO.removeCommand,
@@ -321,22 +312,6 @@ export async function shopReply(
   ]);
 }
 
-function nicknameReply(result, userId, expires) {
-  return payload(
-    `${XP_KO.nicknameQueued(result.queued)}${result.scheduled ? `\n${XP_KO.nicknameContinuing}` : ''}`,
-    result.nextCursor && !result.scheduled
-      ? [
-          row(
-            button(
-              componentId('nick', userId, expires, result.nextCursor),
-              XP_KO.moreNicknameButton,
-            ),
-          ),
-        ]
-      : [],
-  );
-}
-
 async function ordersReply(economy, userId, expires, before) {
   const result = await economy.execute('orders.list', userId, { before });
   const items = result.items.slice(0, 10);
@@ -423,12 +398,6 @@ export async function economyReply(economy, interaction) {
         row(button(componentId('page', userId, expires), XP_KO.refreshButton)),
       ]);
     }
-    if (action === 'nick')
-      return nicknameReply(
-        await economy.execute('nickname.sync', userId, { after: extra }),
-        userId,
-        Number(expiry),
-      );
     throw new XpError('INVALID_ACTION');
   }
   const name = interaction.commandName;
@@ -437,12 +406,6 @@ export async function economyReply(economy, interaction) {
   if (name === XP_KO.ordersCommand) {
     return ordersReply(economy, userId, expires);
   }
-  if (name === XP_KO.nicknameCommand)
-    return nicknameReply(
-      await economy.execute('nickname.sync', userId),
-      userId,
-      expires,
-    );
   if (name === XP_KO.giftCommand)
     return payload(
       XP_KO.giftResult(
