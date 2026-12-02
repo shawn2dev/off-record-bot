@@ -21,6 +21,9 @@ const amountOption = (option) =>
     .setMinValue(1)
     .setMaxValue(1000000000)
     .setRequired(true);
+// Accept cached Discord commands while the renamed option propagates.
+const readAmount = (options) =>
+  options.getInteger(XP_KO.amountOption) ?? options.getInteger('금액');
 const targetOption = (option) =>
   option
     .setName(XP_KO.memberOption)
@@ -70,17 +73,48 @@ export function economyCommands() {
       ),
   );
   const raffle = command(XP_KO.raffleCommand, XP_KO.raffleDescription)
+    .addIntegerOption(amountOption)
     .addIntegerOption((option) =>
       option
-        .setName(XP_KO.winnersOption)
-        .setDescription(XP_KO.winnersDescription)
+        .setName('시간')
+        .setDescription('추첨 시간(분)입니다. 기본값은 5분입니다.')
         .setMinValue(1)
-        .setMaxValue(50)
-        .setRequired(true),
+        .setMaxValue(10080),
     )
-    .addIntegerOption(amountOption)
     .addRoleOption((option) =>
       option.setName(XP_KO.roleOption).setDescription(XP_KO.roleDescription),
+    )
+    .addIntegerOption((option) =>
+      option
+        .setName('최소레벨')
+        .setDescription(
+          '참여 가능한 최소 레벨입니다. 역할 조건과 함께 적용됩니다.',
+        )
+        .setMinValue(0)
+        .setMaxValue(1000000000),
+    )
+    .addIntegerOption((option) =>
+      option
+        .setName('최고레벨')
+        .setDescription(
+          '참여 가능한 최고 레벨입니다. 역할 조건과 함께 적용됩니다.',
+        )
+        .setMinValue(0)
+        .setMaxValue(1000000000),
+    )
+    .addBooleanOption((option) =>
+      option
+        .setName('경험치차감')
+        .setDescription(
+          '기본값은 켜짐입니다. 끄기는 오너·설정된 추첨 관리자만 선택할 수 있습니다.',
+        ),
+    )
+    .addBooleanOption((option) =>
+      option
+        .setName('참여버튼')
+        .setDescription(
+          '기본값은 켜짐입니다. 끄면 조건에 맞는 전체 서버원 중 추첨합니다.',
+        ),
     );
   const review = command(XP_KO.reviewCommand, XP_KO.reviewDescription)
     .addIntegerOption((option) =>
@@ -330,6 +364,23 @@ export async function economyReply(economy, interaction) {
     );
   const key = interaction.id;
   const expires = Math.floor(Date.now() / 1000) + 600;
+  const timedRaffle = /^xe:r(join|draw):([a-f0-9]{22})$/.exec(
+    interaction.customId ?? '',
+  );
+  if (timedRaffle) {
+    const result = await economy.execute(
+      timedRaffle[1] === 'join' ? 'raffle.join' : 'raffle.finish',
+      userId,
+      { id: timedRaffle[2] },
+    );
+    return payload(
+      timedRaffle[1] === 'join'
+        ? '추첨 참여가 완료되었습니다. 추첨 시 역할과 레벨 조건을 다시 확인합니다.'
+        : result.state === 'completed'
+          ? '추첨이 완료되었습니다. 추첨 메시지에서 결과를 확인해 주세요.'
+          : '추첨이 취소되었습니다. 추첨 메시지에서 반환 내역을 확인해 주세요.',
+    );
+  }
   if (interaction.customId?.startsWith('xe:')) {
     const match = /^xe:([a-z]+):(\d{17,20}):(\d{1,12}):(.{1,50})$/.exec(
       interaction.customId,
@@ -372,25 +423,6 @@ export async function economyReply(economy, interaction) {
         row(button(componentId('page', userId, expires), XP_KO.refreshButton)),
       ]);
     }
-    if (action === 'raffle')
-      return payload(
-        '',
-        [],
-        [
-          new EmbedBuilder()
-            .setColor(0x24805a)
-            .setTitle(XP_KO.raffleTitle)
-            .setDescription(
-              XP_KO.raffleResult(
-                await namedResult('raffle.execute', {
-                  previewId: extra,
-                  key: `raffle:${extra}`,
-                }),
-              ),
-            )
-            .toJSON(),
-        ],
-      );
     if (action === 'nick')
       return nicknameReply(
         await economy.execute('nickname.sync', userId, { after: extra }),
@@ -416,7 +448,7 @@ export async function economyReply(economy, interaction) {
       XP_KO.giftResult(
         await namedResult('gift.send', {
           userId: options.getUser(XP_KO.memberOption).id,
-          amount: options.getInteger(XP_KO.amountOption),
+          amount: readAmount(options),
           key,
         }),
       ),
@@ -426,7 +458,7 @@ export async function economyReply(economy, interaction) {
       XP_KO.adjustResult(
         await namedResult('xp.adjust', {
           userId: options.getUser(XP_KO.memberOption).id,
-          amount: options.getInteger(XP_KO.amountOption),
+          amount: readAmount(options),
           operation: name === XP_KO.addCommand ? 'add' : 'remove',
           reason: options.getString(XP_KO.reasonOption),
           key,
@@ -434,25 +466,25 @@ export async function economyReply(economy, interaction) {
       ),
     );
   if (name === XP_KO.raffleCommand) {
-    const result = await economy.execute('raffle.preview', userId, {
-      roleId: options.getRole(XP_KO.roleOption)?.id,
-      amount: options.getInteger(XP_KO.amountOption),
-      winners: options.getInteger(XP_KO.winnersOption),
+    if (options.getInteger(XP_KO.winnersOption))
+      throw new XpError('RAFFLE_COMMAND_UPDATED');
+    const result = await economy.execute('raffle.start', userId, {
+      roleId: (options.getRole(XP_KO.roleOption) ?? options.getRole('대상역할'))
+        ?.id,
+      amount: readAmount(options),
+      minutes: options.getInteger('시간') ?? undefined,
+      minLevel: options.getInteger('최소레벨') ?? undefined,
+      maxLevel: options.getInteger('최고레벨') ?? undefined,
+      deductXp: options.getBoolean('경험치차감') ?? true,
+      useButton: options.getBoolean('참여버튼') ?? true,
+      channelId: interaction.channelId,
+      key,
     });
-    return payload(XP_KO.rafflePreview(result), [
-      row(
-        button(
-          componentId(
-            'raffle',
-            userId,
-            Math.floor(result.expiresAt / 1000),
-            result.previewId,
-          ),
-          XP_KO.raffleConfirm,
-          ButtonStyle.Danger,
-        ),
-      ),
-    ]);
+    return payload(
+      result.state === 'announcing'
+        ? '추첨이 접수되었지만 안내 게시가 지연되고 있습니다. 자동으로 다시 시도하며, 게시하지 못하면 추첨을 취소하고 사용 경험치를 반환합니다.'
+        : `추첨을 시작했습니다. ${result.payout_xp} xp를 획득할 1명을 추첨합니다.\nhttps://discord.com/channels/${economy.guildId}/${result.channel_id}/${result.message_id}`,
+    );
   }
   if (name === XP_KO.reviewCommand)
     return payload(
@@ -472,7 +504,7 @@ export async function economyReply(economy, interaction) {
       XP_KO.gameResult(
         await economy.execute('game.play', userId, {
           game,
-          amount: options.getInteger(XP_KO.amountOption),
+          amount: readAmount(options),
           choice: options.getString(XP_KO.choiceOption) ?? undefined,
           key,
           channelId: interaction.channelId,

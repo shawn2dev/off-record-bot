@@ -96,11 +96,35 @@ export class XpAuth {
     return isOpaque(value) ? value : null;
   }
 
-  redirect(parameters) {
-    const url = new URL(this.config.dashboardUrl);
+  isDashboardUrl(value) {
+    return (this.config.dashboardUrls ?? [this.config.dashboardUrl]).includes(
+      value,
+    );
+  }
+
+  redirect(parameters, returnTo = this.config.dashboardUrl) {
+    if (!this.isDashboardUrl(returnTo)) throw new XpApiError('INVALID_LOGIN');
+    const url = new URL(returnTo);
     for (const [name, value] of Object.entries(parameters))
       url.searchParams.set(name, value);
     return url.href;
+  }
+
+  pendingLogin(state, cookieHeader) {
+    const marker = this.readCookie(cookieHeader, this.loginCookie);
+    if (!isOpaque(state) || !marker) throw new XpApiError('INVALID_LOGIN');
+    const row = this.database
+      .prepare(
+        'SELECT * FROM xp_auth_states WHERE state_hash = ? AND expires_at > ?',
+      )
+      .get(hash(state), this.clock());
+    if (
+      !row ||
+      !matches(row.login_hash, hash(marker)) ||
+      !this.isDashboardUrl(row.return_to)
+    )
+      throw new XpApiError('INVALID_LOGIN');
+    return row;
   }
 
   session(value) {
@@ -154,7 +178,7 @@ export class XpAuth {
 
   async begin({ returnTo, challenge, attempt, restore = false, cookieHeader }) {
     if (
-      returnTo !== this.config.dashboardUrl ||
+      !this.isDashboardUrl(returnTo) ||
       !isOpaque(challenge) ||
       !isOpaque(attempt)
     )
@@ -185,11 +209,17 @@ export class XpAuth {
           );
         return this.newCode(live, challenge, hash(attempt));
       });
-      return { redirect: this.redirect({ offrecord_code: code }), cookies: [] };
+      return {
+        redirect: this.redirect({ offrecord_code: code }, returnTo),
+        cookies: [],
+      };
     }
     if (restore)
       return {
-        redirect: this.redirect({ offrecord_error: 'session_expired' }),
+        redirect: this.redirect(
+          { offrecord_error: 'session_expired' },
+          returnTo,
+        ),
         cookies: [],
       };
     const state = opaque();
@@ -248,18 +278,8 @@ export class XpAuth {
   async callback({ state, code, error, issuer = null, cookieHeader }) {
     if (issuer !== null && issuer !== 'https://discord.com')
       throw new XpApiError('INVALID_LOGIN');
-    const marker = this.readCookie(cookieHeader, this.loginCookie);
-    if (!isOpaque(state) || !marker) throw new XpApiError('INVALID_LOGIN');
     const pending = this.store.transaction(() => {
-      const row = this.database
-        .prepare(
-          `
-        SELECT * FROM xp_auth_states WHERE state_hash = ? AND expires_at > ?
-      `,
-        )
-        .get(hash(state), this.clock());
-      if (!row || !matches(row.login_hash, hash(marker)))
-        throw new XpApiError('INVALID_LOGIN');
+      const row = this.pendingLogin(state, cookieHeader);
       this.database
         .prepare('DELETE FROM xp_auth_states WHERE state_hash = ?')
         .run(hash(state));
@@ -268,7 +288,10 @@ export class XpAuth {
     const clearLogin = this.cookie(this.loginCookie, '', 0);
     if (error)
       return {
-        redirect: this.redirect({ offrecord_error: 'login_cancelled' }),
+        redirect: this.redirect(
+          { offrecord_error: 'login_cancelled' },
+          pending.return_to,
+        ),
         cookies: [clearLogin],
       };
     if (typeof code !== 'string' || !code || code.length > 2048)
@@ -357,7 +380,7 @@ export class XpAuth {
       return this.newCode(session, pending.challenge, pending.attempt_hash);
     });
     return {
-      redirect: this.redirect({ offrecord_code: appCode }),
+      redirect: this.redirect({ offrecord_code: appCode }, pending.return_to),
       cookies: [
         clearLogin,
         this.cookie(

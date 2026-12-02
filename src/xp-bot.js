@@ -193,7 +193,7 @@ export function xpReply(store, interaction, timestamp) {
       interaction.options.getUser(XP_KO.memberOption) ?? interaction.user;
     const profile = store.profile(guildId, user.id);
     embed.setTitle(XP_KO.profileTitle(userName(user))).addFields(
-      { name: XP_KO.xpLabel, value: String(profile.xp), inline: true },
+      { name: XP_KO.xpLabel, value: XP_KO.xpValue(profile.xp), inline: true },
       { name: XP_KO.levelLabel, value: String(profile.level), inline: true },
       {
         name: XP_KO.rankLabel,
@@ -242,7 +242,7 @@ export function xpReply(store, interaction, timestamp) {
         },
         {
           name: XP_KO.earnedXpLabel,
-          value: String(Math.floor(stats.earnedXp)),
+          value: XP_KO.xpValue(Math.floor(stats.earnedXp)),
           inline: true,
         },
         {
@@ -296,7 +296,11 @@ export async function handleXpInteraction(
   if (isStopping() || (!isCommand && !isRankingButton && !isEconomyComponent))
     return;
   try {
-    await interaction.deferReply();
+    await interaction.deferReply(
+      /^xe:r(join|draw):/.test(interaction.customId ?? '')
+        ? { flags: 64 }
+        : undefined,
+    );
     if (isStopping()) return;
     if (interaction.guildId !== tracker.guildId || !tracker.active) {
       await interaction.editReply(XP_KO.trackingUnavailable);
@@ -530,14 +534,15 @@ export async function run() {
   client.on(
     Events.GuildMemberRemove,
     protect((member) => {
-      if (member.guild.id === config.guildId) discord.invalidateReadCache();
+      if (member.guild.id === config.guildId)
+        discord.invalidateReadCache(member.id);
       tracker.leave(member, Date.now());
     }),
   );
   client.on(
     Events.GuildMemberAdd,
     protect((member) => {
-      if (member.guild.id === config.guildId) discord.invalidateReadCache();
+      if (member.guild.id === config.guildId) discord.observeMember(member);
       if (member.guild.id === config.guildId)
         store.rememberMemberNames(config.guildId, [
           normalizeDiscordMember(member),
@@ -552,9 +557,17 @@ export async function run() {
     }),
   );
   client.on(
+    Events.GuildMemberAvailable,
+    protect((member) => {
+      if (member.guild.id !== config.guildId) return;
+      const snapshot = discord.observeMember(member);
+      if (snapshot) store.rememberMemberNames(config.guildId, [snapshot]);
+    }),
+  );
+  client.on(
     Events.GuildMemberUpdate,
     protect((previous, member) => {
-      if (member.guild.id === config.guildId) discord.invalidateReadCache();
+      if (member.guild.id === config.guildId) discord.observeMember(member);
       if (member.guild.id === config.guildId)
         store.rememberMemberNames(config.guildId, [
           normalizeDiscordMember(member),

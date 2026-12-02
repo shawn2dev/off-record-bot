@@ -188,6 +188,160 @@ describe('XP economy transactions and durable recovery', () => {
     expect(store.profile(guildId, alice).xp).to.equal(900);
   });
 
+  describe('exact experience assignment', () => {
+    const assign = (amount, key = randomUUID(), actor = owner) =>
+      economy.execute('xp.adjust', actor, {
+        userId: alice,
+        amount,
+        operation: 'set',
+        reason: '경험치 지정',
+        key,
+      });
+
+    it('sets the exact target including zero, unchanged values and the maximum, removing previous fractional experience', async () => {
+      await credit(alice, 100);
+      store.transaction(() =>
+        store.applyXp(guildId, alice, 237, {
+          key: 'fraction',
+          kind: 'adjust',
+          timestamp: now,
+        }),
+      );
+      let beforeMilli = 100237;
+      for (const amount of [750, 125, 125, 0, 1000000000]) {
+        const key = randomUUID();
+        const result = await assign(amount, key);
+        expect(result).to.include({ amountXp: amount, operation: 'set' });
+        expect(result.profile.xp).to.equal(amount);
+        expect(store.member(guildId, alice).xp_milli).to.equal(amount * 1000);
+        const ledger = store.database
+          .prepare('SELECT * FROM xp_ledger WHERE operation_key = ?')
+          .get(`adjust:${owner}:${key}`);
+        expect(ledger).to.include({
+          kind: 'adjust',
+          delta_milli: amount * 1000 - beforeMilli,
+          balance_after: amount * 1000,
+        });
+        const audit = store.database
+          .prepare(
+            "SELECT details_json FROM xp_audit WHERE action = 'xp.adjust' ORDER BY id DESC LIMIT 1",
+          )
+          .get();
+        expect(JSON.parse(audit.details_json)).to.deep.equal({
+          userId: alice,
+          amount,
+          operation: 'set',
+          reason: '경험치 지정',
+          ledgerId: ledger.id,
+        });
+        expect(XP_KO.adjustResult(result)).to.include('경험치를 지정했습니다.');
+        beforeMilli = amount * 1000;
+      }
+      expect(store.stats(guildId, null, 1, now).earnedXp).to.equal(0);
+    });
+
+    it('uses the latest transactional balance even when experience changes during Discord lookups', async () => {
+      await credit(alice, 1000);
+      const original = discord.member;
+      let reads = 0;
+      discord.member = async (id) => {
+        if (++reads === 3)
+          store.transaction(() =>
+            store.applyXp(guildId, alice, 1, {
+              key: 'interleaved-activity',
+              kind: 'voice',
+              timestamp: now,
+            }),
+          );
+        return original(id);
+      };
+      await assign(300, 'latest-balance');
+      expect(store.member(guildId, alice).xp_milli).to.equal(300000);
+      expect(
+        store.database
+          .prepare('SELECT delta_milli FROM xp_ledger WHERE operation_key = ?')
+          .get(`adjust:${owner}:latest-balance`).delta_milli,
+      ).to.equal(-700001);
+    });
+
+    it('does not reapply a retried assignment over later activity and rejects changed request bodies', async () => {
+      const first = await assign(500, 'assign-once');
+      await credit(alice, 25);
+      expect(await assign(500, 'assign-once')).to.deep.equal(first);
+      expect(store.profile(guildId, alice).xp).to.equal(525);
+      await rejects(assign(600, 'assign-once'), 'TRANSACTION_CONFLICT');
+      expect(
+        store.database
+          .prepare(
+            'SELECT COUNT(*) AS n FROM xp_ledger WHERE operation_key = ?',
+          )
+          .get(`adjust:${owner}:assign-once`).n,
+      ).to.equal(1);
+    });
+
+    it('preserves amount validation and rejects unauthorized and inactive targets', async () => {
+      for (const amount of [
+        -1,
+        0.001,
+        1.5,
+        1000000001,
+        NaN,
+        Infinity,
+        '0',
+        null,
+      ])
+        await rejects(assign(amount), 'INVALID_TRANSACTION');
+      for (const operation of ['add', 'remove', 'invalid'])
+        await rejects(
+          economy.execute('xp.adjust', owner, {
+            userId: alice,
+            amount: 0,
+            operation,
+            reason: '검증',
+            key: randomUUID(),
+          }),
+          'INVALID_TRANSACTION',
+        );
+      await rejects(assign(0, 'not-authorized', bob), 'FORBIDDEN');
+      store.leave(guildId, alice, now);
+      await rejects(assign(0), 'STALE_MEMBER');
+    });
+
+    it('rolls back the assignment and all its side effects if the audit write fails', async () => {
+      await credit(alice, 1000);
+      const counts = () =>
+        ['xp_ledger', 'xp_audit', 'xp_requests', 'xp_jobs'].map(
+          (table) =>
+            store.database.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()
+              .n,
+        );
+      const before = counts();
+      store.database.exec(
+        `CREATE TRIGGER reject_assignment BEFORE INSERT ON xp_audit WHEN NEW.action = 'xp.adjust' BEGIN SELECT RAISE(ABORT, 'audit failure'); END;`,
+      );
+      await rejects(assign(0), 'audit failure');
+      expect(store.profile(guildId, alice).xp).to.equal(1000);
+      expect(counts()).to.deep.equal(before);
+    });
+
+    it('updates level prefixes after both upward and downward assignments', async () => {
+      await enableNicknames();
+      for (let index = 0; index < 3; index += 1) await economy.tick();
+      for (const [amount, level] of [
+        [1000, 5],
+        [0, 0],
+      ]) {
+        await assign(amount);
+        now += 1000;
+        await economy.tick();
+        expect(members.get(alice).nickname).to.match(
+          new RegExp(`^\\[lv\\.${level}\\] `),
+        );
+        expect(store.profile(guildId, alice).level).to.equal(level);
+      }
+    });
+  });
+
   it('rolls back both gift legs and receipts if an outbox write fails', async () => {
     await credit(alice, 1000);
     store.database.exec(
@@ -852,77 +1006,9 @@ describe('XP economy transactions and durable recovery', () => {
     ).to.equal(0);
   });
 
-  it('confirms raffle snapshots, excludes stale generations and pays unique current humans once', async () => {
-    const preview = await economy.execute('raffle.preview', owner, {
-      winners: 2,
-      amount: 10,
-    });
-    expect(preview).to.include({ candidateCount: 3, totalXp: 20 });
-    store.leave(guildId, bob, now);
-    store.activate(guildId, bob, now + 1, 2);
-    members.get(bob).joinedAt = 2;
-    const result = await economy.execute('raffle.execute', owner, {
-      previewId: preview.previewId,
-      key: 'raffle',
-    });
-    expect(result.winners.map((item) => item.userId)).to.deep.equal([
-      owner,
-      alice,
-    ]);
-    expect(
-      await economy.execute('raffle.execute', owner, {
-        previewId: preview.previewId,
-        key: 'raffle',
-      }),
-    ).to.deep.equal(result);
-    expect(store.profile(guildId, bob).xp).to.equal(0);
-    expect(new Set(result.winners.map((item) => item.userId)).size).to.equal(2);
-    await rejects(
-      economy.execute('raffle.execute', owner, {
-        previewId: preview.previewId,
-        key: 'another',
-      }),
-      'RAFFLE_CONFLICT',
-    );
-  });
-
-  it('rejects stale raffle settings, expired confirmation, insufficient humans and caps', async () => {
-    await rejects(
-      economy.execute('raffle.preview', owner, { winners: 4, amount: 1 }),
-      'NOT_ENOUGH_CANDIDATES',
-    );
-    await rejects(
-      economy.execute('raffle.preview', owner, { winners: 1, amount: 10001 }),
-      'INVALID_RAFFLE',
-    );
-    const expired = await economy.execute('raffle.preview', owner, {
-      winners: 1,
-      amount: 1,
-    });
-    now += 300001;
-    await rejects(
-      economy.execute('raffle.execute', owner, {
-        previewId: expired.previewId,
-        key: 'expired',
-      }),
-      'PREVIEW_EXPIRED',
-    );
-    const stale = await economy.execute('raffle.preview', owner, {
-      winners: 1,
-      amount: 1,
-    });
-    await economy.execute('settings.update', owner, {
-      section: 'raffle',
-      version: 0,
-      patch: { maxWinners: 2 },
-    });
-    await rejects(
-      economy.execute('raffle.execute', owner, {
-        previewId: stale.previewId,
-        key: 'stale',
-      }),
-      'SETTINGS_CONFLICT',
-    );
+  it('rejects the retired snapshot raffle actions', async () => {
+    for (const action of ['raffle.preview', 'raffle.execute'])
+      await rejects(economy.execute(action, owner, {}), 'INVALID_ACTION');
   });
 
   it('leaves nicknames unchanged by default across level changes until explicitly enabled', async () => {
@@ -1622,6 +1708,84 @@ describe('XP economy transactions and durable recovery', () => {
     );
     expect(response.content).to.equal(XP_KO.ordersEmpty);
     expect(response.flags).to.equal(undefined);
+  });
+});
+
+describe('Renamed experience command options', () => {
+  it('keeps every financial request identical for current and cached legacy options', async () => {
+    const key = 'same-request';
+    const reason = '가격 XP 사유';
+    const cases = [
+      [XP_KO.giftCommand, 'gift.send', { userId: bob, amount: 101, key }],
+      ...['add', 'remove'].map((operation) => [
+        operation === 'add' ? XP_KO.addCommand : XP_KO.removeCommand,
+        'xp.adjust',
+        { userId: bob, amount: 101, key, operation, reason },
+      ]),
+      ...Object.entries(XP_KO.games).map(([game, metadata]) => [
+        metadata.command,
+        'game.play',
+        {
+          game,
+          amount: 101,
+          choice:
+            game === 'oddEven' ? 'odd' : game === 'dice' ? '3' : undefined,
+          key,
+          channelId: 'channel',
+        },
+      ]),
+    ];
+    for (const [commandName, action, input] of cases) {
+      const calls = [];
+      const economy = {
+        guildId,
+        store: { withMemberNames: (id, result) => result },
+        async execute(actualAction, userId, actualInput) {
+          calls.push({ action: actualAction, userId, input: actualInput });
+          return {
+            displayName: '회원',
+            ...actualInput,
+            amountXp: actualInput.amount,
+            receivedXp: 86,
+            feeXp: 15,
+            outcome: 'lose',
+            payoutXp: 0,
+            netXp: -101,
+            rtp: 94,
+            profile: { xp: 899 },
+            candidateCount: 3,
+            totalXp: 202,
+            previewId: 'preview',
+            expiresAt: Date.now() + 600000,
+          };
+        },
+      };
+      for (const amountName of ['경험치', '금액']) {
+        const result = await economyReply(economy, {
+          commandName,
+          id: key,
+          user: { id: alice },
+          channelId: 'channel',
+          options: {
+            getUser: () => ({ id: bob }),
+            getRole: () => null,
+            getInteger: (name) =>
+              name === amountName
+                ? 101
+                : name === XP_KO.winnersOption
+                  ? 2
+                  : null,
+            getString: (name) =>
+              name === XP_KO.reasonOption ? reason : (input.choice ?? null),
+          },
+        });
+        expect(result.content).to.include('101 xp');
+      }
+      expect(calls).to.deep.equal([
+        { action, userId: alice, input },
+        { action, userId: alice, input },
+      ]);
+    }
   });
 });
 

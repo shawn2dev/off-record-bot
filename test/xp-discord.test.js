@@ -84,6 +84,7 @@ function fixture() {
   };
   const bot = { ...member, id: '555555555555555555', user: { bot: true } };
   const client = {
+    user: { id: bot.id },
     isReady: () => true,
     guilds: { cache: new Map([[guildId, guild]]) },
     rest: {
@@ -104,10 +105,114 @@ function fixture() {
     guild,
     client,
     role,
+    bot,
   };
 }
 
 describe('Trusted Discord economy adapter', () => {
+  it('checks raffle channel guild and send/embed permissions before reserving experience', async () => {
+    const { discord, client } = fixture();
+    const channel = {
+      guildId,
+      isTextBased: () => true,
+      isThread: () => false,
+      permissionsFor: () => ({ has: () => true }),
+    };
+    client.channels = { fetch: async () => channel };
+    await discord.raffleChannel(roleId);
+    channel.guildId = '999999999999999999';
+    let caught;
+    try {
+      await discord.raffleChannel(roleId);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.code).to.equal('RAFFLE_CHANNEL');
+    channel.guildId = guildId;
+    channel.permissionsFor = () => ({ has: () => false });
+    caught = null;
+    try {
+      await discord.raffleChannel(roleId);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.code).to.equal('RAFFLE_CHANNEL');
+  });
+
+  it('uses stable Discord nonces, updates results and only replaces genuinely deleted messages', async () => {
+    const { discord, client } = fixture();
+    const calls = [];
+    client.rest.post = async (route, { body }) => {
+      calls.push({ route, body });
+      return { id: userId };
+    };
+    client.rest.patch = async (route, { body }) => {
+      calls.push({ route, body });
+      return { id: userId };
+    };
+    const raffle = {
+      id: 'a'.repeat(22),
+      channel_id: roleId,
+      message_id: null,
+      state: 'announcing',
+    };
+    const body = { components: [], allowed_mentions: { parse: [] } };
+    await discord.raffleMessage(raffle, body);
+    await discord.raffleMessage(raffle, body);
+    expect(calls[0].body).to.include({
+      nonce: `r${raffle.id}`,
+      enforce_nonce: true,
+    });
+    expect(calls[1].body.nonce).to.equal(calls[0].body.nonce);
+    raffle.message_id = userId;
+    raffle.state = 'completed';
+    await discord.raffleMessage(raffle, body);
+    expect(calls[2].route).to.equal(`/channels/${roleId}/messages/${userId}`);
+    client.rest.patch = async () => {
+      throw Object.assign(new Error('deleted'), { code: 10008 });
+    };
+    await discord.raffleMessage(raffle, body);
+    expect(calls[3].body.nonce).to.equal(`e${raffle.id}`);
+    client.rest.patch = async () => {
+      throw new Error('offline');
+    };
+    let caught;
+    try {
+      await discord.raffleMessage(raffle, body);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.message).to.equal('offline');
+    expect(calls).to.have.length(4);
+  });
+
+  it('does not invalidate actor or role reads for repeated unrelated member updates', async () => {
+    const { discord, guild, member } = fixture();
+    const memberFetch = guild.members.fetch;
+    const rolesFetch = guild.roles.fetch;
+    let memberReads = 0;
+    let roleReads = 0;
+    guild.members.fetch = async (input) => {
+      memberReads += 1;
+      discord.invalidateReadCache('666666666666666666');
+      return memberFetch(input);
+    };
+    guild.roles.fetch = async () => {
+      roleReads += 1;
+      discord.invalidateReadCache('666666666666666666');
+      return rolesFetch();
+    };
+    expect(
+      (await discord.member(userId, { cached: true })).roleIds,
+    ).to.deep.equal([...member.roles.cache.keys()]);
+    await discord.roles({ cached: true });
+    discord.invalidateReadCache('666666666666666666');
+    await discord.member(userId, { cached: true });
+    await discord.roles({ cached: true });
+    expect(memberReads).to.equal(1);
+    expect(roleReads).to.equal(1);
+  });
+
   it('does not retain revoked roles after member-event invalidation', async () => {
     const { discord, member } = fixture();
     expect(
@@ -118,6 +223,94 @@ describe('Trusted Discord economy adapter', () => {
     expect(
       (await discord.member(userId, { cached: true })).roleIds,
     ).to.deep.equal([]);
+  });
+
+  it('uses the latest member event after both read attempts were invalidated', async () => {
+    const { discord, guild, member } = fixture();
+    let reads = 0;
+    guild.members.fetch = async () => {
+      reads += 1;
+      const old = {
+        ...member,
+        roles: { ...member.roles, cache: new Map([[roleId, {}]]) },
+      };
+      if (reads === 1) discord.invalidateReadCache(userId);
+      else {
+        member.roles.cache.clear();
+        member.nickname = '최신 이름';
+        discord.observeMember(member);
+      }
+      return old;
+    };
+    const value = await discord.member(userId, { cached: true });
+    expect(value.roleIds).to.deep.equal([]);
+    expect(value.nickname).to.equal('최신 이름');
+    value.roleIds.push(unsafeId);
+    expect(
+      (await discord.member(userId, { cached: true })).roleIds,
+    ).to.deep.equal([]);
+    expect(reads).to.equal(2);
+    await discord.member(userId);
+    expect(reads).to.equal(3);
+  });
+
+  it('invalidates role metadata when the bot member changes but not for other members', async () => {
+    const { discord, guild, member, bot } = fixture();
+    const fetch = sinon.spy(guild.roles, 'fetch');
+    expect((await discord.roles({ cached: true }))[0].manageable).to.equal(
+      true,
+    );
+    discord.observeMember(member);
+    await discord.roles({ cached: true });
+    expect(fetch.callCount).to.equal(1);
+    guild.members.me.permissions = permissions();
+    discord.observeMember(bot);
+    expect((await discord.roles({ cached: true }))[0].manageable).to.equal(
+      false,
+    );
+    expect(fetch.callCount).to.equal(2);
+    expect(() =>
+      discord.observeMember({ ...member, guild: { id: 'other' } }),
+    ).to.throw('INVALID_MEMBER');
+  });
+
+  it('invalidates but does not cache incomplete member-available events', async () => {
+    const { discord, guild, member } = fixture();
+    const fetch = sinon.spy(guild.members, 'fetch');
+    await discord.member(userId, { cached: true });
+    const incomplete = {
+      ...member,
+      joinedTimestamp: null,
+      roles: { ...member.roles, cache: new Map([[unsafeId, {}]]) },
+    };
+    expect(discord.observeMember(incomplete)).to.equal(null);
+    expect(
+      (await discord.member(userId, { cached: true })).roleIds,
+    ).to.deep.equal([roleId]);
+    expect(fetch.callCount).to.equal(2);
+    expect(discord.observeMember({ ...member, partial: true })).to.equal(null);
+  });
+
+  it('discards snapshots cached during role and nickname writes after those writes settle', async () => {
+    for (const action of ['addRole', 'setNickname']) {
+      const { discord, client, member, guild, role } = fixture();
+      member.roles.cache.clear();
+      const fetchRoles = sinon.spy(guild.roles, 'fetch');
+      await discord.member(userId, { cached: true });
+      await discord.roles({ cached: true });
+      const method = action === 'addRole' ? 'put' : 'patch';
+      client.rest[method] = async () => {
+        await discord.member(userId, { cached: true });
+        if (action === 'addRole') member.roles.cache.set(roleId, role);
+        else member.nickname = '새 별명';
+      };
+      await discord[action](userId, action === 'addRole' ? roleId : '새 별명');
+      const current = await discord.member(userId, { cached: true });
+      if (action === 'addRole') expect(current.roleIds).to.deep.equal([roleId]);
+      else expect(current.nickname).to.equal('새 별명');
+      await discord.roles({ cached: true });
+      expect(fetchRoles.callCount).to.equal(1);
+    }
   });
 
   it('shares read lookups, isolates returned values and expires them after five seconds', async () => {
@@ -161,23 +354,97 @@ describe('Trusted Discord economy adapter', () => {
     expect(roles.callCount).to.equal(3);
   });
 
-  it('rejects a read started before invalidation and does not delete the newer in-flight lookup', async () => {
+  it('retries invalidated reads using the newer shared lookup without returning revoked roles', async () => {
     const { discord, guild, member } = fixture();
     const releases = [];
-    guild.members.fetch = () =>
-      new Promise((resolve) => releases.push(() => resolve(member)));
-    const old = discord.member(userId, { cached: true }).then(
-      () => expect.fail('Invalidated metadata must not be returned.'),
-      (error) => expect(error.code).to.equal('UNAVAILABLE'),
-    );
+    guild.members.fetch = () => {
+      const snapshot = {
+        ...member,
+        roles: { ...member.roles, cache: new Map(member.roles.cache) },
+      };
+      return new Promise((resolve) => releases.push(() => resolve(snapshot)));
+    };
+    const old = discord.member(userId, { cached: true });
+    member.roles.cache.clear();
     discord.invalidateReadCache();
     const current = discord.member(userId, { cached: true });
     releases[0]();
-    await old;
     const shared = discord.member(userId, { cached: true });
     expect(releases).to.have.length(2);
     releases[1]();
-    expect(await current).to.deep.equal(await shared);
+    const values = await Promise.all([old, current, shared]);
+    for (const value of values) expect(value.roleIds).to.deep.equal([]);
+    values[0].roleIds.push(unsafeId);
+    expect(values[1].roleIds).to.deep.equal([]);
+    expect(
+      (await discord.member(userId, { cached: true })).roleIds,
+    ).to.deep.equal([]);
+    expect(releases).to.have.length(2);
+  });
+
+  it('bounds invalidation retries and never caches repeatedly invalidated snapshots', async () => {
+    const { discord, guild, member } = fixture();
+    let reads = 0;
+    let invalidate = true;
+    guild.members.fetch = async () => {
+      reads += 1;
+      if (invalidate) discord.invalidateReadCache();
+      return member;
+    };
+    await discord.member(userId, { cached: true }).then(
+      () =>
+        expect.fail('Continuously invalidated metadata must fail explicitly.'),
+      (error) => expect(error.code).to.equal('UNAVAILABLE'),
+    );
+    expect(reads).to.equal(2);
+    invalidate = false;
+    expect(
+      (await discord.member(userId, { cached: true })).roleIds,
+    ).to.deep.equal([roleId]);
+    await discord.member(userId, { cached: true });
+    expect(reads).to.equal(3);
+  });
+
+  it('does not repeat fresh mutation lookups or disguise provider errors during a retry', async () => {
+    const { discord, guild, member } = fixture();
+    let reads = 0;
+    guild.members.fetch = async () => {
+      reads += 1;
+      discord.invalidateReadCache();
+      return member;
+    };
+    await discord.member(userId);
+    expect(reads).to.equal(1);
+    guild.members.fetch = async () => {
+      reads += 1;
+      if (reads === 2) {
+        discord.invalidateReadCache();
+        return member;
+      }
+      throw new Error('offline');
+    };
+    await discord.member(userId, { cached: true }).then(
+      () => expect.fail('A provider error must remain visible.'),
+      (error) => expect(error.message).to.equal('offline'),
+    );
+    expect(reads).to.equal(3);
+  });
+
+  it('rejects an in-flight result if Discord disconnects before it resolves', async () => {
+    const { discord, guild, member, client } = fixture();
+    let release;
+    guild.members.fetch = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+    const pending = discord.member(userId, { cached: true });
+    client.isReady = () => false;
+    release(member);
+    await pending.then(
+      () => expect.fail('Disconnected metadata must not be returned.'),
+      (error) =>
+        expect(error.message).to.equal('Discord guild is unavailable.'),
+    );
   });
 
   it('does not cache missing members or failed requests', async () => {

@@ -598,7 +598,7 @@ describe('Attendance counters and ranking interactions', () => {
       commandName: '출석',
     };
     const first = xpReply(store, interaction, 0);
-    expect(first.content).to.include('750점');
+    expect(first.content).to.include('750 xp');
     expect(first.embeds[0].fields.map((field) => field.value)).to.deep.equal([
       '1일 · 1위',
       '1일 · 1위',

@@ -446,13 +446,19 @@ describe('XP commands and configuration', () => {
         expect([
           '대상',
           '기간',
-          '금액',
+          '경험치',
           '사유',
           '인원',
           '대상역할',
+          '역할',
           '주문번호',
           '처리',
           '선택',
+          '시간',
+          '최소레벨',
+          '최고레벨',
+          '경험치차감',
+          '참여버튼',
         ]).to.include(option.name);
         expect(option.description).to.match(/[가-힣]/u);
         expect(option.description).not.to.match(/[A-Za-z]/);
@@ -464,7 +470,7 @@ describe('XP commands and configuration', () => {
     expect(days).to.include({ min_value: 1, max_value: 30 });
   });
 
-  it('renders all display states in Korean even for English Discord clients', () => {
+  it('renders Korean display states with the fixed xp unit even for English Discord clients', () => {
     const store = new XpStore(':memory:');
     try {
       const responses = [];
@@ -500,12 +506,16 @@ describe('XP commands and configuration', () => {
         .replaceAll('Tester', '')
         .replace(/<@[^>]+>/g, '');
       expect(text).to.match(/[가-힣]/u);
-      expect(text).not.to.match(/[A-Za-z]/);
+      expect(text.replace(/\d+(?:\.\d+)? xp\b/g, '')).not.to.match(/[A-Za-z]/);
       expect(text).to.include('순위 없음');
       expect(text).to.include('아직 기록된 활동이 없습니다.');
       expect(text).to.include('오늘은 이미 출석했습니다.');
-      for (const value of Object.values(XP_KO)) {
+      for (const [key, value] of Object.entries(XP_KO)) {
         if (typeof value !== 'string') continue;
+        if (key === 'xpUnit') {
+          expect(value).to.equal('xp');
+          continue;
+        }
         expect(value).to.match(/[가-힣]/u);
         expect(value).not.to.match(/[A-Za-z]/);
       }
@@ -560,7 +570,7 @@ describe('XP commands and configuration', () => {
       options: { getUser: () => null, getInteger: () => null },
     };
     try {
-      expect(xpReply(store, interaction, 0).content).to.include('500점');
+      expect(xpReply(store, interaction, 0).content).to.include('500 xp');
       expect(xpReply(store, interaction, 0).content).to.equal(
         XP_KO.attendanceAlready,
       );
@@ -572,7 +582,7 @@ describe('XP commands and configuration', () => {
       expect(
         rank.embeds[0].fields.find((field) => field.name === XP_KO.xpLabel)
           .value,
-      ).to.equal('500');
+      ).to.equal('500 xp');
       expect(rank.allowedMentions.parse).to.deep.equal([]);
       const stats = xpReply(
         store,
@@ -583,19 +593,103 @@ describe('XP commands and configuration', () => {
         stats.embeds[0].fields.find(
           (field) => field.name === XP_KO.earnedXpLabel,
         ).value,
-      ).to.equal('500');
+      ).to.equal('500 xp');
       const leaderboard = xpReply(
         store,
         { ...interaction, commandName: XP_KO.leaderboardCommand },
         0,
       );
-      expect(leaderboard.embeds[0].description).to.include('경험치 500점');
+      expect(leaderboard.embeds[0].description).to.include('경험치 500 xp');
       expect(() =>
         xpReply(store, { ...interaction, commandName: 'gift' }, 0),
       ).to.throw('Unknown');
     } finally {
       store.close();
     }
+  });
+});
+
+describe('Experience display terminology', () => {
+  it('uses experience labels and lowercase xp throughout native command metadata and fixed messages', () => {
+    const strings = (value) =>
+      Object.values(value).flatMap((item) =>
+        typeof item === 'string'
+          ? [item]
+          : item && typeof item === 'object'
+            ? strings(item)
+            : [],
+      );
+    const commands = xpCommands();
+    for (const text of [...strings(XP_KO), ...strings(commands)]) {
+      expect(text).not.to.match(
+        /\bXP\b|잔액|금액|가격|수수료|환불|손익|원금|배당|베팅|당첨금/,
+      );
+    }
+    expect(XP_KO.priceLabel).to.equal('필요 경험치');
+    expect(XP_KO.afterBalanceLabel).to.equal('구매 후 예상 경험치');
+    const amounts = commands.flatMap(
+      (command) =>
+        command.options?.filter((option) => option.name === '경험치') ?? [],
+    );
+    expect(amounts).to.have.length(8);
+    for (const option of amounts)
+      expect(option).to.include({
+        type: 4,
+        min_value: 1,
+        max_value: 1000000000,
+        required: true,
+      });
+    for (const value of [0, 1, 0.001, -1, 1000000000])
+      expect(XP_KO.xpValue(value)).to.equal(`${value} xp`);
+  });
+
+  it('preserves quantities, gross game results and user-written names, product titles and reasons', () => {
+    const displayName = '금액 XP 이름';
+    expect(
+      XP_KO.giftResult({
+        displayName,
+        amountXp: 101,
+        feeXp: 15,
+        receivedXp: 86,
+      }),
+    ).to.equal(
+      `${displayName}님에게 86 xp를 선물했습니다. 보낸 경험치 101 xp · 선물 차감 경험치 15 xp`,
+    );
+    const reason = '잔액 가격 XP 사유';
+    expect(
+      XP_KO.adjustResult({
+        displayName,
+        operation: 'remove',
+        amountXp: 101,
+        reason,
+      }),
+    ).to.include(`101 xp · 사유: ${reason}`);
+    expect(
+      XP_KO.orderEntry({
+        id: 42,
+        product: { title: '가격 XP 상품' },
+        amountXp: 100,
+        state: 'refunded',
+      }),
+    ).to.equal('#42 가격 XP 상품 · 100 xp · 경험치 반환 완료');
+    const game = XP_KO.gameResult({
+      outcome: 'lose',
+      amountXp: 101,
+      payoutXp: 0,
+      netXp: -101,
+      rtp: 94,
+      profile: { xp: 899 },
+    });
+    expect(game).to.include(
+      '참여 경험치 101 xp · 획득 경험치(사용분 포함) 0 xp · 경험치 변동 -101 xp',
+    );
+    expect(game).to.include('지급률 94% · 보유 경험치 899 xp');
+    expect(
+      XP_KO.raffleResult({
+        totalXp: 0.002,
+        winners: [{ displayName, amountXp: 0.002 }],
+      }),
+    ).to.include(`${displayName} · 0.002 xp`);
   });
 });
 

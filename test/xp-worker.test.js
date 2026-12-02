@@ -189,6 +189,39 @@ describe('Private XP Worker gateway', () => {
     expect(JSON.stringify(log.args)).not.to.contain('private-token');
   });
 
+  it('forwards local origins and exposes failures only to explicitly allowed local origins', async () => {
+    sinon.stub(console, 'error');
+    const local = 'http://localhost:3000';
+    const upstream = sinon.stub().resolves(new Response('{"status":"ok"}'));
+    const env = {
+      ...environment(upstream),
+      XP_API_ALLOWED_SITE_ORIGINS: `${SITE},${local}`,
+    };
+    expect(
+      (
+        await worker.fetch(
+          request('/api/me', {
+            headers: { Origin: local },
+          }),
+          env,
+        )
+      ).status,
+    ).to.equal(200);
+    expect(upstream.firstCall.args[1].headers.get('Origin')).to.equal(local);
+    for (const origin of [local, 'http://localhost:3001']) {
+      const response = await worker.fetch(
+        request('/api/me', {
+          headers: { Origin: origin },
+        }),
+        { ...env, PRIVATE_API: undefined },
+      );
+      expect(response.status).to.equal(503);
+      expect(response.headers.get('Access-Control-Allow-Origin')).to.equal(
+        origin === local ? local : null,
+      );
+    }
+  });
+
   it('fails explicitly when the private binding is missing and does not allow foreign CORS origins', async () => {
     const log = sinon.stub(console, 'error');
     const response = await worker.fetch(

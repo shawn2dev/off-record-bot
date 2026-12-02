@@ -54,6 +54,13 @@ export function readXpApiConfig(env = process.env, botConfig = {}) {
     allowLocalHttp,
     'XP_DASHBOARD_URL',
   );
+  const dashboardUrls = env.XP_DASHBOARD_ALLOWED_URLS
+    ? env.XP_DASHBOARD_ALLOWED_URLS.split(',').map(
+        (value) =>
+          webUrl(value.trim(), allowLocalHttp, 'XP_DASHBOARD_ALLOWED_URLS')
+            .href,
+      )
+    : [site.href];
   const allowedOrigins = (env.XP_API_ALLOWED_SITE_ORIGINS || site.origin)
     .split(',')
     .map(
@@ -65,8 +72,15 @@ export function readXpApiConfig(env = process.env, botConfig = {}) {
           true,
         ).origin,
     );
-  if (!allowedOrigins.includes(site.origin)) {
-    throw new Error('The dashboard origin must be explicitly allowed.');
+  if (
+    !dashboardUrls.includes(site.href) ||
+    dashboardUrls.some(
+      (value) => !allowedOrigins.includes(new URL(value).origin),
+    )
+  ) {
+    throw new Error(
+      'Every dashboard URL and origin must be explicitly allowed.',
+    );
   }
   const clientId = env.XP_OAUTH_CLIENT_ID || botConfig.applicationId;
   if (!/^\d{17,20}$/.test(clientId ?? '')) {
@@ -87,6 +101,7 @@ export function readXpApiConfig(env = process.env, botConfig = {}) {
     port: integer(env.XP_API_PORT, 8080, 1, 65535, 'XP_API_PORT'),
     apiOrigin: api.origin,
     dashboardUrl: site.href,
+    dashboardUrls: [...new Set(dashboardUrls)],
     allowedOrigins: [...new Set(allowedOrigins)],
     clientId,
     clientSecret: env.XP_OAUTH_CLIENT_SECRET,

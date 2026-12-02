@@ -11,6 +11,7 @@ import { XP_OWNER_ID } from '../src/xp-settings.js';
 const USER = '123456789012345678';
 const GUILD = '234567890123456789';
 const APP = '345678901234567890';
+const LOCAL_DASHBOARD = 'http://localhost:3000/dashboard';
 const owner = { userId: XP_OWNER_ID, roleIds: [] };
 const random = () => randomBytes(32).toString('base64url');
 const proof = () => {
@@ -43,9 +44,14 @@ const normalizedMember = (userId) => ({
   manageable: true,
 });
 
-async function login(auth, config, values = proof()) {
+async function login(
+  auth,
+  config,
+  values = proof(),
+  returnTo = config.dashboardUrl,
+) {
   const started = await auth.begin({
-    returnTo: config.dashboardUrl,
+    returnTo,
     ...values,
   });
   const providerState = new URL(started.redirect).searchParams.get('state');
@@ -73,6 +79,45 @@ async function login(auth, config, values = proof()) {
 }
 
 describe('Dashboard API configuration and admission limits', () => {
+  it('requires explicit dashboard URLs, matching origins and opt-in loopback HTTP', () => {
+    const dashboard = configForTest().dashboardUrl;
+    const valid = {
+      XP_API_ENABLED: 'true',
+      XP_API_ORIGIN: 'https://api.off-record.test',
+      XP_OAUTH_CLIENT_ID: APP,
+      XP_GUILD_ID: GUILD,
+      XP_OAUTH_CLIENT_SECRET: 'private-test-client-secret',
+      XP_DASHBOARD_URL: dashboard,
+      XP_DASHBOARD_ALLOWED_URLS: `${dashboard},${LOCAL_DASHBOARD},${dashboard}`,
+      XP_API_ALLOWED_SITE_ORIGINS:
+        'https://dashboard.off-record.test,http://localhost:3000',
+      XP_API_ALLOW_HTTP_LOCAL: 'true',
+    };
+    const configured = readXpApiConfig(valid);
+    expect(configured.dashboardUrls).to.deep.equal([
+      dashboard,
+      LOCAL_DASHBOARD,
+    ]);
+    expect(configured.dashboardUrl).to.equal(dashboard);
+    expect(configured.secure).to.equal(true);
+    expect(configForTest().dashboardUrls).to.deep.equal([dashboard]);
+    for (const patch of [
+      { XP_API_ALLOW_HTTP_LOCAL: 'false' },
+      { XP_API_ALLOWED_SITE_ORIGINS: 'https://dashboard.off-record.test' },
+      { XP_DASHBOARD_ALLOWED_URLS: LOCAL_DASHBOARD },
+      {
+        XP_DASHBOARD_ALLOWED_URLS: `${dashboard},http://remote.test/dashboard`,
+      },
+      { XP_DASHBOARD_ALLOWED_URLS: `${dashboard},${LOCAL_DASHBOARD}?bad=1` },
+      { XP_DASHBOARD_ALLOWED_URLS: `${dashboard},${LOCAL_DASHBOARD}#bad` },
+      {
+        XP_DASHBOARD_ALLOWED_URLS: `${dashboard},http://user@localhost:3000/dashboard`,
+      },
+      { XP_DASHBOARD_ALLOWED_URLS: `${dashboard},` },
+    ])
+      expect(() => readXpApiConfig({ ...valid, ...patch })).to.throw();
+  });
+
   it('disables the listener by default and rejects unsafe public configuration', () => {
     expect(readXpApiConfig({})).to.equal(null);
     const valid = {
@@ -214,6 +259,120 @@ describe('Dashboard OAuth and browser-bound sessions', () => {
     });
   });
   afterEach(() => store.close());
+
+  it('rejects local login by default and permits only exact configured return URLs', async () => {
+    await auth.begin({ returnTo: LOCAL_DASHBOARD, ...proof() }).then(
+      () => expect.fail(),
+      (error) => expect(error.code).to.equal('INVALID_LOGIN'),
+    );
+    config.dashboardUrls.push(LOCAL_DASHBOARD);
+    for (const returnTo of [
+      'http://localhost:3001/dashboard',
+      'http://127.0.0.1:3000/dashboard',
+      'http://localhost:3000/other',
+      `${LOCAL_DASHBOARD}?extra=1`,
+      `${LOCAL_DASHBOARD}#extra`,
+      'http://localhost.evil.test:3000/dashboard',
+    ])
+      await auth.begin({ returnTo, ...proof() }).then(
+        () => expect.fail(),
+        (error) => expect(error.code).to.equal('INVALID_LOGIN'),
+      );
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_auth_states').get()
+        .n,
+    ).to.equal(0);
+  });
+
+  it('returns local login, session restoration and expired restoration to the local dashboard', async () => {
+    config.dashboardUrls.push(LOCAL_DASHBOARD);
+    const loggedIn = await login(auth, config, proof(), LOCAL_DASHBOARD);
+    const landed = new URL(loggedIn.completed.redirect);
+    expect(`${landed.origin}${landed.pathname}`).to.equal(LOCAL_DASHBOARD);
+    expect(loggedIn.completed.cookies.join(' ')).to.include('; Secure');
+    const values = proof();
+    const restored = await auth.begin({
+      returnTo: LOCAL_DASHBOARD,
+      ...values,
+      restore: true,
+      cookieHeader: loggedIn.cookieHeader,
+    });
+    const restoredUrl = new URL(restored.redirect);
+    expect(`${restoredUrl.origin}${restoredUrl.pathname}`).to.equal(
+      LOCAL_DASHBOARD,
+    );
+    expect(
+      auth.exchange({
+        code: restoredUrl.searchParams.get('offrecord_code'),
+        verifier: values.verifier,
+        attempt: values.attempt,
+      }).accessToken,
+    ).to.have.length(43);
+    const expired = new URL(
+      (
+        await auth.begin({
+          returnTo: LOCAL_DASHBOARD,
+          ...proof(),
+          restore: true,
+        })
+      ).redirect,
+    );
+    expect(`${expired.origin}${expired.pathname}`).to.equal(LOCAL_DASHBOARD);
+    expect(expired.searchParams.get('offrecord_error')).to.equal(
+      'session_expired',
+    );
+    const production = await login(auth, config);
+    const productionUrl = new URL(production.completed.redirect);
+    expect(`${productionUrl.origin}${productionUrl.pathname}`).to.equal(
+      config.dashboardUrl,
+    );
+  });
+
+  it('returns local cancellation locally and rejects removed or tampered stored return URLs', async () => {
+    config.dashboardUrls.push(LOCAL_DASHBOARD);
+    const started = await auth.begin({ returnTo: LOCAL_DASHBOARD, ...proof() });
+    const callback = {
+      state: new URL(started.redirect).searchParams.get('state'),
+      cookieHeader: started.cookies[0].split(';')[0],
+      error: 'access_denied',
+    };
+    const cancelled = new URL((await auth.callback(callback)).redirect);
+    expect(`${cancelled.origin}${cancelled.pathname}`).to.equal(
+      LOCAL_DASHBOARD,
+    );
+    expect(cancelled.searchParams.get('offrecord_error')).to.equal(
+      'login_cancelled',
+    );
+    expect(providerCalls).to.have.length(0);
+    for (const target of [
+      LOCAL_DASHBOARD,
+      'https://untrusted.test/dashboard',
+    ]) {
+      const pending = await auth.begin({
+        returnTo: LOCAL_DASHBOARD,
+        ...proof(),
+      });
+      store.database
+        .prepare('UPDATE xp_auth_states SET return_to = ?')
+        .run(target);
+      config.dashboardUrls = [config.dashboardUrl];
+      await auth
+        .callback({
+          state: new URL(pending.redirect).searchParams.get('state'),
+          cookieHeader: pending.cookies[0].split(';')[0],
+          code: 'code',
+        })
+        .then(
+          () => expect.fail(),
+          (error) => expect(error.code).to.equal('INVALID_LOGIN'),
+        );
+      expect(() =>
+        auth.redirect({ offrecord_error: 'login_failed' }, target),
+      ).to.throw('INVALID_LOGIN');
+      config.dashboardUrls.push(LOCAL_DASHBOARD);
+    }
+    expect(providerCalls).to.have.length(0);
+  });
 
   it('uses identify only, verifies state and cookie, and consumes the OAuth callback once', async () => {
     const values = proof();
@@ -794,6 +953,127 @@ describe('Authenticated HTTP API', () => {
         expect(logged).not.to.contain(secret);
     } finally {
       warning.restore();
+    }
+  });
+
+  it('supports local HTTP login and exact CORS without changing production login', async () => {
+    config.dashboardUrls.push(LOCAL_DASHBOARD);
+    config.allowedOrigins.push('http://localhost:3000');
+    const values = proof();
+    const started = await fetch(
+      `${base}/auth/start?${new URLSearchParams({
+        return_to: LOCAL_DASHBOARD,
+        challenge: values.challenge,
+        attempt: values.attempt,
+      })}`,
+      { redirect: 'manual' },
+    );
+    expect(started.status).to.equal(303);
+    const callback = await fetch(
+      `${base}/auth/callback?${new URLSearchParams({
+        state: new URL(started.headers.get('location')).searchParams.get(
+          'state',
+        ),
+        code: 'provider-code',
+      })}`,
+      {
+        headers: { Cookie: started.headers.getSetCookie()[0].split(';')[0] },
+        redirect: 'manual',
+      },
+    );
+    const landed = new URL(callback.headers.get('location'));
+    expect(`${landed.origin}${landed.pathname}`).to.equal(LOCAL_DASHBOARD);
+    const localHeaders = { Origin: 'http://localhost:3000' };
+    const exchanged = await request(base, config, null, '/auth/exchange', {
+      method: 'POST',
+      headers: localHeaders,
+      body: JSON.stringify({
+        code: landed.searchParams.get('offrecord_code'),
+        verifier: values.verifier,
+        attempt: values.attempt,
+      }),
+    });
+    expect(exchanged.status).to.equal(200);
+    expect(exchanged.headers.get('access-control-allow-origin')).to.equal(
+      'http://localhost:3000',
+    );
+    const accessToken = (await exchanged.json()).accessToken;
+    expect(
+      (
+        await request(base, config, accessToken, '/api/me', {
+          headers: localHeaders,
+        })
+      ).status,
+    ).to.equal(200);
+    expect((await request(base, config, token, '/api/me')).status).to.equal(
+      200,
+    );
+    for (const origin of [
+      'http://localhost:3001',
+      'http://localhost.evil.test:3000',
+    ])
+      expect(
+        (
+          await request(base, config, accessToken, '/api/me', {
+            headers: { Origin: origin },
+          })
+        ).status,
+      ).to.equal(403);
+    const preflight = await request(base, config, null, '/auth/exchange', {
+      method: 'OPTIONS',
+      headers: {
+        ...localHeaders,
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'content-type',
+      },
+    });
+    expect(preflight.status).to.equal(204);
+    expect(preflight.headers.get('access-control-allow-origin')).to.equal(
+      'http://localhost:3000',
+    );
+  });
+
+  it('routes trusted local callback cancellation and provider errors locally without leaking diagnostics', async () => {
+    config.dashboardUrls.push(LOCAL_DASHBOARD);
+    const warning = sinon.stub(console, 'warn');
+    const errorLog = sinon.stub(console, 'error');
+    const provider = sinon
+      .stub(running.api.auth, 'fetcher')
+      .resolves(new Response('', { status: 503 }));
+    try {
+      for (const cancelled of [true, false]) {
+        const started = await running.api.auth.begin({
+          returnTo: LOCAL_DASHBOARD,
+          ...proof(),
+        });
+        const query = new URLSearchParams({
+          state: new URL(started.redirect).searchParams.get('state'),
+          ...(cancelled
+            ? { error: 'access_denied' }
+            : { code: 'private-provider-code' }),
+        });
+        const response = await fetch(`${base}/auth/callback?${query}`, {
+          headers: { Cookie: started.cookies[0].split(';')[0] },
+          redirect: 'manual',
+        });
+        expect(response.status).to.equal(303);
+        const landed = new URL(response.headers.get('location'));
+        expect(`${landed.origin}${landed.pathname}`).to.equal(LOCAL_DASHBOARD);
+        expect(landed.searchParams.get('offrecord_error')).to.equal(
+          cancelled ? 'login_cancelled' : 'login_failed',
+        );
+        expect(response.headers.getSetCookie().join(' ')).to.include(
+          'Max-Age=0',
+        );
+      }
+      expect(warning.calledOnce).to.equal(true);
+      expect(JSON.stringify([warning.args, errorLog.args])).not.to.contain(
+        'private-provider-code',
+      );
+    } finally {
+      provider.restore();
+      warning.restore();
+      errorLog.restore();
     }
   });
 

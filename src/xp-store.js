@@ -173,8 +173,11 @@ export class XpStore {
       if (current.version !== expectedVersion)
         throw new XpError('SETTINGS_CONFLICT');
       const value = validateXpSettings(section, patch, current.value);
-      if (section === 'access') {
-        const roleIds = Object.keys(value.adminRoles);
+      if (section === 'access' || section === 'raffle') {
+        const roleIds =
+          section === 'access'
+            ? Object.keys(value.adminRoles)
+            : value.adminRoleIds;
         for (const roleId of roleIds) {
           if (
             this.database
@@ -336,9 +339,16 @@ export class XpStore {
         'purchase',
         'game_bet',
         'game_payout',
+        'raffle_reserve',
         'raffle',
       ].includes(kind) ||
-      (['reset', 'gift_send', 'purchase', 'game_bet'].includes(kind)
+      ([
+        'reset',
+        'gift_send',
+        'purchase',
+        'game_bet',
+        'raffle_reserve',
+      ].includes(kind)
         ? deltaMilli > 0
         : kind !== 'adjust' && deltaMilli < 0) ||
       (expectedResetVersion !== null &&

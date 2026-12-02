@@ -1,4 +1,4 @@
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -226,6 +226,51 @@ export function migrateXpDatabase(database) {
           FROM xp_nicknames
           WHERE length(COALESCE(applied_name, original_nickname, base_name)) > 0;
       `);
+    }
+    if (version < 5) {
+      database.exec(`
+        CREATE TABLE xp_timed_raffles (
+          id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+          channel_id TEXT NOT NULL, message_id TEXT, state TEXT NOT NULL,
+          amount_xp INTEGER NOT NULL, fee_xp INTEGER NOT NULL,
+          payout_xp INTEGER NOT NULL, deduct_xp INTEGER NOT NULL,
+          generation INTEGER NOT NULL, reset_version INTEGER NOT NULL,
+          role_id TEXT, min_level INTEGER, max_level INTEGER,
+          use_button INTEGER NOT NULL, ends_at INTEGER NOT NULL,
+          result_json TEXT, notify_pending INTEGER NOT NULL DEFAULT 1,
+          next_attempt_at INTEGER NOT NULL DEFAULT 0,
+          error_code TEXT, created_at INTEGER NOT NULL
+        );
+        CREATE INDEX xp_timed_raffles_due ON xp_timed_raffles (guild_id, state, ends_at);
+        CREATE INDEX xp_timed_raffles_notify ON xp_timed_raffles (guild_id, notify_pending, next_attempt_at);
+        CREATE TABLE xp_raffle_entries (
+          raffle_id TEXT NOT NULL REFERENCES xp_timed_raffles(id),
+          user_id TEXT NOT NULL, generation INTEGER NOT NULL,
+          reset_version INTEGER NOT NULL, joined_at INTEGER NOT NULL,
+          PRIMARY KEY (raffle_id, user_id)
+        );
+      `);
+      const update = database.prepare(
+        'UPDATE xp_settings SET value_json = ?, version = version + 1 WHERE guild_id = ? AND section = ?',
+      );
+      for (const row of database
+        .prepare(
+          "SELECT guild_id, value_json FROM xp_settings WHERE section = 'raffle'",
+        )
+        .all()) {
+        const previous = JSON.parse(row.value_json);
+        update.run(
+          JSON.stringify({
+            maxAmountXp: previous.maxAmountXp,
+            maxDurationMinutes: 1440,
+            adminRoleIds: [],
+            feeEnabled: true,
+            feePercent: 15,
+          }),
+          row.guild_id,
+          'raffle',
+        );
+      }
     }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {

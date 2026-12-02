@@ -1,4 +1,5 @@
 import { escapeMarkdown } from 'discord.js';
+import { XP_ERRORS_KO } from './xp-error-locale-ko.js';
 
 const memberName = (member) =>
   escapeMarkdown(member.displayName ?? XP_KO.departedMember);
@@ -21,6 +22,7 @@ export const XP_KO = Object.freeze({
   daysDescription:
     '한국 시간 기준 오늘을 포함한 조회 기간입니다. 1일부터 30일까지 선택합니다.',
   xpLabel: '경험치',
+  xpUnit: 'xp',
   levelLabel: '레벨',
   rankLabel: '순위',
   nextLevelLabel: '다음 레벨',
@@ -48,28 +50,33 @@ export const XP_KO = Object.freeze({
   shopCommand: '상점',
   shopDescription: '경험치로 영구 역할 상품을 구매합니다.',
   giftCommand: '경험치선물',
-  giftDescription: '다른 회원에게 수수료를 제외한 경험치를 선물합니다.',
+  giftDescription:
+    '보내는 경험치에서 선물 차감분을 제외하고 다른 회원에게 전달합니다.',
   addCommand: '경험치추가',
   removeCommand: '경험치제거',
   adjustDescription: '사유를 기록하고 회원의 경험치를 변경합니다.',
   raffleCommand: '경험치추첨',
-  raffleDescription: '현재 회원을 대상으로 경험치 추첨을 미리 확인합니다.',
+  raffleDescription:
+    '시간제 경험치 추첨을 시작합니다. 기본 5분 뒤 당첨자 1명을 뽑습니다.',
   ordersCommand: '내구매',
   ordersDescription: '본인의 최근 역할 상품 구매 내역을 확인합니다.',
   reviewCommand: '구매관리',
-  reviewDescription: '현재 역할 상태를 확인하여 주문을 재시도·완료·환불합니다.',
+  reviewDescription:
+    '현재 역할 상태를 확인하여 지급 재시도·완료·사용 경험치 반환을 처리합니다.',
   nicknameCommand: '별명동기화',
   nicknameDescription: '레벨 별명 전체 동기화를 작은 묶음으로 예약합니다.',
-  amountOption: '금액',
-  amountDescription: '양의 정수 경험치 금액입니다.',
+  amountOption: '경험치',
+  amountDescription:
+    '사용하거나 지급·조정할 경험치입니다. 양의 정수를 입력하세요.',
   reasonOption: '사유',
   reasonDescription: '관리 기록에 남길 변경 사유입니다.',
   winnersOption: '인원',
   winnersDescription: '중복 없이 추첨할 당첨 인원입니다.',
-  roleOption: '대상역할',
+  roleOption: '역할',
   roleDescription: '이 역할을 현재 보유한 회원만 추첨합니다.',
   choiceOption: '선택',
-  choiceDescription: '맞힐 결과를 선택합니다. 배당은 원금을 포함합니다.',
+  choiceDescription:
+    '맞힐 결과를 선택합니다. 획득 경험치는 사용한 경험치를 포함합니다.',
   orderOption: '주문번호',
   orderDescription: '처리할 주문의 번호입니다.',
   actionOption: '처리',
@@ -109,13 +116,13 @@ export const XP_KO = Object.freeze({
     processing: '지급 중',
     completed: '구매 완료',
     review: '관리자 확인 필요',
-    refunded: '환불 완료',
-    refund_forfeited: '초기화로 정산 종료 · XP 지급 없음',
+    refunded: '경험치 반환 완료',
+    refund_forfeited: '초기화 이전 주문 · 경험치 복원 없음',
   }),
   reviewActions: Object.freeze({
     retry: '재시도',
     complete: '완료',
-    refund: '환불',
+    refund: '사용 경험치 반환',
   }),
   shopTitle: '오프레코드 경험치 상점',
   shopIntro: '상품을 선택하면 설명과 구매 조건을 확인할 수 있습니다.',
@@ -137,10 +144,10 @@ export const XP_KO = Object.freeze({
   confirmPurchase:
     '아래 조건으로 구매하시겠습니까? 확인하면 경험치가 차감됩니다.',
   roleLabel: '지급 역할',
-  priceLabel: '가격',
+  priceLabel: '필요 경험치',
   balanceLabel: '보유 경험치',
-  afterBalanceLabel: '구매 후 경험치',
-  afterLevelLabel: '구매 후 레벨',
+  afterBalanceLabel: '구매 후 예상 경험치',
+  afterLevelLabel: '구매 후 예상 레벨',
   statusLabel: '상태',
   ordersTitle: '최근 구매 내역',
   ordersEmpty: '구매 내역이 없습니다.',
@@ -151,87 +158,35 @@ export const XP_KO = Object.freeze({
   nicknameContinuing:
     '나머지 회원도 작은 묶음으로 자동 예약합니다. 관리 화면에서 진행 상태를 확인해 주세요.',
   moreNicknameButton: '다음 50명 예약',
-  xpValue: (value) => `${value} XP`,
+  xpValue: (value) => `${value} ${XP_KO.xpUnit}`,
   orderResult: (order) =>
     `주문 #${order.id} · ${XP_KO.orderStates[order.state] ?? XP_KO.commandFailure}`,
   orderEntry: (order) =>
-    `#${order.id} ${order.product.title} · ${order.amountXp} XP · ${XP_KO.orderStates[order.state] ?? XP_KO.commandFailure}`,
+    `#${order.id} ${order.product.title} · ${XP_KO.xpValue(order.amountXp)} · ${XP_KO.orderStates[order.state] ?? XP_KO.commandFailure}`,
   giftResult: (result) =>
-    `${memberName(result)}님에게 ${result.receivedXp} XP를 선물했습니다. 차감 ${result.amountXp} XP · 수수료 ${result.feeXp} XP`,
+    `${memberName(result)}님에게 ${XP_KO.xpValue(result.receivedXp)}를 선물했습니다. 보낸 경험치 ${XP_KO.xpValue(result.amountXp)} · 선물 차감 경험치 ${XP_KO.xpValue(result.feeXp)}`,
   adjustResult: (result) =>
-    `${memberName(result)}님의 경험치를 ${result.operation === 'add' ? '추가' : '제거'}했습니다. ${result.amountXp} XP · 사유: ${result.reason}`,
+    `${memberName(result)}님의 경험치를 ${result.operation === 'set' ? '지정' : result.operation === 'add' ? '추가' : '제거'}했습니다. ${XP_KO.xpValue(result.amountXp)} · 사유: ${result.reason}`,
   gameResult: (result) =>
-    `결과: ${XP_KO.gameOutcomes[result.outcome] ?? result.outcome}\n베팅 ${result.amountXp} XP · 원금 포함 지급 ${result.payoutXp} XP · 손익 ${result.netXp} XP\n적용 장기 기대 지급률 ${result.rtp}% · 보유 경험치 ${result.profile.xp} XP`,
+    `결과: ${XP_KO.gameOutcomes[result.outcome] ?? result.outcome}\n참여 경험치 ${XP_KO.xpValue(result.amountXp)} · 획득 경험치(사용분 포함) ${XP_KO.xpValue(result.payoutXp)} · 경험치 변동 ${XP_KO.xpValue(result.netXp)}\n적용 장기 기대 지급률 ${result.rtp}% · 보유 경험치 ${XP_KO.xpValue(result.profile.xp)}`,
   rafflePreview: (result) =>
-    `현재 후보 ${result.candidateCount}명 중 ${result.winners}명\n1인당 ${result.amountXp} XP · 총 ${result.totalXp} XP\n확인 후 실행 시 현재 가입 상태와 역할을 다시 검증합니다.`,
+    `현재 후보 ${result.candidateCount}명 중 ${result.winners}명\n1인당 ${XP_KO.xpValue(result.amountXp)} · 총 ${XP_KO.xpValue(result.totalXp)}\n확인 후 실행 시 현재 가입 상태와 역할을 다시 검증합니다.`,
   raffleResult: (result) =>
-    `추첨 지급이 완료되었습니다. 총 ${result.totalXp} XP\n${result.winners.map((winner) => `${memberName(winner)} · ${winner.amountXp} XP`).join('\n')}`,
+    `추첨 지급이 완료되었습니다. 총 ${XP_KO.xpValue(result.totalXp)}\n${result.winners.map((winner) => `${memberName(winner)} · ${XP_KO.xpValue(winner.amountXp)}`).join('\n')}`,
   componentExpired: '이 화면은 만료되었습니다. 명령어를 다시 실행해 주세요.',
   componentOtherUser: '다른 회원의 화면입니다. 본인의 명령어를 실행해 주세요.',
   profileTitle: (name) => `${name}님의 활동 정보`,
   rankValue: (rank) => `${rank}위`,
-  remainingXp: (xp) => `${xp}점 남음`,
+  remainingXp: (xp) => `${XP_KO.xpValue(xp)} 남음`,
   voiceTime: (milliseconds) => `${(milliseconds / 3600000).toFixed(2)}시간`,
   leaderboardEntry: (member) =>
-    `${member.rank}위 ${memberName(member)} | 경험치 ${member.xp}점 | 레벨 ${member.level}`,
+    `${member.rank}위 ${memberName(member)} | 경험치 ${XP_KO.xpValue(member.xp)} | 레벨 ${member.level}`,
   statsTitle: (name, days) => `${name} 활동 통계: 최근 ${days}일`,
   attendanceAward: (xp) =>
-    `출석이 완료되었습니다. 경험치 ${xp}점을 받았습니다.`,
+    `출석이 완료되었습니다. 경험치 ${XP_KO.xpValue(xp)}를 받았습니다.`,
   attendanceCount: (days, rank) =>
     `${days}일 · ${rank === null ? '순위 없음' : `${rank}위`}`,
   attendanceEntry: (member, kind) =>
     `${kind === 'total' ? member.totalRank : member.streakRank}위 ${memberName(member)} | ${kind === 'total' ? member.total : member.streak}일`,
-  errors: Object.freeze({
-    STALE_MEMBER:
-      '서버 가입 상태가 변경되었습니다. 잠시 후 다시 시도해 주세요.',
-    INVALID_RANKING:
-      '선택한 순위를 확인할 수 없습니다. 명령어를 다시 실행해 주세요.',
-    FORBIDDEN: '이 작업을 실행할 권한이 없습니다.',
-    SETTINGS_CONFLICT:
-      '다른 관리자가 설정을 변경했습니다. 새로 조회한 뒤 다시 저장해 주세요.',
-    INVALID_SETTINGS: '설정값이 올바르지 않습니다.',
-    INVALID_MEMBER: '서버 회원 정보를 확인할 수 없습니다.',
-    INVALID_TRANSACTION: '경험치 거래 정보가 올바르지 않습니다.',
-    TRANSACTION_CONFLICT: '같은 요청으로 서로 다른 거래를 실행할 수 없습니다.',
-    INVALID_BALANCE:
-      '경험치 잔액이 부족하거나 처리 가능한 범위를 벗어났습니다.',
-    INVALID_JOB: '작업 정보가 올바르지 않습니다.',
-    JOB_CONFLICT: '작업 상태가 변경되었습니다. 다시 조회해 주세요.',
-    UNAVAILABLE: '현재 처리를 준비 중입니다. 잠시 후 다시 시도해 주세요.',
-    INVALID_ACTION: '지원하지 않는 작업입니다.',
-    INVALID_KEY: '중복 방지 요청 정보가 올바르지 않습니다.',
-    INVALID_CURSOR: '목록 위치가 올바르지 않습니다. 새로 조회해 주세요.',
-    INVALID_PRODUCT: '상품 정보가 올바르지 않습니다.',
-    PRODUCT_CONFLICT:
-      '상품 조건이 변경되었습니다. 현재 가격과 역할을 다시 확인해 주세요.',
-    PRODUCT_UNAVAILABLE: '현재 구매할 수 없는 상품입니다.',
-    ROLE_LOCKED: '주문이 생성된 상품의 지급 역할은 변경할 수 없습니다.',
-    DUPLICATE_ROLE: '같은 역할을 판매하는 활성 상품이 이미 있습니다.',
-    UNSAFE_ROLE:
-      '관리자·위험 권한·역할 위치 등의 이유로 사용할 수 없는 역할입니다.',
-    ROLE_OWNED: '이미 해당 역할을 보유하고 있습니다.',
-    ALREADY_PURCHASED:
-      '이미 구매한 영구 역할입니다. 역할 복원이 필요하면 관리자에게 문의해 주세요.',
-    ORDER_PENDING: '이미 지급 중이거나 관리자 확인이 필요한 주문이 있습니다.',
-    INVALID_ORDER: '주문 정보를 확인할 수 없습니다.',
-    ORDER_CONFLICT: '주문 상태가 변경되었습니다. 다시 조회해 주세요.',
-    ROLE_NOT_GRANTED: '현재 역할 지급이 확인되지 않아 완료할 수 없습니다.',
-    ROLE_ALREADY_GRANTED: '현재 역할을 보유 중이므로 환불할 수 없습니다.',
-    DISABLED: '현재 비활성화된 기능입니다.',
-    INVALID_BET: '최소·최대 베팅 범위 안의 정수 경험치를 입력해 주세요.',
-    INVALID_CHOICE: '맞힐 결과를 올바르게 선택해 주세요.',
-    PAYOUT_LIMIT: '가능한 당첨금이 지급 상한을 초과합니다. 베팅을 줄여 주세요.',
-    GAME_RESTRICTED: '현재 역할이나 채널에서는 이 게임을 이용할 수 없습니다.',
-    COOLDOWN: '게임 대기 시간이 남았습니다. 잠시 후 다시 시도해 주세요.',
-    INVALID_RANDOM: '추첨을 완료하지 못했습니다. 다시 시도해 주세요.',
-    INVALID_RAFFLE: '추첨 인원·지급 경험치·총 지급 한도를 확인해 주세요.',
-    NOT_ENOUGH_CANDIDATES: '현재 추첨 조건을 충족하는 회원이 부족합니다.',
-    RAFFLE_CONFLICT: '이미 실행했거나 변경된 추첨입니다. 결과를 확인해 주세요.',
-    PREVIEW_EXPIRED: '추첨 확인 화면이 만료되었습니다. 다시 준비해 주세요.',
-    UNREPRESENTABLE_RTP:
-      '선택한 지급률은 현재 표에서 정확한 milli-XP로 표현할 수 없습니다. 소수 첫째 자리 지급률을 사용해 주세요.',
-    NICKNAME_UNMANAGEABLE:
-      '봇 권한 또는 역할 위치 때문에 별명을 변경할 수 없습니다.',
-    NICKNAME_NOT_CHANGED: '별명 변경 결과를 확인하지 못했습니다.',
-  }),
+  errors: XP_ERRORS_KO,
 });

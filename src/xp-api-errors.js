@@ -1,5 +1,5 @@
 import { XpError } from './xp-errors.js';
-import { XP_KO } from './xp-locale-ko.js';
+import { XP_ERRORS_KO } from './xp-error-locale-ko.js';
 
 const messages = Object.freeze({
   AUTH_REQUIRED: '로그인이 필요합니다.',
@@ -67,7 +67,7 @@ export function xpApiError(error) {
       error: {
         code,
         message:
-          messages[code] ?? XP_KO.errors[code] ?? messages.INVALID_REQUEST,
+          messages[code] ?? XP_ERRORS_KO[code] ?? messages.INVALID_REQUEST,
       },
     },
   };

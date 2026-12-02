@@ -45,10 +45,27 @@ export function createXpDiscord(client, guildId, store) {
   const readCache = new Map();
   const readInFlight = new Map();
   let revision = 0;
-  const invalidateReadCache = () => {
+  const invalidateReadCache = (userId) => {
     revision += 1;
-    readCache.clear();
-    readInFlight.clear();
+    const keys =
+      userId === undefined
+        ? new Set([...readCache.keys(), ...readInFlight.keys()])
+        : new Set([`member:${userId}`]);
+    if (userId !== undefined && userId === client.user?.id) keys.add('roles');
+    for (const key of keys) {
+      const pending = readInFlight.get(key);
+      if (pending) pending.valid = false;
+      readCache.delete(key);
+      readInFlight.delete(key);
+    }
+  };
+  const cacheRead = (key, value) => {
+    if (readCache.size >= 256 && !readCache.has(key))
+      readCache.delete(readCache.keys().next().value);
+    readCache.set(key, {
+      value: structuredClone(value),
+      expiresAt: Date.now() + 5000,
+    });
   };
   const bounded = async (action) => {
     let timer;
@@ -76,31 +93,36 @@ export function createXpDiscord(client, guildId, store) {
   const read = async (key, load, cached) => {
     guild();
     if (!cached) return load();
-    const existing = readCache.get(key);
-    if (existing?.expiresAt > Date.now())
-      return structuredClone(existing.value);
-    readCache.delete(key);
-    if (readInFlight.has(key))
-      return structuredClone(await readInFlight.get(key));
-    const startedRevision = revision;
-    const pending = load()
-      .then((value) => {
-        if (revision !== startedRevision) throw new XpError('UNAVAILABLE');
-        if (value !== null) {
-          if (readCache.size >= 256)
-            readCache.delete(readCache.keys().next().value);
-          readCache.set(key, {
-            value: structuredClone(value),
-            expiresAt: Date.now() + 5000,
-          });
-        }
-        return value;
-      })
-      .finally(() => {
-        if (readInFlight.get(key) === pending) readInFlight.delete(key);
-      });
-    readInFlight.set(key, pending);
-    return structuredClone(await pending);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      guild();
+      const existing = readCache.get(key);
+      if (existing?.expiresAt > Date.now())
+        return structuredClone(existing.value);
+      readCache.delete(key);
+      let pending = readInFlight.get(key);
+      if (!pending) {
+        pending = { valid: true, readers: 0, promise: null };
+        readInFlight.set(key, pending);
+        pending.promise = load().then((value) => {
+          guild();
+          if (pending.valid && value !== null) cacheRead(key, value);
+          return value;
+        });
+      }
+      pending.readers += 1;
+      try {
+        const value = await pending.promise;
+        guild();
+        if (pending.valid) return structuredClone(value);
+      } finally {
+        pending.readers -= 1;
+        if (!pending.readers && readInFlight.get(key) === pending)
+          readInFlight.delete(key);
+      }
+    }
+    const latest = readCache.get(key);
+    if (latest?.expiresAt > Date.now()) return structuredClone(latest.value);
+    throw new XpError('UNAVAILABLE');
   };
   const fetchMember = async (userId) => {
     const observedAt = Date.now();
@@ -144,6 +166,15 @@ export function createXpDiscord(client, guildId, store) {
   };
   return {
     invalidateReadCache,
+    observeMember(member) {
+      if (member.guild.id !== guildId) throw new XpError('INVALID_MEMBER');
+      const value = normalizeDiscordMember(member);
+      invalidateReadCache(value.userId);
+      // Incomplete Gateway events must not become authorization snapshots.
+      if (member.partial || !Number.isSafeInteger(value.joinedAt)) return null;
+      cacheRead(`member:${value.userId}`, value);
+      return value;
+    },
     async member(userId, { cached = false } = {}) {
       return read(`member:${userId}`, () => fetchMember(userId), cached);
     },
@@ -167,6 +198,48 @@ export function createXpDiscord(client, guildId, store) {
         )
         .map(normalizeDiscordMember);
     },
+    async raffleChannel(channelId) {
+      const channel = await bounded(() => client.channels.fetch(channelId));
+      const permissions = channel?.permissionsFor?.(guild().members.me);
+      if (
+        channel?.guildId !== guildId ||
+        !channel.isTextBased() ||
+        !permissions?.has([
+          PermissionFlagsBits.ViewChannel,
+          PermissionFlagsBits.EmbedLinks,
+          channel.isThread()
+            ? PermissionFlagsBits.SendMessagesInThreads
+            : PermissionFlagsBits.SendMessages,
+        ])
+      )
+        throw new XpError('RAFFLE_CHANNEL');
+    },
+    async raffleMessage(raffle, body) {
+      guild();
+      if (raffle.message_id) {
+        try {
+          return await bounded((signal) =>
+            client.rest.patch(
+              Routes.channelMessage(raffle.channel_id, raffle.message_id),
+              { body, signal },
+            ),
+          );
+        } catch (error) {
+          if (error.code !== 10008) throw error;
+          console.warn('XP raffle message was deleted; posting a replacement.');
+        }
+      }
+      return bounded((signal) =>
+        client.rest.post(Routes.channelMessages(raffle.channel_id), {
+          body: {
+            ...body,
+            nonce: `${['completed', 'cancelled'].includes(raffle.state) ? 'e' : 'r'}${raffle.id}`,
+            enforce_nonce: true,
+          },
+          signal,
+        }),
+      );
+    },
     async addRole(userId, roleId, expected = {}) {
       await bounded(async (signal) => {
         const member = await guild()
@@ -175,16 +248,18 @@ export function createXpDiscord(client, guildId, store) {
             force: true,
             cache: false,
           })
-          .finally(invalidateReadCache);
+          .finally(() => invalidateReadCache(userId));
         if (
           expected.joinedAt !== undefined &&
           member.joinedTimestamp !== expected.joinedAt
         )
           throw new XpError('STALE_MEMBER');
         signal.throwIfAborted();
-        await client.rest.put(Routes.guildMemberRole(guildId, userId, roleId), {
-          signal,
-        });
+        await client.rest
+          .put(Routes.guildMemberRole(guildId, userId, roleId), {
+            signal,
+          })
+          .finally(() => invalidateReadCache(userId));
       });
     },
     async setNickname(userId, nickname, expected = {}) {
@@ -195,17 +270,19 @@ export function createXpDiscord(client, guildId, store) {
             force: true,
             cache: false,
           })
-          .finally(invalidateReadCache);
+          .finally(() => invalidateReadCache(userId));
         if (
           expected.joinedAt !== undefined &&
           member.joinedTimestamp !== expected.joinedAt
         )
           throw new XpError('STALE_MEMBER');
         signal.throwIfAborted();
-        await client.rest.patch(Routes.guildMember(guildId, userId), {
-          body: { nick: nickname },
-          signal,
-        });
+        await client.rest
+          .patch(Routes.guildMember(guildId, userId), {
+            body: { nick: nickname },
+            signal,
+          })
+          .finally(() => invalidateReadCache(userId));
       });
     },
   };

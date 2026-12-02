@@ -70,7 +70,9 @@ describe('Guild member display names', () => {
     store.checkIn(guild, user, 1);
     const profile = store.profile(guild, user);
     const attendance = store.attendanceProfile(guild, user, 1);
-    store.database.exec('DROP TABLE xp_member_names; PRAGMA user_version = 3;');
+    store.database.exec(
+      'DROP TABLE xp_member_names; DROP TABLE xp_raffle_entries; DROP TABLE xp_timed_raffles; PRAGMA user_version = 3;',
+    );
     store.database
       .prepare(
         `
@@ -86,7 +88,7 @@ describe('Guild member display names', () => {
     expect(store.attendanceProfile(guild, user, 1)).to.deep.equal(attendance);
     expect(
       store.database.prepare('PRAGMA user_version').get().user_version,
-    ).to.equal(4);
+    ).to.equal(5);
     expect(
       store.database.prepare('PRAGMA integrity_check').get().integrity_check,
     ).to.equal('ok');

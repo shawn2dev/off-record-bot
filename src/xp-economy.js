@@ -3,6 +3,7 @@ import { XpError } from './xp-errors.js';
 import { canManage } from './xp-settings.js';
 import { drawGame, gameRtp, XP_GAMES } from './xp-games.js';
 import { levelProgress } from './xp.js';
+import { XpRaffles } from './xp-raffles.js';
 
 const fail = (code) => {
   throw new XpError(code);
@@ -98,6 +99,7 @@ export class XpEconomy {
     this.closed = false;
     this.running = null;
     this.activeOrders = new Map();
+    this.raffles = new XpRaffles(this);
   }
 
   assertAvailable() {
@@ -229,10 +231,12 @@ export class XpEconomy {
         return this.gift(actor, input);
       case 'game.play':
         return this.game(actor, input);
-      case 'raffle.preview':
-        return this.rafflePreview(actor, input);
-      case 'raffle.execute':
-        return this.raffleExecute(actor, input);
+      case 'raffle.start':
+        return this.raffles.start(actor, input);
+      case 'raffle.join':
+        return this.raffles.join(actor, input);
+      case 'raffle.finish':
+        return this.raffles.finish(input.id, actor);
       case 'nickname.sync':
         return this.nicknameSync(actor, input);
       case 'nickname.status':
@@ -356,7 +360,10 @@ export class XpEconomy {
       role.managed ||
       role.dangerous ||
       !role.manageable ||
-      Object.hasOwn(delegated, roleId)
+      Object.hasOwn(delegated, roleId) ||
+      this.store
+        .settings(this.guildId, 'raffle')
+        .value.adminRoleIds.includes(roleId)
     )
       fail('UNSAFE_ROLE');
     return role;
@@ -555,8 +562,8 @@ export class XpEconomy {
   async adjust(actor, input) {
     this.allowed(actor, 'xp.adjust');
     if (
-      !integer(input.amount) ||
-      !['add', 'remove'].includes(input.operation) ||
+      !integer(input.amount, input.operation === 'set' ? 0 : 1) ||
+      !['add', 'remove', 'set'].includes(input.operation) ||
       typeof input.reason !== 'string' ||
       !input.reason.trim() ||
       input.reason.length > 500
@@ -567,9 +574,13 @@ export class XpEconomy {
     return this.request('xp.adjust', actor, input, () => {
       this.allowed(actor, 'xp.adjust');
       const member = this.assertGeneration(target);
+      const deltaMilli =
+        input.operation === 'set'
+          ? input.amount * 1000 - member.xp_milli
+          : input.amount * 1000 * (input.operation === 'add' ? 1 : -1);
       const ledger = this.change(
         target.userId,
-        input.amount * 1000 * (input.operation === 'add' ? 1 : -1),
+        deltaMilli,
         'adjust',
         `adjust:${actor.userId}:${input.key}`,
         member,
@@ -716,171 +727,6 @@ export class XpEconomy {
         rtp: gameRtp(input.game, config, input.choice),
         settingsVersion: settings.version,
         profile: this.store.profile(this.guildId, actor.userId),
-      };
-    });
-  }
-
-  async rafflePreview(actor, input) {
-    this.allowed(actor, 'raffle.execute');
-    const settings = this.store.settings(this.guildId, 'raffle');
-    if (
-      !integer(input.winners, 1, settings.value.maxWinners) ||
-      !integer(input.amount, 1, settings.value.maxAmountXp) ||
-      input.winners * input.amount > settings.value.maxTotalXp ||
-      (input.roleId && !userIdValid(input.roleId))
-    )
-      fail('INVALID_RAFFLE');
-    const members = await this.discord.members(input.roleId);
-    actor = await this.trusted(actor.userId);
-    this.assertAvailable();
-    return this.store.transaction(() => {
-      this.allowed(actor, 'raffle.execute');
-      this.assertGeneration(actor);
-      if (
-        settings.version !== this.store.settings(this.guildId, 'raffle').version
-      )
-        fail('SETTINGS_CONFLICT');
-      const candidates = [
-        ...new Map(
-          members
-            .filter(
-              (member) =>
-                !member.bot &&
-                (!input.roleId || member.roleIds.includes(input.roleId)),
-            )
-            .map((member) => [member.userId, member]),
-        ).values(),
-      ].flatMap((member) => {
-        try {
-          const stored = this.assertGeneration(member);
-          return [
-            {
-              userId: member.userId,
-              generation: stored.generation,
-              resetVersion: stored.reset_version,
-              joinedAt: member.joinedAt,
-            },
-          ];
-        } catch (error) {
-          if (error instanceof XpError && error.code === 'STALE_MEMBER')
-            return [];
-          throw error;
-        }
-      });
-      if (candidates.length < input.winners) fail('NOT_ENOUGH_CANDIDATES');
-      const previewId = randomUUID();
-      const expiresAt = this.clock() + settings.value.previewTtlSeconds * 1000;
-      this.db
-        .prepare(
-          "INSERT INTO xp_raffles (id, guild_id, actor_id, role_id, winners, amount_xp, candidates_json, settings_version, state, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'preview', ?, ?)",
-        )
-        .run(
-          previewId,
-          this.guildId,
-          actor.userId,
-          input.roleId ?? null,
-          input.winners,
-          input.amount,
-          JSON.stringify(candidates),
-          settings.version,
-          expiresAt,
-          this.clock(),
-        );
-      return {
-        previewId,
-        candidateCount: candidates.length,
-        winners: input.winners,
-        amountXp: input.amount,
-        totalXp: input.amount * input.winners,
-        roleId: input.roleId ?? null,
-        expiresAt,
-      };
-    });
-  }
-
-  async raffleExecute(actor, input) {
-    this.allowed(actor, 'raffle.execute');
-    if (typeof input.previewId !== 'string') fail('INVALID_RAFFLE');
-    const preview = this.db
-      .prepare(
-        'SELECT * FROM xp_raffles WHERE id = ? AND guild_id = ? AND actor_id = ?',
-      )
-      .get(input.previewId, this.guildId, actor.userId);
-    if (!preview) fail('INVALID_RAFFLE');
-    const snapshot = JSON.parse(preview.candidates_json);
-    const currentMembers = await this.discord.members(
-      preview.role_id ?? undefined,
-    );
-    actor = await this.trusted(actor.userId);
-    this.assertAvailable();
-    const current = new Map(
-      currentMembers
-        .filter(
-          (member) =>
-            !member.bot &&
-            (!preview.role_id || member.roleIds.includes(preview.role_id)),
-        )
-        .map((member) => [member.userId, member]),
-    );
-    return this.request('raffle.execute', actor, input, () => {
-      this.allowed(actor, 'raffle.execute');
-      const fresh = this.db
-        .prepare('SELECT * FROM xp_raffles WHERE id = ?')
-        .get(input.previewId);
-      if (fresh.state !== 'preview') fail('RAFFLE_CONFLICT');
-      if (fresh.expires_at <= this.clock()) fail('PREVIEW_EXPIRED');
-      if (
-        fresh.settings_version !==
-        this.store.settings(this.guildId, 'raffle').version
-      )
-        fail('SETTINGS_CONFLICT');
-      const candidates = snapshot.filter((candidate) => {
-        const member = current.get(candidate.userId);
-        if (!member || member.joinedAt !== candidate.joinedAt) return false;
-        const stored = this.store.member(this.guildId, candidate.userId);
-        return (
-          stored?.active &&
-          stored.generation === candidate.generation &&
-          stored.reset_version === candidate.resetVersion
-        );
-      });
-      if (candidates.length < fresh.winners) fail('NOT_ENOUGH_CANDIDATES');
-      const winners = [];
-      for (let index = 0; index < fresh.winners; index += 1) {
-        const offset = this.rng(candidates.length);
-        if (!integer(offset, 0, candidates.length - 1)) fail('INVALID_RANDOM');
-        winners.push(candidates.splice(offset, 1)[0]);
-      }
-      const results = winners.map((winner) => {
-        const ledger = this.change(
-          winner.userId,
-          fresh.amount_xp * 1000,
-          'raffle',
-          `raffle:${fresh.id}:${winner.userId}`,
-          { generation: winner.generation, reset_version: winner.resetVersion },
-        );
-        return {
-          userId: winner.userId,
-          amountXp: fresh.amount_xp,
-          ledgerId: ledger.id,
-        };
-      });
-      this.db
-        .prepare(
-          "UPDATE xp_raffles SET state = 'completed', winners_json = ?, results_json = ? WHERE id = ?",
-        )
-        .run(JSON.stringify(winners), JSON.stringify(results), fresh.id);
-      this.audit(actor.userId, 'raffle.execute', {
-        previewId: fresh.id,
-        candidates: snapshot.length,
-        results,
-      });
-      return {
-        previewId: fresh.id,
-        state: 'completed',
-        winners: results,
-        amountXp: fresh.amount_xp,
-        totalXp: fresh.amount_xp * results.length,
       };
     });
   }
@@ -1395,6 +1241,7 @@ export class XpEconomy {
   async runTick() {
     if (this.activeOrders.size) {
       await Promise.all(this.activeOrders.values());
+      await this.raffles.tick();
       return;
     }
     const sweep = this.nicknamePaused
@@ -1439,13 +1286,18 @@ export class XpEconomy {
           this.nicknameRunning = false;
         }
       }
+      await this.raffles.tick();
     }
   }
 
   async close() {
     this.closed = true;
     await Promise.allSettled(
-      [this.running, ...this.activeOrders.values()].filter(Boolean),
+      [
+        this.running,
+        ...this.activeOrders.values(),
+        ...this.raffles.publishing.values(),
+      ].filter(Boolean),
     );
   }
 }

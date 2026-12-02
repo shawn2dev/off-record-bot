@@ -3,6 +3,7 @@ import { beforeEach, afterEach, describe, it } from 'mocha';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
+import { createXpDiscord } from '../src/xp-discord.js';
 import { startXpApi, readXpApiConfig } from '../src/xp-api.js';
 import { verifyXpLedger } from '../src/xp-api-maintenance.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
@@ -131,6 +132,64 @@ describe('Dashboard and bot shared-service integration', () => {
     );
   }
 
+  it('sets exact experience through the real API with permission checks, idempotency and an intact ledger', async () => {
+    const assignment = {
+      userId: USER,
+      amount: 750,
+      operation: 'set',
+      reason: '경험치 지정',
+      key: randomUUID(),
+    };
+    await call(OTHER, '/api/xp/adjust', assignment, 403);
+    await call(
+      XP_OWNER_ID,
+      '/api/settings/access',
+      {
+        version: 0,
+        patch: { adminRoles: { [ADMIN_ROLE]: ['xp.adjust'] } },
+      },
+      200,
+      'PUT',
+    );
+    members.get(OTHER).roleIds = [ADMIN_ROLE];
+    for (const id of members.keys()) await issue(id);
+    const first = await call(OTHER, '/api/xp/adjust', assignment);
+    expect(first).to.include({ operation: 'set', amountXp: 750 });
+    expect((await call(USER, '/api/me')).profile.xp).to.equal(750);
+    await call(XP_OWNER_ID, '/api/xp/adjust', {
+      ...assignment,
+      amount: 25,
+      operation: 'add',
+      key: randomUUID(),
+    });
+    expect(await call(OTHER, '/api/xp/adjust', assignment)).to.deep.equal(
+      first,
+    );
+    expect((await call(USER, '/api/me')).profile.xp).to.equal(775);
+    await call(OTHER, '/api/xp/adjust', { ...assignment, amount: 751 }, 409);
+    for (const amount of [100, 0]) {
+      const result = await call(OTHER, '/api/xp/adjust', {
+        ...assignment,
+        amount,
+        key: randomUUID(),
+      });
+      expect(result.profile.xp).to.equal(amount);
+    }
+    members.get(OTHER).roleIds = [];
+    await call(
+      OTHER,
+      '/api/xp/adjust',
+      {
+        ...assignment,
+        amount: 500,
+        key: randomUUID(),
+      },
+      403,
+    );
+    expect(store.profile(GUILD, USER).xp).to.equal(0);
+    expect(verifyXpLedger(store.database).valid).to.equal(true);
+  });
+
   it('uses current role ownership for API purchase completion and allows a new keyed purchase after role loss', async () => {
     await economy.execute('xp.adjust', XP_OWNER_ID, {
       userId: USER,
@@ -186,6 +245,124 @@ describe('Dashboard and bot shared-service integration', () => {
       purchased: true,
       owned: true,
     });
+    expect(verifyXpLedger(store.database).valid).to.equal(true);
+  });
+
+  it('refreshes a completed purchase when a delayed member event invalidates an in-flight role lookup', async () => {
+    await economy.execute('xp.adjust', XP_OWNER_ID, {
+      userId: USER,
+      amount: 1000,
+      operation: 'add',
+      reason: '구매 후 조회 검증',
+      key: randomUUID(),
+    });
+    const { product } = await call(XP_OWNER_ID, '/api/products', {
+      version: 0,
+      key: randomUUID(),
+      product: {
+        title: '역할 상품',
+        description: '검증',
+        roleId: PRODUCT_ROLE,
+        priceXp: 100,
+        enabled: true,
+        sortOrder: 0,
+      },
+    });
+    const purchase = {
+      productId: product.id,
+      version: product.version,
+      key: randomUUID(),
+    };
+    const completed = await call(USER, '/api/purchases', purchase);
+    expect(completed.order.state).to.equal('completed');
+    expect(members.get(USER).roleIds).to.include(PRODUCT_ROLE);
+    let release;
+    let signalStarted;
+    let roleReads = 0;
+    const started = new Promise((resolve) => {
+      signalStarted = resolve;
+    });
+    const pending = new Promise((resolve) => {
+      release = resolve;
+    });
+    const guild = {
+      available: true,
+      roles: {
+        async fetch() {
+          roleReads += 1;
+          const name = roleReads === 1 ? '이전 역할 이름' : '현재 역할 이름';
+          if (roleReads === 1) {
+            signalStarted();
+            await pending;
+          }
+          return new Map([
+            [
+              PRODUCT_ROLE,
+              {
+                id: PRODUCT_ROLE,
+                name,
+                position: 1,
+                managed: false,
+                permissions: { has: () => false },
+              },
+            ],
+          ]);
+        },
+      },
+      members: {
+        async fetchMe() {
+          return {
+            permissions: { has: () => true },
+            roles: { highest: { comparePositionTo: () => 1 } },
+          };
+        },
+      },
+    };
+    const metadata = createXpDiscord(
+      {
+        isReady: () => true,
+        guilds: { cache: new Map([[GUILD, guild]]) },
+      },
+      GUILD,
+    );
+    const freshRoles = economy.discord.roles.bind(economy.discord);
+    economy.discord.roles = (options = {}) =>
+      options.cached ? metadata.roles(options) : freshRoles();
+    const refreshed = call(USER, '/api/shop');
+    await started;
+    metadata.invalidateReadCache();
+    release();
+    const shop = await refreshed;
+    expect(shop.items[0]).to.include({
+      roleName: '현재 역할 이름',
+      owned: true,
+      purchased: true,
+      pending: false,
+    });
+    expect(roleReads).to.equal(2);
+    metadata.invalidateReadCache();
+    const roleFetch = guild.roles.fetch;
+    guild.roles.fetch = async () => {
+      metadata.invalidateReadCache(USER);
+      metadata.invalidateReadCache('666666666666666666');
+      return roleFetch();
+    };
+    const activeShop = await call(USER, '/api/shop');
+    expect(activeShop.items[0]).to.include({
+      roleName: '현재 역할 이름',
+      owned: true,
+      purchased: true,
+      pending: false,
+    });
+    expect(roleReads).to.equal(3);
+    expect((await call(USER, '/api/purchases', purchase)).order.id).to.equal(
+      completed.order.id,
+    );
+    expect(store.profile(GUILD, USER).xp).to.equal(900);
+    expect(roleCalls).to.equal(1);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_orders').get().n,
+    ).to.equal(1);
     expect(verifyXpLedger(store.database).valid).to.equal(true);
   });
 
@@ -342,18 +519,24 @@ describe('Dashboard and bot shared-service integration', () => {
       expect(result.rtp).to.equal(94);
     }
     expect(store.member(GUILD, USER).xp_milli).to.equal(834200);
-    const preview = await call(XP_OWNER_ID, '/api/raffles/preview', {
-      winners: 2,
-      amount: 100,
-    });
-    const raffle = await call(XP_OWNER_ID, '/api/raffles', {
-      previewId: preview.previewId,
-      key: randomUUID(),
-    });
-    expect(
-      new Set(raffle.winners.map((winner) => winner.userId)).size,
-    ).to.equal(2);
-    expect(raffle.totalXp).to.equal(200);
+    await call(
+      XP_OWNER_ID,
+      '/api/raffles/preview',
+      {
+        winners: 2,
+        amount: 100,
+      },
+      404,
+    );
+    await call(
+      XP_OWNER_ID,
+      '/api/raffles',
+      {
+        previewId: 'retired',
+        key: randomUUID(),
+      },
+      404,
+    );
     for (let index = 0; index < 6; index += 1) await economy.tick();
     expect(members.get(USER).nickname).to.equal('[lv.5] 서버 회원');
     const nickname = await call(XP_OWNER_ID, '/api/settings/nickname');
@@ -378,7 +561,7 @@ describe('Dashboard and bot shared-service integration', () => {
     expect(verifyXpLedger(store.database).valid).to.equal(true);
   });
 
-  it('does not silently exclude eligible raffle members after an unexpected persistence failure', async () => {
+  it('does not expose dashboard raffle execution even to the owner', async () => {
     const original = economy.assertGeneration.bind(economy);
     economy.assertGeneration = (entry, expected) => {
       if (entry.userId === OTHER) throw new Error('persistence unavailable');
@@ -388,9 +571,9 @@ describe('Dashboard and bot shared-service integration', () => {
       XP_OWNER_ID,
       '/api/raffles/preview',
       { winners: 1, amount: 10 },
-      500,
+      404,
     );
-    expect(result.error.code).to.equal('INTERNAL_ERROR');
+    expect(result.error.code).to.equal('NOT_FOUND');
     expect(
       store.database.prepare('SELECT COUNT(*) AS n FROM xp_raffles').get().n,
     ).to.equal(0);

@@ -184,7 +184,6 @@ export class XpApi {
     this.auth = new XpAuth(store, config, { discord, clock, fetcher });
     this.limits = limits ?? new XpApiLimits({ clock });
     this.gate = gate ?? new XpApiGate();
-    this.bulkGate = new XpApiGate({ concurrent: 1, queued: 0 });
     this.inFlight = new Set();
     this.closed = false;
   }
@@ -253,8 +252,8 @@ export class XpApi {
     this.secureHeaders(response);
     response.setHeader('X-Request-Id', requestId);
     let release;
-    let releaseBulk;
     let url;
+    let callbackReturnTo;
     const controller = new AbortController();
     const onAbort = () => controller.abort();
     const onClose = () => {
@@ -390,6 +389,10 @@ export class XpApi {
           'error_description',
           'iss',
         ]);
+        callbackReturnTo = this.auth.pendingLogin(
+          url.searchParams.get('state'),
+          request.headers.cookie,
+        ).return_to;
         const result = await this.auth.callback({
           state: url.searchParams.get('state'),
           code: url.searchParams.get('code'),
@@ -437,20 +440,6 @@ export class XpApi {
       const access = this.store.settings(this.config.guildId, 'access').value;
       const permissions = permissionsFor(actor.userId, actor.roleIds, access);
       const context = { session, member, actor, permissions };
-      if (
-        ['/api/raffles/preview', '/api/raffles'].includes(url.pathname) &&
-        request.method === 'POST'
-      ) {
-        if (
-          actor.userId !== XP_OWNER_ID &&
-          !permissions.includes('raffle.execute')
-        ) {
-          throw new XpApiError('FORBIDDEN', 403);
-        }
-        this.limits.consume('bulk:user', actor.userId, 2);
-        this.limits.consume('bulk:global', 'all', 4);
-        releaseBulk = await this.bulkGate.enter(controller.signal);
-      }
       if (controller.signal.aborted)
         throw new XpApiError('REQUEST_TIMEOUT', 408);
       const result = await this.route(request.method, url, body, context);
@@ -479,7 +468,10 @@ export class XpApi {
         });
         this.redirect(
           response,
-          this.auth.redirect({ offrecord_error: 'login_failed' }),
+          this.auth.redirect(
+            { offrecord_error: 'login_failed' },
+            callbackReturnTo,
+          ),
           [this.auth.cookie(this.auth.loginCookie, '', 0)],
         );
       } else {
@@ -492,7 +484,6 @@ export class XpApi {
       clearTimeout(deadline);
       request.removeListener('aborted', onAbort);
       response.removeListener('close', onClose);
-      releaseBulk?.();
       release?.();
     }
   }
@@ -517,7 +508,9 @@ export class XpApi {
           },
           owner: actor.userId === XP_OWNER_ID,
           permissions,
-          permissionCatalog: [...XP_PERMISSIONS],
+          permissionCatalog: XP_PERMISSIONS.filter(
+            (permission) => permission !== 'raffle.execute',
+          ),
           profile: this.store.profile(guildId, actor.userId),
           attendance: this.store.attendanceProfile(
             guildId,
@@ -755,23 +748,6 @@ export class XpApi {
         requireKey(body);
         return execute('game.play', { ...body, game: game[1] });
       }
-      if (path === '/api/raffles/preview') {
-        requirePermission('raffle.execute');
-        assertBody(
-          body,
-          ['roleId', 'winners', 'amount'],
-          ['winners', 'amount'],
-        );
-        if (body.roleId !== undefined && !snowflake(body.roleId))
-          throw new XpApiError('INVALID_REQUEST');
-        return execute('raffle.preview', body);
-      }
-      if (path === '/api/raffles') {
-        requirePermission('raffle.execute');
-        assertBody(body, ['previewId', 'key'], ['previewId', 'key']);
-        requireKey(body);
-        return execute('raffle.execute', body);
-      }
       if (path === '/api/jobs/sync') {
         requirePermission('nickname.manage');
         assertBody(body, ['after']);
@@ -784,7 +760,6 @@ export class XpApi {
   async close() {
     this.closed = true;
     this.gate.close();
-    this.bulkGate.close();
     await Promise.allSettled([...this.inFlight]);
   }
 }

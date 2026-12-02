@@ -337,6 +337,7 @@ Configure these values privately in `/etc/off-record-xp.env`:
 | `XP_API_ENABLED=true` | Enable the local listener |
 | `XP_API_ORIGIN` | Your fixed public HTTPS API origin, with no path |
 | `XP_DASHBOARD_URL` | Exact published AEM app URL, normally ending in `/dashboard` |
+| `XP_DASHBOARD_ALLOWED_URLS` | Optional exact comma-separated login return URLs; defaults to `XP_DASHBOARD_URL` and must include it |
 | `XP_API_ALLOWED_SITE_ORIGINS` | Exact comma-separated frontend origins, no wildcards |
 | `XP_OAUTH_CLIENT_ID` | Discord application ID; defaults to `XP_APPLICATION_ID` |
 | `XP_OAUTH_CLIENT_SECRET` | Private OAuth secret; never place it in the site |
@@ -351,6 +352,18 @@ and roles come from the bot, not untrusted browser claims. Configure only the
 public API origin in the site's public configuration, following its README.
 Keep development and preview origins separate from production. HTTP is accepted
 only for explicitly enabled loopback development via `XP_API_ALLOW_HTTP_LOCAL`.
+
+For a local frontend using the existing HTTPS API, explicitly configure both
+`XP_DASHBOARD_ALLOWED_URLS` and `XP_API_ALLOWED_SITE_ORIGINS` with the production
+URL/origin and `http://localhost:3000/dashboard` / `http://localhost:3000`.
+Set `XP_API_ALLOW_HTTP_LOCAL=true`; the API origin and its Secure cookies remain
+HTTPS. Do not use wildcards or replace the production `XP_DASHBOARD_URL`.
+Login, cancellation, failure, and restoration return to the validated starting
+dashboard. Local requests use the real active guild data, including writes.
+Keep the Worker's `XP_API_ALLOWED_SITE_ORIGINS` in `deploy/xp/wrangler.toml`
+aligned so upstream errors are readable from the local frontend too.
+Remove the local URL and origin from the API and Worker configuration and disable
+the HTTP opt-in after testing.
 
 Login uses top-level navigation to `/auth/start`, Discord and `/auth/callback`.
 The API host keeps a `__Host-` session cookie with `HttpOnly; Secure;
@@ -380,9 +393,19 @@ verify current Discord membership. Settings/actions also validate current
 delegated permissions; Discord Administrator alone does not grant access.
 Authenticated GETs share five-second Discord member/role snapshots, bounded
 to 256 entries per adapter. Concurrent identical lookups share one provider
-request. Gateway member/role changes, reconnect/bootstrap, shutdown and
-role/nickname mutation attempts invalidate the snapshots; lookups invalidated
-while in flight fail rather than returning stale authorization metadata.
+request. Member events and role/nickname writes invalidate only the affected
+member; bot-member changes also invalidate role metadata. Other members'
+nickname/role updates do not interrupt an unrelated shop lookup. Gateway
+member-add/update/available events supply current normalized read snapshots,
+including members outside Discord.js's 100-member cache. Incomplete events
+invalidate but never populate authorization snapshots; removal discards the
+affected snapshot. Role-definition changes, reconnect/bootstrap and
+shutdown invalidate all snapshots. Writes invalidate before and after the attempt
+so data fetched during a write cannot remain cached afterward. Invalidated
+in-flight results are discarded, with at most one new provider lookup or a
+current shared/event snapshot used instead. Only current snapshots are cached
+or returned. Repeated invalidation without a current snapshot or real provider
+outages still fail explicitly; mutations are never replayed.
 Disconnected clients cannot use cached entries. Missing members and provider
 failures are not cached. OAuth, mutations and their subsequent authorization
 rechecks always fetch fresh Discord membership/roles.
@@ -434,11 +457,45 @@ HTTP protection is independent of Cloudflare paid features:
   30/minute; login/code exchange 10/minute per route/IP.
 - Global read/write/auth budgets, bounded rate-cache keys, at most eight active
   and 32 waiting requests, bounded waiting/body/header/response times.
-- Full-membership raffle previews and execution share a one-at-a-time admission gate
-  and user/global bulk limits.
+- Raffles can only start from Discord, not from dashboard HTTP routes.
+  The dashboard raffle page only edits administrator roles, fee controls and limits.
 - Excess rate returns `429`; overload returns `503`, both with retry guidance.
   Expired authentication is cleaned in batches of at most 200 rows per table.
   Financial history and idempotency records are not expired with login data.
+
+#### Timed Discord raffles (schema v5)
+
+`/경험치추첨 경험치:5000 시간:5 역할:... 최소레벨:2 최고레벨:30 경험치차감:True 참여버튼:True`
+
+- Only experience is required. Duration defaults to five minutes; deduction and
+  participation buttons default to enabled. Every draw selects one winner and
+  excludes its organizer. With buttons disabled, all current eligible members
+  are considered. Role and inclusive level limits are ANDed and rechecked at draw.
+- The organizer or the owner/configured raffle administrator may draw early.
+  Other members can participate but cannot finish someone else's draw.
+  Discord displays boolean options to everyone; the server rejects an ordinary
+  member's attempt to disable deduction.
+- Funded draws reserve the entered experience atomically at start. The default
+  15% fee is included and rounded down to whole experience: 5,000 used becomes
+  4,250 awarded. Disabling fees or setting the percentage to zero removes this
+  deduction. Administrators may start an unfunded draw, awarding the full input.
+- An empty/invalid candidate pool returns the entire reservation, not merely
+  the prize. Existing lifecycle reset policy still applies: pre-reset experience
+  is never restored, and refunds never reactivate departed members.
+- Deadlines, entries, immutable prize/fee snapshots and pending notifications are
+  stored in SQLite. The durable worker resumes after restart; reserve, award and
+  refund ledger keys prevent duplicate experience changes. Announcement failure
+  is retried and an unannounced expired draw is cancelled with a return.
+  Result-edit failure retries the notification, never the award. Deleted messages
+  are replaced; Discord nonces reduce duplicate announcement delivery on retries.
+- Migration preserves legacy raffle records, retains the previous amount limit,
+  and initializes raffle-admin roles empty, fees enabled at 15%, and the maximum
+  duration at 1,440 minutes (configurable up to one week). The retired
+  `raffle.execute` dashboard permission has no execution surface and is omitted
+  from the permission catalog. Existing owner/page-management policy remains.
+- Roles configured as raffle administrators cannot also be shop product roles.
+  Back up the DB before schema migration. Older schema-v4 code cannot open a v5 DB;
+  do not roll source backward or restore a pre-deployment DB over live activity.
 
 #### workers.dev gateway (current deployment)
 
