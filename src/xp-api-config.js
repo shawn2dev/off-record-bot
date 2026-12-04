@@ -38,6 +38,14 @@ function webUrl(value, allowLocalHttp, name, originOnly = false) {
   return url;
 }
 
+export function readXpDashboardUrl(env = process.env) {
+  return webUrl(
+    env.XP_DASHBOARD_URL || `${DEFAULT_SITE}/dashboard`,
+    flag(env.XP_API_ALLOW_HTTP_LOCAL, 'XP_API_ALLOW_HTTP_LOCAL'),
+    'XP_DASHBOARD_URL',
+  ).href;
+}
+
 export function readXpApiConfig(env = process.env, botConfig = {}) {
   if (!flag(env.XP_API_ENABLED, 'XP_API_ENABLED')) return null;
   const allowLocalHttp = flag(
@@ -49,11 +57,7 @@ export function readXpApiConfig(env = process.env, botConfig = {}) {
     throw new Error('XP_API_HOST must be a loopback address.');
   }
   const api = webUrl(env.XP_API_ORIGIN, allowLocalHttp, 'XP_API_ORIGIN', true);
-  const site = webUrl(
-    env.XP_DASHBOARD_URL || `${DEFAULT_SITE}/dashboard`,
-    allowLocalHttp,
-    'XP_DASHBOARD_URL',
-  );
+  const site = new URL(readXpDashboardUrl(env));
   const dashboardUrls = env.XP_DASHBOARD_ALLOWED_URLS
     ? env.XP_DASHBOARD_ALLOWED_URLS.split(',').map(
         (value) =>

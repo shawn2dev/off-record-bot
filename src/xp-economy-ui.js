@@ -12,6 +12,7 @@ import { XP_KO } from './xp-locale-ko.js';
 import { XpError } from './xp-errors.js';
 import { levelProgress } from './xp.js';
 import { XP_GAMES } from './xp-games.js';
+import { readXpDashboardUrl } from './xp-api-config.js';
 
 const mentions = { parse: [], repliedUser: false };
 const amountOption = (option) =>
@@ -37,6 +38,15 @@ const button = (id, label, style = ButtonStyle.Secondary, disabled = false) =>
     .setDisabled(disabled);
 const row = (...buttons) =>
   new ActionRowBuilder().addComponents(buttons).toJSON();
+const dashboardButton = (shop = false) =>
+  new ButtonBuilder()
+    .setStyle(ButtonStyle.Link)
+    .setLabel(shop ? XP_KO.webShopButton : XP_KO.dashboardButton)
+    .setURL(
+      shop
+        ? new URL('#/shop', readXpDashboardUrl()).href
+        : readXpDashboardUrl(),
+    );
 const payload = (content, components = [], embeds = []) => ({
   content,
   components,
@@ -54,6 +64,7 @@ const componentId = (kind, userId, expires, extra = '-') =>
 export function economyCommands() {
   const command = (name, description) =>
     new SlashCommandBuilder().setName(name).setDescription(description);
+  const dashboard = command(XP_KO.dashboardCommand, XP_KO.dashboardDescription);
   const shop = command(XP_KO.shopCommand, XP_KO.shopDescription);
   const orders = command(XP_KO.ordersCommand, XP_KO.ordersDescription);
   const gift = command(XP_KO.giftCommand, XP_KO.giftDescription)
@@ -160,13 +171,21 @@ export function economyCommands() {
       );
     return result;
   });
-  return [shop, orders, gift, ...adjusts, raffle, review, ...games].map(
-    (value) => value.toJSON(),
-  );
+  return [
+    dashboard,
+    shop,
+    orders,
+    gift,
+    ...adjusts,
+    raffle,
+    review,
+    ...games,
+  ].map((value) => value.toJSON());
 }
 
 export function isEconomyCommand(name) {
   return [
+    XP_KO.dashboardCommand,
     XP_KO.shopCommand,
     XP_KO.ordersCommand,
     XP_KO.giftCommand,
@@ -307,6 +326,7 @@ export async function shopReply(
       button(componentId('page', userId, expires), XP_KO.cancelButton),
     );
   if (navigation.length) components.push(row(...navigation));
+  components.push(row(dashboardButton(true)));
   return payload(confirm ? XP_KO.confirmPurchase : '', components, [
     embed.toJSON(),
   ]);
@@ -395,13 +415,20 @@ export async function economyReply(economy, interaction) {
         key: `shop:${interaction.message.id}:${productId}:${version}${attempt ? `:${attempt}` : ''}`,
       });
       return payload(XP_KO.orderResult(result.order), [
-        row(button(componentId('page', userId, expires), XP_KO.refreshButton)),
+        row(
+          button(componentId('page', userId, expires), XP_KO.refreshButton),
+          dashboardButton(true),
+        ),
       ]);
     }
     throw new XpError('INVALID_ACTION');
   }
   const name = interaction.commandName;
   const options = interaction.options;
+  if (name === XP_KO.dashboardCommand) {
+    await economy.trusted(userId);
+    return payload(XP_KO.dashboardIntro, [row(dashboardButton())]);
+  }
   if (name === XP_KO.shopCommand) return shopReply(economy, userId);
   if (name === XP_KO.ordersCommand) {
     return ordersReply(economy, userId, expires);

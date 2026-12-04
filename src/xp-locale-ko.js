@@ -47,6 +47,11 @@ export const XP_KO = Object.freeze({
   trackingUnavailable:
     '아직 이 서버의 활동 기록을 준비하고 있습니다. 잠시 후 다시 시도해 주세요.',
   commandFailure: '명령어를 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+  dashboardCommand: '대시보드',
+  dashboardDescription: '오프레코드 대시보드 웹페이지를 엽니다.',
+  dashboardIntro: '아래 버튼을 눌러 오프레코드 대시보드를 열어 주세요.',
+  dashboardButton: '대시보드 열기',
+  webShopButton: '웹 상점 열기',
   shopCommand: '상점',
   shopDescription: '경험치로 영구 역할 상품을 구매합니다.',
   giftCommand: '경험치선물',

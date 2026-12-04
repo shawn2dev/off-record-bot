@@ -333,7 +333,7 @@ npm run xp:start
 ```
 
 Commands: `/랭크 [대상]`, `/순위`, `/통계 [기간] [대상]`, `/출석`,
-`/상점`, `/내구매`, `/경험치선물`, `/경험치추가`, `/경험치제거`,
+`/대시보드`, `/상점`, `/내구매`, `/경험치선물`, `/경험치추가`, `/경험치제거`,
 `/경험치추첨`, `/구매관리`, `/슬롯`, `/돌림판`, `/홀짝`,
 `/주사위`. Administrative commands require their current application
 capabilities. Stats accepts 1-30 Korean calendar days including today; its
@@ -344,6 +344,13 @@ same message rather than creating new responses. Shop failures also stay private
 Clicking a legacy public shop opens a private continuation instead of updating
 the public message; another user's shop is never updated. Other commands retain
 their existing response visibility.
+
+`/대시보드` is available to ordinary members and displays a native URL button
+opening the dashboard. Shop menus and purchase results also include a native
+URL button opening the dashboard's `#/shop` page; clicking these buttons opens
+the browser without creating another Discord interaction. Both use the same
+validated `XP_DASHBOARD_URL` as dashboard login, defaulting to the production
+AEM dashboard when unset. Website login and page permissions still apply.
 
 `/경험치추가`, `/경험치제거` and `/구매관리` include `(Admin)` in their
 descriptions; authorization still uses the configured application capabilities,

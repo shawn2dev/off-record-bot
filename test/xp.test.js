@@ -426,6 +426,7 @@ describe('XP commands and configuration', () => {
       '순위',
       '통계',
       '출석',
+      '대시보드',
       '상점',
       '내구매',
       '경험치선물',

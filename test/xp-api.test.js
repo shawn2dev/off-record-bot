@@ -5,6 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { XpStore } from '../src/xp-store.js';
 import { XpAuth } from '../src/xp-auth.js';
 import { readXpApiConfig, startXpApi, XpApi } from '../src/xp-api.js';
+import { readXpDashboardUrl } from '../src/xp-api-config.js';
 import { XpApiLimits, XpApiGate, xpRequestIp } from '../src/xp-api-limits.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
 
@@ -111,6 +112,33 @@ async function login(
 }
 
 describe('Dashboard API configuration and admission limits', () => {
+  it('resolves validated bot links without requiring API listener or OAuth credentials', () => {
+    expect(readXpDashboardUrl({})).to.equal(
+      'https://main--off-record-bot-site--shawn2dev.aem.live/dashboard',
+    );
+    expect(
+      readXpDashboardUrl({
+        XP_DASHBOARD_URL: 'https://dashboard.off-record.test/dashboard',
+      }),
+    ).to.equal('https://dashboard.off-record.test/dashboard');
+    expect(
+      readXpDashboardUrl({
+        XP_DASHBOARD_URL: LOCAL_DASHBOARD,
+        XP_API_ALLOW_HTTP_LOCAL: 'true',
+      }),
+    ).to.equal(LOCAL_DASHBOARD);
+    for (const url of [
+      LOCAL_DASHBOARD,
+      'https://user:password@dashboard.off-record.test/dashboard',
+      'https://dashboard.off-record.test/dashboard?token=secret',
+      'https://dashboard.off-record.test/dashboard#/admin',
+      'javascript:alert(1)',
+      'invalid',
+    ]) {
+      expect(() => readXpDashboardUrl({ XP_DASHBOARD_URL: url })).to.throw();
+    }
+  });
+
   it('requires explicit dashboard URLs, matching origins and opt-in loopback HTTP', () => {
     const dashboard = configForTest().dashboardUrl;
     const valid = {

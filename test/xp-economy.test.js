@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { afterEach, beforeEach, describe, it } from 'mocha';
 import { mkdirSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { MessageFlags, MessageFlagsBitField } from 'discord.js';
+import { ButtonStyle, MessageFlags, MessageFlagsBitField } from 'discord.js';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
 import {
@@ -23,6 +23,7 @@ import {
 } from '../src/xp-economy-ui.js';
 import { XP_KO } from '../src/xp-locale-ko.js';
 import { handleXpInteraction } from '../src/xp-bot.js';
+import { readXpDashboardUrl } from '../src/xp-api-config.js';
 
 const guildId = '111111111111111111';
 const alice = '222222222222222222';
@@ -1692,6 +1693,81 @@ describe('XP economy transactions and durable recovery', () => {
     });
   });
 
+  it('registers and routes a dashboard command for ordinary members with a native URL button', async () => {
+    expect(isEconomyCommand(XP_KO.dashboardCommand)).to.equal(true);
+    let response;
+    let acknowledged = false;
+    const original = discord.member;
+    discord.member = (id) => {
+      expect(acknowledged).to.equal(true);
+      return original(id);
+    };
+    await handleXpInteraction(
+      {
+        guildId,
+        id: randomUUID(),
+        commandName: XP_KO.dashboardCommand,
+        user: { id: alice },
+        isChatInputCommand: () => true,
+        async deferReply() {
+          acknowledged = true;
+        },
+        async editReply(value) {
+          response = value;
+        },
+      },
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(response.content).to.equal(XP_KO.dashboardIntro);
+    expect(response.components).to.have.length(1);
+    expect(response.components[0].components[0]).to.include({
+      style: ButtonStyle.Link,
+      label: XP_KO.dashboardButton,
+      url: readXpDashboardUrl(),
+    });
+    expect(response.components[0].components[0]).not.to.have.property(
+      'custom_id',
+    );
+    expect(response.allowedMentions.parse).to.deep.equal([]);
+  });
+
+  it('keeps a web shop URL button in empty, populated, selected and confirmation menus', async () => {
+    const check = (reply) => {
+      expect(reply.components.length).to.be.at.most(5);
+      const links = reply.components
+        .flatMap((item) => item.components)
+        .filter((component) => component.style === ButtonStyle.Link);
+      expect(links).to.have.length(1);
+      expect(links[0]).to.include({
+        label: XP_KO.webShopButton,
+        url: `${readXpDashboardUrl()}#/shop`,
+      });
+      expect(links[0]).not.to.have.property('custom_id');
+    };
+    check(await shopReply(economy, alice));
+    await credit(alice);
+    await product();
+    check(await shopReply(economy, alice));
+    const selected = await shopReply(economy, alice, { productId: '1' });
+    check(selected);
+    const confirmation = await economyReply(economy, {
+      customId: selected.components[1].components[0].custom_id,
+      user: { id: alice },
+    });
+    check(confirmation);
+    check(
+      await economyReply(economy, {
+        id: randomUUID(),
+        customId: confirmation.components[1].components[0].custom_id,
+        message: { id: '777777777777777777' },
+        user: { id: alice },
+      }),
+    );
+  });
+
   it('renders valid emoji-rich product descriptions within Discord UTF-16 menu limits', async () => {
     const music = '\u{1F3B5}';
     await product({ title: music.repeat(50), description: music.repeat(100) });
@@ -2066,7 +2142,7 @@ describe('XP economy transactions and durable recovery', () => {
         .flatMap((item) => item.components)
         .find(
           (item) =>
-            item.custom_id.startsWith(`xe:${kind}:`) &&
+            item.custom_id?.startsWith(`xe:${kind}:`) &&
             (!label || item.label === label),
         ).custom_id;
     const click = async (kind, { label, values } = {}) => {
@@ -2082,6 +2158,14 @@ describe('XP economy transactions and durable recovery', () => {
       expect(interaction.responses.edited[0]).not.to.have.property('flags');
       expect(interaction.message.id).to.equal(message.id);
       Object.assign(message, interaction.responses.edited[0]);
+      expect(
+        message.components
+          .flatMap((item) => item.components)
+          .find((component) => component.style === ButtonStyle.Link),
+      ).to.include({
+        label: XP_KO.webShopButton,
+        url: `${readXpDashboardUrl()}#/shop`,
+      });
     };
     await click('select', { values: ['1'] });
     await click('buy');
@@ -2236,7 +2320,7 @@ describe('XP economy transactions and durable recovery', () => {
     expect(interaction.responses.edited).to.deep.equal([
       { content: XP_KO.errors.PRODUCT_CONFLICT },
     ]);
-    expect(message.components).to.have.length(2);
+    expect(message.components).to.have.length(3);
     expect(message.embeds).to.have.length(1);
   });
 
