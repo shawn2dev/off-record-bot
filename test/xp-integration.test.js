@@ -632,6 +632,67 @@ describe('Dashboard and bot shared-service integration', () => {
     await call(XP_OWNER_ID, '/api/roles?after=invalid', undefined, 400);
   });
 
+  it('persists authenticated immediate ordering, preserves shop order and rejects stale or unauthorized requests', async () => {
+    const created = [];
+    for (const roleId of [PRODUCT_ROLE, ADMIN_ROLE]) {
+      const saved = await call(XP_OWNER_ID, '/api/products', {
+        version: 0,
+        product: {
+          title: '역할 상품',
+          description: '',
+          roleId,
+          priceXp: 100,
+          enabled: true,
+          sortOrder: 0,
+        },
+        key: `create-${roleId}`,
+      });
+      created.push(saved.product);
+    }
+    const body = {
+      items: created.toReversed().map(({ id, version }) => ({ id, version })),
+      key: 'reorder-api',
+    };
+    await call(USER, '/api/products/reorder', body, 403);
+    await call(
+      XP_OWNER_ID,
+      '/api/products/reorder',
+      { items: body.items },
+      400,
+    );
+    await call(
+      XP_OWNER_ID,
+      '/api/products/reorder',
+      { ...body, actorId: XP_OWNER_ID },
+      400,
+    );
+    await call(
+      XP_OWNER_ID,
+      '/api/products/reorder',
+      { ...body, items: [body.items[0], body.items[0]] },
+      400,
+    );
+    const result = await call(XP_OWNER_ID, '/api/products/reorder', body);
+    expect(result.items.map((item) => item.id)).to.deep.equal(
+      body.items.map((item) => item.id),
+    );
+    expect(
+      (await call(USER, '/api/shop')).items.map((item) => item.id),
+    ).to.deep.equal(body.items.map((item) => item.id));
+    expect(
+      await call(XP_OWNER_ID, '/api/products/reorder', body),
+    ).to.deep.equal(result);
+    const stale = await call(
+      XP_OWNER_ID,
+      '/api/products/reorder',
+      { ...body, key: 'stale-order' },
+      409,
+    );
+    expect(stale.error.code).to.equal('PRODUCT_CONFLICT');
+    expect(store.profile(GUILD, USER).xp).to.equal(0);
+    expect(roleCalls).to.equal(0);
+  });
+
   it('rejects API product registration for roles already used by disabled products', async () => {
     const product = {
       title: '역할 상품',

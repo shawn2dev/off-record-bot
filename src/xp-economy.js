@@ -189,6 +189,7 @@ export class XpEconomy {
       this.assertGeneration(actor);
       const permission = {
         'products.save': 'shop.manage',
+        'products.reorder': 'shop.manage',
         'xp.adjust': 'xp.adjust',
         'xp.adjustRole': 'xp.adjust',
         'order.review': 'orders.manage',
@@ -243,6 +244,8 @@ export class XpEconomy {
         return this.orders(actor, input);
       case 'products.save':
         return this.saveProduct(actor, input);
+      case 'products.reorder':
+        return this.reorderProducts(actor, input);
       case 'purchase':
         return this.purchase(actor, input);
       case 'order.review':
@@ -504,6 +507,59 @@ export class XpEconomy {
           this.assertGeneration(actor);
           return save();
         });
+  }
+
+  async reorderProducts(actor, input) {
+    this.allowed(actor, 'shop.manage');
+    if (
+      !Array.isArray(input.items) ||
+      !input.items.length ||
+      input.items.some(
+        (item) =>
+          !object(item) ||
+          Object.keys(item).some((key) => !['id', 'version'].includes(key)) ||
+          typeof item.id !== 'string' ||
+          !/^[1-9]\d*$/.test(item.id) ||
+          !integer(Number(item.id)) ||
+          !integer(item.version),
+      ) ||
+      new Set(input.items.map((item) => item.id)).size !== input.items.length
+    )
+      fail('INVALID_PRODUCT');
+    actor = await this.trusted(actor.userId);
+    return this.request('products.reorder', actor, input, () => {
+      const rows = this.db
+        .prepare(
+          'SELECT id, version, sort_order FROM xp_products WHERE guild_id = ? ORDER BY sort_order, id',
+        )
+        .all(this.guildId);
+      const byId = new Map(rows.map((row) => [String(row.id), row]));
+      if (
+        rows.length !== input.items.length ||
+        input.items.some((item) => byId.get(item.id)?.version !== item.version)
+      )
+        fail('PRODUCT_CONFLICT');
+      const update = this.db.prepare(
+        'UPDATE xp_products SET sort_order = ?, version = ?, updated_at = ? WHERE guild_id = ? AND id = ?',
+      );
+      const items = input.items.map((item, sortOrder) => {
+        if (!integer(sortOrder, 0, 1000000)) fail('INVALID_PRODUCT');
+        const row = byId.get(item.id);
+        const version = row.version + Number(row.sort_order !== sortOrder);
+        if (row.sort_order !== sortOrder)
+          update.run(sortOrder, version, this.clock(), this.guildId, row.id);
+        return { id: item.id, version, sortOrder };
+      });
+      this.audit(actor.userId, 'products.reorder', {
+        before: rows.map((row) => ({
+          id: String(row.id),
+          version: row.version,
+          sortOrder: row.sort_order,
+        })),
+        after: items,
+      });
+      return { items };
+    });
   }
 
   async purchase(actor, input) {

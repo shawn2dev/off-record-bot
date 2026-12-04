@@ -743,6 +743,12 @@ export class XpApi {
     }
     if (method === 'POST') {
       assertQuery(url, []);
+      if (path === '/api/products/reorder') {
+        requirePermission('shop.manage');
+        assertBody(body, ['items', 'key'], ['items', 'key']);
+        requireKey(body);
+        return execute('products.reorder', body);
+      }
       if (path === '/api/products') {
         requirePermission('shop.manage');
         assertBody(

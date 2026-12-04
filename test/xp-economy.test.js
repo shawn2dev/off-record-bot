@@ -140,6 +140,203 @@ describe('XP economy transactions and durable recovery', () => {
       patch: { enabled: true },
     });
 
+  const seedOrdering = () => {
+    const insert = store.database.prepare(
+      'INSERT INTO xp_products (guild_id, version, title, description, role_id, price_xp, enabled, sort_order, role_locked, updated_at) VALUES (?, 1, ?, ?, ?, 100, 0, ?, 1, ?)',
+    );
+    [-5, -5, 40].forEach((sort, index) =>
+      insert.run(guildId, `상품 ${index}`, '설명', roleId, sort, now),
+    );
+    return store.database
+      .prepare(
+        'SELECT * FROM xp_products WHERE guild_id = ? ORDER BY sort_order, id',
+      )
+      .all(guildId);
+  };
+  const orderingSnapshot = (rows) =>
+    rows.map((row) => ({ id: String(row.id), version: row.version }));
+
+  it('atomically reorders all guild products without changing roles, prices, locks or XP and safely replays', async () => {
+    const rows = seedOrdering();
+    roles[0].dangerous = true;
+    const otherGuild = '777777777777777777';
+    store.database
+      .prepare(
+        'INSERT INTO xp_products (guild_id, version, title, description, role_id, price_xp, enabled, sort_order, updated_at) VALUES (?, 1, ?, ?, ?, 100, 0, 99, ?)',
+      )
+      .run(otherGuild, '다른 서버 상품', '', roleId, now);
+    const other = store.database
+      .prepare('SELECT * FROM xp_products WHERE guild_id = ?')
+      .get(otherGuild);
+    const input = {
+      items: orderingSnapshot(rows.toReversed()),
+      key: 'reorder-once',
+    };
+    const result = await economy.execute('products.reorder', owner, input);
+    expect(result.items.map((item) => item.id)).to.deep.equal(
+      input.items.map((item) => item.id),
+    );
+    expect(result.items.map((item) => item.sortOrder)).to.deep.equal([0, 1, 2]);
+    expect(result.items.every((item) => item.version === 2)).to.equal(true);
+    const saved = store.database
+      .prepare('SELECT * FROM xp_products WHERE guild_id = ? ORDER BY id')
+      .all(guildId);
+    const unchangedFields = (row) =>
+      Object.fromEntries(
+        Object.entries(row).filter(
+          ([key]) => !['version', 'sort_order', 'updated_at'].includes(key),
+        ),
+      );
+    expect(saved.map(unchangedFields)).to.deep.equal(rows.map(unchangedFields));
+    expect(
+      store.database
+        .prepare('SELECT * FROM xp_products WHERE guild_id = ?')
+        .get(otherGuild),
+    ).to.deep.equal(other);
+    expect(store.profile(guildId, alice).xp).to.equal(0);
+    expect(roleCalls).to.deep.equal([]);
+    expect(
+      await economy.execute('products.reorder', owner, input),
+    ).to.deep.equal(result);
+    expect(
+      store.database
+        .prepare(
+          "SELECT COUNT(*) AS n FROM xp_audit WHERE action = 'products.reorder'",
+        )
+        .get().n,
+    ).to.equal(1);
+    expect(
+      (await economy.execute('shop.list', owner, { manage: true })).items.map(
+        (item) => item.id,
+      ),
+    ).to.deep.equal(input.items.map((item) => item.id));
+  });
+
+  it('rejects invalid, partial and stale reorder snapshots before writing anything', async () => {
+    const rows = seedOrdering();
+    const items = orderingSnapshot(rows);
+    await rejects(
+      economy.execute('products.reorder', alice, { items, key: 'forbidden' }),
+      'FORBIDDEN',
+    );
+    for (const invalid of [
+      [],
+      [items[0], items[0]],
+      [{ ...items[0], id: Number(items[0].id) }],
+      [{ ...items[0], version: 0 }],
+      [{ ...items[0], roleId }],
+    ]) {
+      await rejects(
+        economy.execute('products.reorder', owner, {
+          items: invalid,
+          key: randomUUID(),
+        }),
+        'INVALID_PRODUCT',
+      );
+    }
+    for (const stale of [
+      items.slice(1),
+      items.map((item, index) => (index ? item : { ...item, version: 2 })),
+      items.map((item, index) => (index ? item : { ...item, id: '999' })),
+    ]) {
+      await rejects(
+        economy.execute('products.reorder', owner, {
+          items: stale,
+          key: randomUUID(),
+        }),
+        'PRODUCT_CONFLICT',
+      );
+    }
+    expect(
+      store.database
+        .prepare('SELECT * FROM xp_products ORDER BY sort_order, id')
+        .all(),
+    ).to.deep.equal(rows);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_audit').get().n,
+    ).to.equal(0);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_requests').get().n,
+    ).to.equal(0);
+  });
+
+  it('keeps reordered products consistent across the 50-product shop page boundary', async () => {
+    seedOrdering();
+    const insert = store.database.prepare(
+      'INSERT INTO xp_products (guild_id, version, title, description, role_id, price_xp, enabled, sort_order, updated_at) VALUES (?, 1, ?, ?, ?, 100, 0, ?, ?)',
+    );
+    for (let index = 3; index < 75; index += 1)
+      insert.run(guildId, `상품 ${index}`, '', roleId, index, now);
+    const rows = store.database
+      .prepare('SELECT * FROM xp_products ORDER BY sort_order, id')
+      .all();
+    const items = orderingSnapshot(rows.toReversed());
+    await economy.execute('products.reorder', owner, {
+      items,
+      key: 'large-order',
+    });
+    const first = await economy.execute('shop.list', owner, { manage: true });
+    const second = await economy.execute('shop.list', owner, {
+      manage: true,
+      after: first.nextCursor,
+    });
+    expect(first.items).to.have.length(50);
+    expect(second.items).to.have.length(25);
+    expect(
+      [...first.items, ...second.items].map((item) => item.id),
+    ).to.deep.equal(items.map((item) => item.id));
+    expect(second.nextCursor).to.equal(null);
+  });
+
+  it('rolls back the whole reorder on a late write failure and detects concurrent ordering and additions', async () => {
+    const rows = seedOrdering();
+    const items = orderingSnapshot(rows.toReversed());
+    store.database.exec(
+      `CREATE TRIGGER fail_reorder BEFORE UPDATE OF sort_order ON xp_products
+       WHEN NEW.id = ${rows[0].id} BEGIN SELECT RAISE(ABORT, 'ordering failed'); END`,
+    );
+    await rejects(
+      economy.execute('products.reorder', owner, {
+        items,
+        key: 'failed-order',
+      }),
+      'ordering failed',
+    );
+    expect(
+      store.database
+        .prepare('SELECT * FROM xp_products ORDER BY sort_order, id')
+        .all(),
+    ).to.deep.equal(rows);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_requests').get().n,
+    ).to.equal(0);
+    store.database.exec('DROP TRIGGER fail_reorder');
+    const attempts = await Promise.allSettled([
+      economy.execute('products.reorder', owner, { items, key: 'first-order' }),
+      economy.execute('products.reorder', owner, {
+        items: orderingSnapshot([rows[1], rows[2], rows[0]]),
+        key: 'second-order',
+      }),
+    ]);
+    expect(
+      attempts.filter((attempt) => attempt.status === 'fulfilled'),
+    ).to.have.length(1);
+    expect(
+      attempts.find((attempt) => attempt.status === 'rejected').reason.message,
+    ).to.equal('PRODUCT_CONFLICT');
+    const current = (
+      await economy.execute('shop.list', owner, { manage: true })
+    ).items;
+    await product({ roleId: adminRoleId, enabled: false });
+    await rejects(
+      economy.execute('products.reorder', owner, {
+        items: current.map(({ id, version }) => ({ id, version })),
+        key: 'missing-new-product',
+      }),
+      'PRODUCT_CONFLICT',
+    );
+  });
+
   it('uses whole-XP floor fees, permits splitting, and keeps activity separate', async () => {
     await credit(alice);
     const result = await economy.execute('gift.send', alice, {

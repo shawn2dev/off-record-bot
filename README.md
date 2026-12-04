@@ -247,6 +247,13 @@ Legacy disabled duplicate-role records are not deleted or rewritten; retaining
 their existing role remains editable, but two products cannot be active for it.
 `GET /api/roles` includes `productRegistered` on every paginated role, computed
 from all guild products rather than only the visible shop page.
+Product cards show role names, not IDs or versions. Dashboard drag-and-drop
+ordering saves immediately through `POST /api/products/reorder` with the full
+guild product ID/version snapshot, including disabled products. The transaction
+rejects missing, added or stale products before updating anything, normalizes
+sort positions, increments changed product versions and records one audit entry.
+An idempotency key makes retries safe. Sorting does not change product roles,
+prices, purchase snapshots or XP balances.
 Role delivery is attempted immediately after the charge commits, with bounded
 transient retries and explicit review for ambiguous outcomes. There is no
 one-second delivery guarantee and no blind refund. Administrators can retry,
@@ -478,7 +485,7 @@ Do not enable request-URL/query/body logging for OAuth routes.
 | Member display names | `GET /api/members?ids=id1,id2` (up to 50 IDs) |
 | Settings and roles | `GET /api/settings`, `GET/PUT /api/settings/:section`, `GET /api/roles` |
 | Shop and orders | `GET /api/shop`, `POST /api/purchases`, `GET /api/orders` |
-| Product/order management | `POST /api/products`, `PUT /api/products/:id`, `POST /api/orders/:id/action` |
+| Product/order management | `POST /api/products`, `PUT /api/products/:id`, `POST /api/products/reorder`, `POST /api/orders/:id/action` |
 | XP operations | `POST /api/xp/adjust`, `/api/gifts`, `/api/games/:game` |
 | Dashboard role adjustment | `POST /api/xp/adjust/role/preview`, `POST /api/xp/adjust/role` |
 | Raffles | `POST /api/raffles/preview`, `/api/raffles` |
