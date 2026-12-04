@@ -440,7 +440,9 @@ describe('XP commands and configuration', () => {
     ]);
     for (const command of commands) {
       expect(command.description).to.match(/[가-힣]/u);
-      expect(command.description).not.to.match(/[A-Za-z]/);
+      expect(command.description.replace('(Admin)', '')).not.to.match(
+        /[A-Za-z]/,
+      );
       for (const option of command.options ?? []) {
         expect([
           '대상',
@@ -467,6 +469,33 @@ describe('XP commands and configuration', () => {
       .find((command) => command.name === XP_KO.statsCommand)
       .options.find((option) => option.name === XP_KO.daysOption);
     expect(days).to.include({ min_value: 1, max_value: 30 });
+  });
+
+  it('marks only admin-restricted commands and makes adjustment reasons optional', () => {
+    const commands = xpCommands();
+    const administrative = [
+      XP_KO.addCommand,
+      XP_KO.removeCommand,
+      XP_KO.reviewCommand,
+    ];
+    expect(
+      commands
+        .filter((command) => command.description.includes('(Admin)'))
+        .map((command) => command.name),
+    ).to.deep.equal(administrative);
+    for (const command of commands) {
+      expect(command.description.length).to.be.at.most(100);
+      if (![XP_KO.addCommand, XP_KO.removeCommand].includes(command.name))
+        continue;
+      expect(
+        command.options.find((option) => option.name === XP_KO.reasonOption),
+      ).to.include({ required: false, max_length: 500 });
+      for (const name of [XP_KO.memberOption, XP_KO.amountOption]) {
+        expect(
+          command.options.find((option) => option.name === name).required,
+        ).to.equal(true);
+      }
+    }
   });
 
   it('renders Korean display states with the fixed xp unit even for English Discord clients', () => {
@@ -516,7 +545,11 @@ describe('XP commands and configuration', () => {
           continue;
         }
         expect(value).to.match(/[가-힣]/u);
-        expect(value).not.to.match(/[A-Za-z]/);
+        expect(
+          ['adjustDescription', 'reviewDescription'].includes(key)
+            ? value.replace('(Admin)', '')
+            : value,
+        ).not.to.match(/[A-Za-z]/);
       }
     } finally {
       store.close();

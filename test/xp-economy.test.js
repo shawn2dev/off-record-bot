@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { afterEach, beforeEach, describe, it } from 'mocha';
 import { mkdirSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { MessageFlags, MessageFlagsBitField } from 'discord.js';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
 import {
@@ -1984,6 +1985,349 @@ describe('XP economy transactions and durable recovery', () => {
     expect(
       store.database.prepare('SELECT COUNT(*) AS n FROM xp_orders').get().n,
     ).to.equal(2);
+  });
+
+  function shopInteraction({ customId, values, message, userId = alice } = {}) {
+    const responses = { deferred: [], updated: 0, edited: [], immediate: [] };
+    return {
+      guildId,
+      id: randomUUID(),
+      commandName: customId ? undefined : XP_KO.shopCommand,
+      customId,
+      values,
+      message,
+      user: { id: userId },
+      isChatInputCommand: () => !customId,
+      isButton: () => Boolean(customId) && !values,
+      isStringSelectMenu: () => Boolean(values),
+      responses,
+      async deferReply(options) {
+        responses.deferred.push(options);
+        this.deferred = true;
+      },
+      async deferUpdate() {
+        responses.updated += 1;
+        this.deferred = true;
+      },
+      async editReply(value) {
+        responses.edited.push(value);
+      },
+      async reply(value) {
+        responses.immediate.push(value);
+      },
+    };
+  }
+
+  it('keeps shop selection, cancellation, purchase, refresh and pagination in one ephemeral message', async () => {
+    await credit(alice);
+    for (let index = 0; index < 26; index += 1) {
+      const id =
+        index === 0 ? roleId : String(600000000000000000n + BigInt(index));
+      if (index)
+        roles.push({
+          id,
+          name: `상품 역할 ${index}`,
+          position: 1,
+          managed: false,
+          dangerous: false,
+          manageable: true,
+        });
+      await product({ title: `상품 ${index}`, roleId: id, sortOrder: index });
+    }
+    let current;
+    const original = discord.member;
+    discord.member = (id) => {
+      expect(current.deferred).to.equal(true);
+      return original(id);
+    };
+    const invoke = async (input) => {
+      current = shopInteraction(input);
+      await handleXpInteraction(
+        current,
+        store,
+        { guildId, active: true },
+        () => false,
+        economy,
+      );
+      return current;
+    };
+    const opening = await invoke();
+    expect(opening.responses.deferred).to.deep.equal([
+      { flags: MessageFlags.Ephemeral },
+    ]);
+    expect(opening.responses.updated).to.equal(0);
+    const message = {
+      id: '777777777777777777',
+      flags: new MessageFlagsBitField(MessageFlags.Ephemeral),
+      ...opening.responses.edited[0],
+    };
+    const component = (kind, label) =>
+      message.components
+        .flatMap((item) => item.components)
+        .find(
+          (item) =>
+            item.custom_id.startsWith(`xe:${kind}:`) &&
+            (!label || item.label === label),
+        ).custom_id;
+    const click = async (kind, { label, values } = {}) => {
+      const interaction = await invoke({
+        customId: component(kind, label),
+        values,
+        message,
+      });
+      expect(interaction.responses.deferred).to.deep.equal([]);
+      expect(interaction.responses.updated).to.equal(1);
+      expect(interaction.responses.immediate).to.deep.equal([]);
+      expect(interaction.responses.edited).to.have.length(1);
+      expect(interaction.responses.edited[0]).not.to.have.property('flags');
+      expect(interaction.message.id).to.equal(message.id);
+      Object.assign(message, interaction.responses.edited[0]);
+    };
+    await click('select', { values: ['1'] });
+    await click('buy');
+    expect(message.content).to.equal(XP_KO.confirmPurchase);
+    await click('page', { label: XP_KO.cancelButton });
+    expect(store.profile(guildId, alice).xp).to.equal(10000);
+    expect(roleCalls).to.have.length(0);
+    await click('select', { values: ['1'] });
+    await click('buy');
+    await click('confirm');
+    expect(message.content).to.include(XP_KO.shopBought);
+    expect(store.profile(guildId, alice).xp).to.equal(9900);
+    expect(roleCalls).to.deep.equal([[alice, roleId]]);
+    await click('page', { label: XP_KO.refreshButton });
+    expect(
+      message.components[0].components[0].options[0].description,
+    ).to.include(XP_KO.shopBought);
+    await click('select', { values: ['1'] });
+    expect(message.components[1].components[0].disabled).to.equal(true);
+    await click('page', { label: XP_KO.nextButton });
+    expect(message.components[0].components[0].options).to.have.length(1);
+    await click('page', { label: XP_KO.firstButton });
+    expect(message.components[0].components[0].options).to.have.length(25);
+  });
+
+  it('opens empty shops privately and never updates a shop owned by someone else', async () => {
+    const opening = shopInteraction();
+    await handleXpInteraction(
+      opening,
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(opening.responses.deferred).to.deep.equal([
+      { flags: MessageFlags.Ephemeral },
+    ]);
+    expect(opening.responses.edited[0].embeds[0].description).to.equal(
+      XP_KO.shopEmpty,
+    );
+    for (const flags of [0, MessageFlags.Ephemeral]) {
+      const interaction = shopInteraction({
+        customId: `xe:page:${alice}:${Math.floor(Date.now() / 1000) + 600}:-`,
+        userId: bob,
+        message: {
+          id: '777777777777777777',
+          flags: new MessageFlagsBitField(flags),
+        },
+      });
+      await handleXpInteraction(
+        interaction,
+        store,
+        { guildId, active: true },
+        () => false,
+        economy,
+      );
+      expect(interaction.responses.updated).to.equal(0);
+      expect(interaction.responses.deferred).to.deep.equal([
+        { flags: MessageFlags.Ephemeral },
+      ]);
+      expect(interaction.responses.edited[0].content).to.equal(
+        XP_KO.componentOtherUser,
+      );
+    }
+  });
+
+  it('opens a private continuation from a legacy public shop instead of editing the public message', async () => {
+    await product();
+    const interaction = shopInteraction({
+      customId: `xe:select:${alice}:${Math.floor(Date.now() / 1000) + 600}:-`,
+      values: ['1'],
+      message: { id: '777777777777777777', flags: new MessageFlagsBitField() },
+    });
+    await handleXpInteraction(
+      interaction,
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(interaction.responses.updated).to.equal(0);
+    expect(interaction.responses.deferred).to.deep.equal([
+      { flags: MessageFlags.Ephemeral },
+    ]);
+    expect(interaction.responses.edited[0].embeds[0].title).to.equal(
+      '역할 상품',
+    );
+  });
+
+  it('expires private shop menus in place and keeps tracking-unavailable responses private', async () => {
+    const message = {
+      id: '777777777777777777',
+      flags: new MessageFlagsBitField(MessageFlags.Ephemeral),
+    };
+    const expired = shopInteraction({
+      customId: `xe:page:${alice}:1:-`,
+      message,
+    });
+    await handleXpInteraction(
+      expired,
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(expired.responses.updated).to.equal(1);
+    expect(expired.responses.deferred).to.deep.equal([]);
+    expect(expired.responses.edited[0]).to.include({
+      content: XP_KO.componentExpired,
+    });
+    expect(expired.responses.edited[0].components).to.deep.equal([]);
+    expect(expired.responses.edited[0].embeds).to.deep.equal([]);
+    for (const customId of [undefined, `xe:page:${alice}:1:-`]) {
+      const interaction = shopInteraction({ customId, message });
+      await handleXpInteraction(
+        interaction,
+        store,
+        { guildId, active: false },
+        () => false,
+        economy,
+      );
+      expect(interaction.responses.edited).to.deep.equal([
+        XP_KO.trackingUnavailable,
+      ]);
+      expect(interaction.responses.deferred).to.deep.equal(
+        customId ? [] : [{ flags: MessageFlags.Ephemeral }],
+      );
+      expect(interaction.responses.updated).to.equal(customId ? 1 : 0);
+    }
+  });
+
+  it('shows shop errors in the same private message without removing its controls', async () => {
+    await product();
+    const message = {
+      id: '777777777777777777',
+      flags: new MessageFlagsBitField(MessageFlags.Ephemeral),
+      ...(await shopReply(economy, alice, { productId: '1' })),
+    };
+    const interaction = shopInteraction({
+      customId: `xe:buy:${alice}:${Math.floor(Date.now() / 1000) + 600}:1.999`,
+      message,
+    });
+    await handleXpInteraction(
+      interaction,
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(interaction.responses.updated).to.equal(1);
+    expect(interaction.responses.deferred).to.deep.equal([]);
+    expect(interaction.responses.edited).to.deep.equal([
+      { content: XP_KO.errors.PRODUCT_CONFLICT },
+    ]);
+    expect(message.components).to.have.length(2);
+    expect(message.embeds).to.have.length(1);
+  });
+
+  it('keeps shop errors private when initial or component acknowledgement fails', async () => {
+    for (const customId of [undefined, `xe:page:${alice}:1:-`]) {
+      const interaction = shopInteraction({
+        customId,
+        message: {
+          id: '777777777777777777',
+          flags: new MessageFlagsBitField(MessageFlags.Ephemeral),
+        },
+      });
+      const fail = async () => {
+        throw new Error('Acknowledgement failed.');
+      };
+      interaction.deferReply = fail;
+      interaction.deferUpdate = fail;
+      await handleXpInteraction(
+        interaction,
+        store,
+        { guildId, active: true },
+        () => false,
+        economy,
+      );
+      expect(interaction.responses.edited).to.deep.equal([]);
+      expect(interaction.responses.immediate).to.deep.equal([
+        { content: XP_KO.commandFailure, flags: MessageFlags.Ephemeral },
+      ]);
+    }
+  });
+
+  it('accepts omitted bot adjustment reasons while preserving supplied reasons and durable audit records', async () => {
+    const command = (commandName, reason, key, userId = owner) => ({
+      commandName,
+      id: key,
+      user: { id: userId },
+      options: {
+        getUser: () => ({ id: alice }),
+        getInteger: () => 100,
+        getString: () => reason,
+      },
+    });
+    for (const [commandName, operation] of [
+      [XP_KO.addCommand, 'add'],
+      [XP_KO.removeCommand, 'remove'],
+    ]) {
+      for (const reason of [null, '시험 사유']) {
+        const key = randomUUID();
+        const interaction = command(commandName, reason, key);
+        await economyReply(economy, interaction);
+        await economyReply(economy, interaction);
+        const audit = store.database
+          .prepare(
+            "SELECT details_json FROM xp_audit WHERE guild_id = ? AND action = 'xp.adjust' ORDER BY id DESC LIMIT 1",
+          )
+          .get(guildId);
+        expect(JSON.parse(audit.details_json)).to.include({
+          operation,
+          reason: reason ?? XP_KO.adjustReasonOmitted,
+          userId: alice,
+          amount: 100,
+        });
+        const receipt = store.database
+          .prepare(
+            "SELECT response_json FROM xp_requests WHERE guild_id = ? AND user_id = ? AND action = 'xp.adjust' AND request_key = ?",
+          )
+          .get(guildId, owner, key);
+        expect(JSON.parse(receipt.response_json).reason).to.equal(
+          reason ?? XP_KO.adjustReasonOmitted,
+        );
+      }
+    }
+    expect(store.profile(guildId, alice).xp).to.equal(0);
+    expect(
+      store.database
+        .prepare(
+          "SELECT COUNT(*) AS n FROM xp_audit WHERE action = 'xp.adjust'",
+        )
+        .get().n,
+    ).to.equal(4);
+    for (const commandName of [XP_KO.addCommand, XP_KO.removeCommand]) {
+      await rejects(
+        economyReply(economy, command(commandName, null, randomUUID(), bob)),
+        'FORBIDDEN',
+      );
+      await rejects(
+        economyReply(economy, command(commandName, '   ', randomUUID())),
+        'INVALID_TRANSACTION',
+      );
+    }
+    expect(store.profile(guildId, alice).xp).to.equal(0);
   });
 
   it('defers commands before trusted membership and permission fetches', async () => {

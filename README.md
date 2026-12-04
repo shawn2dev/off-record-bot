@@ -337,11 +337,26 @@ Commands: `/랭크 [대상]`, `/순위`, `/통계 [기간] [대상]`, `/출석`,
 `/경험치추첨`, `/구매관리`, `/슬롯`, `/돌림판`, `/홀짝`,
 `/주사위`. Administrative commands require their current application
 capabilities. Stats accepts 1-30 Korean calendar days including today; its
-default is 7 days for the server. Command responses, including errors, are public
-in the channel where the command is invoked, not direct messages.
+default is 7 days for the server. `/상점` opens an ephemeral message visible only
+to the invoking user, not a direct message. Product selection, pagination,
+purchase confirmation/cancellation, purchase results and refresh update that
+same message rather than creating new responses. Shop failures also stay private.
+Clicking a legacy public shop opens a private continuation instead of updating
+the public message; another user's shop is never updated. Other commands retain
+their existing response visibility.
+
+`/경험치추가`, `/경험치제거` and `/구매관리` include `(Admin)` in their
+descriptions; authorization still uses the configured application capabilities,
+not Discord's Administrator permission. Adjustment commands require a target
+and experience amount but accept an optional reason. If omitted, the audit
+record explicitly uses `사유 미입력`; supplied reasons retain their existing
+validation. Dashboard adjustment reasons remain required. `/경험치추첨` is not
+admin-only; only disabling the initiator's experience deduction requires raffle
+administrator access.
 
 Command names, descriptions, options and visible responses are Korean for every
-client locale. Display text is maintained in `src/xp-locale-ko.js`; identifiers,
+client locale, with the requested `(Admin)` marker on restricted command
+descriptions. Display text is maintained in `src/xp-locale-ko.js`; identifiers,
 operational logs and test descriptions remain English. New Off Record bot and
 dashboard features must follow the language rules in [AGENTS.md](AGENTS.md).
 Run `npm run xp:register` to replace previously registered English guild commands

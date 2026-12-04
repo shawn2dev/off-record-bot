@@ -68,7 +68,7 @@ export function economyCommands() {
           .setName(XP_KO.reasonOption)
           .setDescription(XP_KO.reasonDescription)
           .setMaxLength(500)
-          .setRequired(true),
+          .setRequired(false),
       ),
   );
   const raffle = command(XP_KO.raffleCommand, XP_KO.raffleDescription)
@@ -423,7 +423,8 @@ export async function economyReply(economy, interaction) {
           userId: options.getUser(XP_KO.memberOption).id,
           amount: readAmount(options),
           operation: name === XP_KO.addCommand ? 'add' : 'remove',
-          reason: options.getString(XP_KO.reasonOption),
+          reason:
+            options.getString(XP_KO.reasonOption) ?? XP_KO.adjustReasonOmitted,
           key,
         }),
       ),

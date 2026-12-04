@@ -9,6 +9,7 @@ import {
   EmbedBuilder,
   Events,
   GatewayIntentBits,
+  MessageFlags,
   Options,
   REST,
   Routes,
@@ -298,14 +299,27 @@ export async function handleXpInteraction(
   const isEconomyComponent =
     interaction.customId?.startsWith('xe:') &&
     (interaction.isButton?.() || interaction.isStringSelectMenu?.());
+  const isShopComponent =
+    isEconomyComponent &&
+    /^xe:(page|select|buy|confirm):/.test(interaction.customId);
+  const isShopInteraction =
+    isShopComponent ||
+    (isCommand && interaction.commandName === XP_KO.shopCommand);
+  const updateShop =
+    isShopComponent &&
+    interaction.customId.split(':')[2] === interaction.user.id &&
+    interaction.message?.flags?.has(MessageFlags.Ephemeral);
   if (isStopping() || (!isCommand && !isRankingButton && !isEconomyComponent))
     return;
   try {
-    await interaction.deferReply(
-      /^xe:r(join|draw):/.test(interaction.customId ?? '')
-        ? { flags: 64 }
-        : undefined,
-    );
+    if (updateShop) await interaction.deferUpdate();
+    else
+      await interaction.deferReply(
+        isShopInteraction ||
+          /^xe:r(join|draw):/.test(interaction.customId ?? '')
+          ? { flags: MessageFlags.Ephemeral }
+          : undefined,
+      );
     if (isStopping()) return;
     if (interaction.guildId !== tracker.guildId || !tracker.active) {
       await interaction.editReply(XP_KO.trackingUnavailable);
@@ -349,7 +363,11 @@ export async function handleXpInteraction(
       await (
         interaction.deferred
           ? interaction.editReply(response)
-          : interaction.reply(response)
+          : interaction.reply(
+              isShopInteraction
+                ? { ...response, flags: MessageFlags.Ephemeral }
+                : response,
+            )
       ).catch(() => console.error('XP error response failed.'));
     }
   }

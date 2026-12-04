@@ -54,7 +54,8 @@ export const XP_KO = Object.freeze({
     '보내는 경험치에서 선물 차감분을 제외하고 다른 회원에게 전달합니다.',
   addCommand: '경험치추가',
   removeCommand: '경험치제거',
-  adjustDescription: '사유를 기록하고 회원의 경험치를 변경합니다.',
+  adjustDescription:
+    '(Admin) 회원의 경험치를 변경합니다. 사유는 선택 입력입니다.',
   raffleCommand: '경험치추첨',
   raffleDescription:
     '시간제 경험치 추첨을 시작합니다. 기본 5분 뒤 당첨자 1명을 뽑습니다.',
@@ -62,12 +63,14 @@ export const XP_KO = Object.freeze({
   ordersDescription: '본인의 최근 역할 상품 구매 내역을 확인합니다.',
   reviewCommand: '구매관리',
   reviewDescription:
-    '현재 역할 상태를 확인하여 지급 재시도·완료·사용 경험치 반환을 처리합니다.',
+    '(Admin) 현재 역할 상태를 확인하여 지급 재시도·완료·사용 경험치 반환을 처리합니다.',
   amountOption: '경험치',
   amountDescription:
     '사용하거나 지급·조정할 경험치입니다. 양의 정수를 입력하세요.',
   reasonOption: '사유',
-  reasonDescription: '관리 기록에 남길 변경 사유입니다.',
+  reasonDescription:
+    '관리 기록에 남길 변경 사유입니다. 생략하면 사유 미입력으로 기록합니다.',
+  adjustReasonOmitted: '사유 미입력',
   winnersOption: '인원',
   winnersDescription: '중복 없이 추첨할 당첨 인원입니다.',
   roleOption: '역할',
