@@ -1,4 +1,4 @@
-import { escapeMarkdown } from 'discord.js';
+import { escapeMarkdown, userMention } from 'discord.js';
 import { XP_ERRORS_KO } from './xp-error-locale-ko.js';
 
 const memberName = (member) =>
@@ -181,13 +181,13 @@ export const XP_KO = Object.freeze({
   remainingXp: (xp) => `${XP_KO.xpValue(xp)} 남음`,
   voiceTime: (milliseconds) => `${(milliseconds / 3600000).toFixed(2)}시간`,
   leaderboardEntry: (member) =>
-    `${member.rank}위 ${memberName(member)} | 경험치 ${XP_KO.xpValue(member.xp)} | 레벨 ${member.level}`,
+    `${member.rank}위 ${userMention(member.userId)} | 경험치 ${XP_KO.xpValue(member.xp)} | 레벨 ${member.level}`,
   statsTitle: (name, days) => `${name} 활동 통계: 최근 ${days}일`,
   attendanceAward: (xp) =>
     `출석이 완료되었습니다. 경험치 ${XP_KO.xpValue(xp)}를 받았습니다.`,
   attendanceCount: (days, rank) =>
     `${days}일 · ${rank === null ? '순위 없음' : `${rank}위`}`,
   attendanceEntry: (member, kind) =>
-    `${kind === 'total' ? member.totalRank : member.streakRank}위 ${memberName(member)} | ${kind === 'total' ? member.total : member.streak}일`,
+    `${kind === 'total' ? member.totalRank : member.streakRank}위 ${userMention(member.userId)} | ${kind === 'total' ? member.total : member.streak}일`,
   errors: XP_ERRORS_KO,
 });

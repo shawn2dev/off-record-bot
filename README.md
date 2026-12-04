@@ -504,7 +504,11 @@ overwriting another administrator. Product edits and purchases also carry the
 displayed product version.
 
 User-facing bot messages and dashboard records use guild nicknames, falling
-back to Discord display names when no nickname exists. Schema v4 stores the
+back to Discord display names when no nickname exists. Discord rankings are
+the exception: `/순위` and its experience/attendance ranking buttons render
+users as `<@userId>` mentions so Discord resolves clickable user identities,
+with `allowedMentions.parse` empty to suppress notifications. Ranking output
+does not depend on the display-name cache. Schema v4 stores the
 last confirmed name per guild/user, independently of XP resets and departures.
 Startup member synchronization, Gateway joins/updates and trusted Discord
 reads update these names; older lookups cannot overwrite newer observations.

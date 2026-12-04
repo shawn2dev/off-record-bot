@@ -6,7 +6,7 @@ import { migrateXpDatabase } from '../src/xp-migrations.js';
 import { memberIds } from '../src/xp-member-names.js';
 import { normalizeDiscordMember, createXpDiscord } from '../src/xp-discord.js';
 import { XP_KO } from '../src/xp-locale-ko.js';
-import { xpRankingReply, xpReply } from '../src/xp-bot.js';
+import { handleXpInteraction, xpRankingReply, xpReply } from '../src/xp-bot.js';
 
 const guild = '111111111111111111';
 const user = '222222222222222222';
@@ -172,14 +172,14 @@ describe('Guild member display names', () => {
     );
   });
 
-  it('renders bot rankings and economy results with escaped guild names instead of user IDs', () => {
+  it('renders ranking user mentions without pings while keeping escaped guild names for other economy results', () => {
     store.rememberMemberNames(guild, [member(user, name)], 10);
     store.message(guild, user, 'ranking-message', 10);
     store.checkIn(guild, user, 10);
     for (const kind of ['xp', 'total', 'streak']) {
       const reply = xpRankingReply(store, guild, user, kind, 10);
-      expect(reply.embeds[0].description).to.include(escapeMarkdown(name));
-      expect(reply.embeds[0].description).not.to.include(user);
+      expect(reply.embeds[0].description).to.include(`<@${user}>`);
+      expect(reply.embeds[0].description).not.to.include(escapeMarkdown(name));
       expect(reply.allowedMentions).to.deep.equal({ parse: [] });
     }
     const named = store.withMemberNames(guild, {
@@ -198,6 +198,60 @@ describe('Guild member display names', () => {
     expect(XP_KO.giftResult({ ...named, displayName: null })).to.include(
       XP_KO.departedMember,
     );
+  });
+
+  it('keeps slash-command and ranking-button user identities independent of duplicate or missing cached names', async () => {
+    const timestamp = Date.now();
+    for (const id of [user, actor]) {
+      store.checkIn(guild, id, timestamp);
+    }
+    store.rememberMemberNames(
+      guild,
+      [member(user, name), member(actor, name)],
+      10,
+    );
+    store.withMemberNames = () => {
+      throw new Error('Rankings must not depend on cached display names.');
+    };
+    for (const cachedNames of [true, false]) {
+      if (!cachedNames) store.database.exec('DELETE FROM xp_member_names');
+      for (const kind of [null, 'xp', 'total', 'streak']) {
+        let response;
+        const interaction = {
+          guildId: guild,
+          user: { id: user },
+          commandName: kind === null ? XP_KO.leaderboardCommand : undefined,
+          customId: kind === null ? undefined : `xp:ranking:${kind}`,
+          isChatInputCommand: () => kind === null,
+          isButton: () => kind !== null,
+          async deferReply(options) {
+            expect(options).to.equal(undefined);
+            this.deferred = true;
+          },
+          async editReply(value) {
+            response = value;
+          },
+        };
+        await handleXpInteraction(interaction, store, {
+          guildId: guild,
+          active: true,
+          checkpoint() {},
+        });
+        const description = response.embeds[0].description;
+        expect(description).to.include(`<@${user}>`);
+        expect(description).to.include(`<@${actor}>`);
+        expect(description.match(/<@\d{17,20}>/g)).to.have.length(2);
+        expect(description).not.to.include(escapeMarkdown(name));
+        expect(response.allowedMentions).to.deep.equal({ parse: [] });
+        expect(
+          response.components[0].components.map((button) => button.custom_id),
+        ).to.deep.equal([
+          'xp:ranking:xp',
+          'xp:ranking:total',
+          'xp:ranking:streak',
+        ]);
+      }
+    }
   });
 
   it('uses guild nicknames for profile and statistics titles while preserving account-name fallback', () => {

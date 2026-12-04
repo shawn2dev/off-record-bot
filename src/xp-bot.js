@@ -59,7 +59,7 @@ export function xpRankingReply(store, guildId, userId, kind, timestamp) {
   if (!rankingKinds.includes(kind)) throw new XpError('INVALID_RANKING');
   const embed = new EmbedBuilder().setColor(0x24805a);
   if (kind === 'xp') {
-    const members = store.withMemberNames(guildId, store.leaderboard(guildId));
+    const members = store.leaderboard(guildId);
     const profile = store.profile(guildId, userId);
     embed
       .setTitle(XP_KO.leaderboardTitle)
@@ -75,10 +75,7 @@ export function xpRankingReply(store, guildId, userId, kind, timestamp) {
             : XP_KO.rankValue(profile.rank),
       });
   } else {
-    const members = store.withMemberNames(
-      guildId,
-      store.attendanceLeaderboard(guildId, kind, timestamp),
-    );
+    const members = store.attendanceLeaderboard(guildId, kind, timestamp);
     const profile = store.attendanceProfile(guildId, userId, timestamp);
     const rank = kind === 'total' ? profile.totalRank : profile.streakRank;
     embed
