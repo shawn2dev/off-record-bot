@@ -1,4 +1,4 @@
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -271,6 +271,19 @@ export function migrateXpDatabase(database) {
           'raffle',
         );
       }
+    }
+    if (version < 6) {
+      database.exec(`
+        CREATE TABLE xp_runtime (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          guild_id TEXT NOT NULL, version INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL
+        );
+        CREATE TABLE xp_guild_cleanup (
+          guild_id TEXT PRIMARY KEY, next_attempt_at INTEGER NOT NULL DEFAULT 0,
+          error_code TEXT
+        );
+      `);
     }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {

@@ -19,7 +19,12 @@ import { XpTracker } from './xp-tracker.js';
 import { XP_KO } from './xp-locale-ko.js';
 import { XpError } from './xp-errors.js';
 import { XpEconomy } from './xp-economy.js';
-import { createXpDiscord, normalizeDiscordMember } from './xp-discord.js';
+import {
+  createXpDiscord,
+  createXpGuildAdmin,
+  normalizeDiscordMember,
+} from './xp-discord.js';
+import { activeXpGuild, XpGuildControl } from './xp-guild-control.js';
 import {
   economyCommands,
   economyReply,
@@ -351,22 +356,47 @@ export async function handleXpInteraction(
 }
 
 export async function run() {
-  const config = readXpConfig();
-  const apiConfig = readXpApiConfig(process.env, config);
+  const initial = readXpConfig();
   if (process.argv.includes('--check-config')) {
+    readXpApiConfig(process.env, initial);
     console.log('XP configuration is valid. No Discord connection was opened.');
     return;
   }
   if (process.argv.includes('--register')) {
-    const rest = new REST({ version: '10' }).setToken(config.token);
-    await rest.put(
-      Routes.applicationGuildCommands(config.applicationId, config.guildId),
-      { body: xpCommands() },
-    );
+    const store = new XpStore(initial.databasePath);
+    try {
+      const { guildId } = activeXpGuild(store, initial.guildId);
+      const rest = new REST({ version: '10' }).setToken(initial.token);
+      await rest.put(
+        Routes.applicationGuildCommands(initial.applicationId, guildId),
+        { body: xpCommands() },
+      );
+    } finally {
+      store.close();
+    }
     console.log('XP guild commands registered.');
     return;
   }
-  const client = new Client({
+  let restart;
+  do {
+    const store = new XpStore(initial.databasePath);
+    const { guildId } = activeXpGuild(store, initial.guildId);
+    // A server change rebuilds every guild-bound service, not just the API setting.
+    restart = await runXpRuntime({ ...initial, guildId }, store);
+  } while (restart);
+}
+
+export async function runXpRuntime(
+  config,
+  store,
+  {
+    makeClient = (options) => new Client(options),
+    makeApi = startXpApi,
+    environment = process.env,
+  } = {},
+) {
+  const apiConfig = readXpApiConfig(environment, config);
+  const client = makeClient({
     rest: { timeout: 4000, retries: 0, rejectOnRateLimit: () => true },
     intents: [
       GatewayIntentBits.Guilds,
@@ -388,30 +418,53 @@ export async function run() {
     }),
     allowedMentions: { parse: [], repliedUser: false },
   });
-  const store = new XpStore(config.databasePath);
   const tracker = new XpTracker(
     store,
     config.guildId,
     config.excludedChannelIds,
   );
   let stopping = false;
+  let switching = false;
+  let restart = false;
+  let resolveStopped;
+  const stopped = new Promise((resolve) => {
+    resolveStopped = resolve;
+  });
+  let stopTask;
+  const interactions = new Set();
   let initializing = false;
   let generation = 0;
   let timer;
   let workerTimer;
   let api;
   const discord = createXpDiscord(client, config.guildId, store);
-  const isAvailable = () => tracker.active && !stopping && client.isReady();
+  const economyAvailable = () =>
+    tracker.active && !stopping && client.isReady();
+  const isAvailable = () => economyAvailable() && !switching;
   const economy = new XpEconomy(store, {
     guildId: config.guildId,
     discord,
-    isAvailable,
+    isAvailable: economyAvailable,
     nicknamePaused: config.nicknamePaused,
   });
   if (config.nicknamePaused)
     console.warn('XP nickname processing is paused by XP_NICKNAME_PAUSED.');
-  const stop = async () => {
-    if (stopping) return;
+  const guildControl = new XpGuildControl({
+    store,
+    economy,
+    admin: createXpGuildAdmin(client, config.applicationId, store),
+    commands: xpCommands(),
+    pause: async (drain) => {
+      switching = true;
+      await drain();
+      await Promise.allSettled([...interactions]);
+      await economy.idle();
+    },
+    resume: () => {
+      switching = false;
+    },
+  });
+  const stopRuntime = async () => {
     stopping = true;
     discord.invalidateReadCache();
     clearInterval(timer);
@@ -424,13 +477,25 @@ export async function run() {
         try {
           await api?.close();
         } finally {
+          await Promise.allSettled([...interactions]);
+          await guildControl.running;
           await economy.close();
         }
       } finally {
-        store.close();
-        await client.destroy();
+        try {
+          store.close();
+          await client.destroy();
+        } finally {
+          process.removeListener('SIGTERM', signalStop);
+          process.removeListener('SIGINT', signalStop);
+          resolveStopped(restart);
+        }
       }
     }
+  };
+  const stop = () => {
+    stopTask ??= stopRuntime();
+    return stopTask;
   };
   const fail = () => {
     console.error('XP bot stopped after a persistence or session error.');
@@ -440,7 +505,7 @@ export async function run() {
   const protect =
     (action) =>
     (...args) => {
-      if (stopping) return;
+      if (stopping || switching) return;
       try {
         action(...args);
       } catch {
@@ -454,7 +519,14 @@ export async function run() {
     console.log('XP tracking suspended; live voice intervals discarded.');
   });
   const bootstrap = async () => {
-    if (stopping || initializing || tracker.active || !client.isReady()) return;
+    if (
+      stopping ||
+      switching ||
+      initializing ||
+      tracker.active ||
+      !client.isReady()
+    )
+      return;
     initializing = true;
     discord.invalidateReadCache();
     const currentGeneration = generation;
@@ -591,15 +663,22 @@ export async function run() {
   client.on(Events.GuildRoleUpdate, (previous, role) =>
     invalidateRoleCache(role),
   );
-  client.on(Events.InteractionCreate, (interaction) =>
-    handleXpInteraction(interaction, store, tracker, () => stopping, economy),
-  );
-  process.once('SIGTERM', () => {
-    void stop().catch(fail);
+  client.on(Events.InteractionCreate, (interaction) => {
+    const task = handleXpInteraction(
+      interaction,
+      store,
+      tracker,
+      () => stopping || switching,
+      economy,
+    );
+    interactions.add(task);
+    void task.finally(() => interactions.delete(task));
   });
-  process.once('SIGINT', () => {
+  const signalStop = () => {
     void stop().catch(fail);
-  });
+  };
+  process.once('SIGTERM', signalStop);
+  process.once('SIGINT', signalStop);
   timer = setInterval(
     protect(() => {
       if (!client.isReady()) {
@@ -613,21 +692,30 @@ export async function run() {
   );
   workerTimer = setInterval(() => {
     if (isAvailable()) void economy.tick().catch(fail);
+    if (!stopping && !switching && client.isReady())
+      void guildControl.tick().catch(fail);
   }, 1000);
   try {
     if (apiConfig)
-      api = await startXpApi({
+      api = await makeApi({
         store,
         economy,
         discord,
         config: apiConfig,
         isAvailable,
+        guildControl,
+        onGuildChanged: () => {
+          if (stopping) return;
+          restart = true;
+          void stop().catch(fail);
+        },
       });
     await client.login(config.token);
   } catch {
     await stop();
     throw new Error('XP API or Discord startup failed.');
   }
+  return stopped;
 }
 
 if (

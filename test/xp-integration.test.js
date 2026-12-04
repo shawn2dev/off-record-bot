@@ -7,6 +7,7 @@ import { createXpDiscord } from '../src/xp-discord.js';
 import { startXpApi, readXpApiConfig } from '../src/xp-api.js';
 import { verifyXpLedger } from '../src/xp-api-maintenance.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
+import { XpGuildControl } from '../src/xp-guild-control.js';
 
 const USER = '123456789012345678';
 const OTHER = '234567890123456789';
@@ -132,6 +133,77 @@ describe('Dashboard and bot shared-service integration', () => {
     );
   }
 
+  it('exposes guild settings only to the owner and restarts only after the switch response completes', async () => {
+    const target = '777777777777777777';
+    const calls = [];
+    let paused = false;
+    let restarted = false;
+    const control = new XpGuildControl({
+      store,
+      economy,
+      commands: [{ name: '출석' }],
+      clock: () => now,
+      admin: {
+        name: () => '현재 서버',
+        inspect: async (guildId) => {
+          calls.push('inspect');
+          return { guildId, guildName: '대상 서버', memberCount: 123 };
+        },
+        commands: async () => calls.push('commands'),
+      },
+      pause: async (drain) => {
+        paused = true;
+        await drain();
+      },
+      resume: () => {
+        paused = false;
+      },
+    });
+    api.api.guildControl = control;
+    api.api.onGuildChanged = () => {
+      restarted = true;
+    };
+    const current = await call(XP_OWNER_ID, '/api/owner/guild');
+    expect(current).to.include({ guildId: GUILD, version: 0 });
+    expect((await call(XP_OWNER_ID, '/api/me')).guildId).to.equal(GUILD);
+    await call(OTHER, '/api/owner/guild', null, 403);
+    await call(OTHER, '/api/owner/guild/preview', { guildId: target }, 403);
+    await call(OTHER, '/api/owner/guild', { guildId: target, version: 0 }, 403);
+    expect(calls).to.deep.equal([]);
+    await call(
+      XP_OWNER_ID,
+      '/api/owner/guild/preview',
+      { guildId: target, actorId: XP_OWNER_ID },
+      400,
+    );
+    await call(XP_OWNER_ID, '/api/owner/guild', { guildId: target }, 400);
+    await call(
+      XP_OWNER_ID,
+      '/api/owner/guild',
+      { guildId: target, version: 1 },
+      409,
+    );
+    expect(paused).to.equal(false);
+    const preview = await call(XP_OWNER_ID, '/api/owner/guild/preview', {
+      guildId: target,
+    });
+    expect(preview.target).to.include({
+      guildId: target,
+      guildName: '대상 서버',
+    });
+    expect(restarted).to.equal(false);
+    const result = await call(XP_OWNER_ID, '/api/owner/guild', {
+      guildId: target,
+      version: 0,
+    });
+    expect(result).to.include({ guildId: target, loginRequired: true });
+    expect(restarted).to.equal(true);
+    expect(paused).to.equal(true);
+    expect(control.current()).to.deep.equal({ guildId: target, version: 1 });
+    await call(XP_OWNER_ID, '/api/me', null, 401);
+    await call(OTHER, '/api/me', null, 401);
+  });
+
   it('sets exact experience through the real API with permission checks, idempotency and an intact ledger', async () => {
     const assignment = {
       userId: USER,
@@ -188,6 +260,148 @@ describe('Dashboard and bot shared-service integration', () => {
     );
     expect(store.profile(GUILD, USER).xp).to.equal(0);
     expect(verifyXpLedger(store.database).valid).to.equal(true);
+  });
+
+  it('bulk-adjusts a role through the dashboard API with a preview, zero-floor removal and durable receipts', async () => {
+    members.get(USER).roleIds = [PRODUCT_ROLE];
+    members.get(OTHER).roleIds = [PRODUCT_ROLE];
+    const input = {
+      roleId: PRODUCT_ROLE,
+      amount: 750,
+      operation: 'add',
+      reason: '역할별 조정',
+    };
+    const prepare = () =>
+      call(XP_OWNER_ID, '/api/xp/adjust/role/preview', input);
+    await call(OTHER, '/api/xp/adjust/role/preview', input, 403);
+    await call(
+      OTHER,
+      '/api/xp/adjust/role',
+      { ...input, targetHash: 'a'.repeat(64), key: randomUUID() },
+      403,
+    );
+    let preview = await prepare();
+    expect(preview).to.include({
+      memberCount: 2,
+      roleName: '서버 역할',
+      amountXp: 750,
+    });
+    expect(store.profile(GUILD, USER).xp).to.equal(0);
+    const request = {
+      ...input,
+      targetHash: preview.targetHash,
+      key: randomUUID(),
+    };
+    const result = await call(XP_OWNER_ID, '/api/xp/adjust/role', request);
+    expect(result).to.include({
+      memberCount: 2,
+      operation: 'add',
+      zeroedCount: 0,
+    });
+    expect(store.profile(GUILD, USER).xp).to.equal(750);
+    expect(store.profile(GUILD, OTHER).xp).to.equal(750);
+    expect(store.profile(GUILD, XP_OWNER_ID).xp).to.equal(0);
+    members.get(OTHER).roleIds = [];
+    expect(
+      await call(XP_OWNER_ID, '/api/xp/adjust/role', request),
+    ).to.deep.equal(result);
+    expect(store.profile(GUILD, USER).xp).to.equal(750);
+    await call(
+      XP_OWNER_ID,
+      '/api/xp/adjust/role',
+      { ...request, amount: 751 },
+      409,
+    );
+    await call(
+      XP_OWNER_ID,
+      '/api/xp/adjust/role',
+      { ...request, key: randomUUID() },
+      400,
+    );
+    members.get(OTHER).roleIds = [PRODUCT_ROLE];
+    input.operation = 'remove';
+    input.amount = 1000;
+    preview = await prepare();
+    const removed = await call(XP_OWNER_ID, '/api/xp/adjust/role', {
+      ...input,
+      targetHash: preview.targetHash,
+      key: randomUUID(),
+    });
+    expect(removed).to.include({ memberCount: 2, zeroedCount: 2 });
+    expect(store.profile(GUILD, USER).xp).to.equal(0);
+    expect(store.profile(GUILD, OTHER).xp).to.equal(0);
+    input.operation = 'set';
+    input.amount = 0;
+    preview = await prepare();
+    await call(XP_OWNER_ID, '/api/xp/adjust/role', {
+      ...input,
+      targetHash: preview.targetHash,
+      key: randomUUID(),
+    });
+    expect(verifyXpLedger(store.database).valid).to.equal(true);
+    now += 60001;
+    await call(
+      XP_OWNER_ID,
+      '/api/xp/adjust/role/preview',
+      { ...input, extra: true },
+      400,
+    );
+    await call(
+      XP_OWNER_ID,
+      '/api/xp/adjust/role',
+      { ...input, key: randomUUID() },
+      400,
+    );
+    await call(
+      XP_OWNER_ID,
+      '/api/xp/adjust/role',
+      {
+        ...input,
+        targetHash: 'invalid',
+        key: randomUUID(),
+      },
+      400,
+    );
+    await call(
+      XP_OWNER_ID,
+      '/api/xp/adjust/role/preview',
+      { ...input, roleId: ADMIN_ROLE },
+      400,
+    );
+  });
+
+  it('permits delegated role adjustment but refuses retries after permission is revoked', async () => {
+    members.get(USER).roleIds = [PRODUCT_ROLE];
+    await call(
+      XP_OWNER_ID,
+      '/api/settings/access',
+      {
+        version: 0,
+        patch: { adminRoles: { [ADMIN_ROLE]: ['xp.adjust'] } },
+      },
+      200,
+      'PUT',
+    );
+    members.get(OTHER).roleIds = [ADMIN_ROLE];
+    await issue(OTHER);
+    const input = {
+      roleId: PRODUCT_ROLE,
+      amount: 25,
+      operation: 'set',
+      reason: '역할 지정',
+    };
+    const preview = await call(OTHER, '/api/xp/adjust/role/preview', input);
+    const request = {
+      ...input,
+      targetHash: preview.targetHash,
+      key: randomUUID(),
+    };
+    const result = await call(OTHER, '/api/xp/adjust/role', request);
+    expect(result.memberCount).to.equal(1);
+    expect(store.profile(GUILD, USER).xp).to.equal(25);
+    members.get(OTHER).roleIds = [];
+    await call(OTHER, '/api/xp/adjust/role', request, 403);
+    expect(store.profile(GUILD, USER).xp).to.equal(25);
   });
 
   it('uses current role ownership for API purchase completion and allows a new keyed purchase after role loss', async () => {

@@ -296,14 +296,35 @@ token through chat or commit it. Commands are guild-scoped and replace only
 the command list for the specified XP application and guild.
 
 The temporary test guild is `858648961811873824`; the production guild is
-`1448354755012333713`. `XP_GUILD_ID` selects the one active guild for both the
-bot and dashboard API. Keep the database when switching: guild-scoped XP,
-attendance, products and settings remain separate. Register commands for the
-new guild and remove this XP application's obsolete guild commands from the
-previous guild; invalidate authentication when switching guilds. In the test
-guild, leave nickname settings OFF and use `XP_NICKNAME_PAUSED=false` so an
-explicit ON setting can be tested. Do not resume the production guild without
-checking its nickname settings.
+`1448354755012333713`. `XP_GUILD_ID` is the initial guild only. Once the owner
+changes the server in **Owner > Target server**, schema v6 stores the selected
+guild and revision in `xp_runtime`, which takes precedence over the environment
+on future starts and `xp:register`. The private environment file is never edited.
+
+Only the fixed owner can use `GET /api/owner/guild`, `POST
+/api/owner/guild/preview` and `POST /api/owner/guild`. Both bot and owner must be
+members of the destination. The confirmation shows the destination name/ID,
+member count and the number of active raffles to cancel. Destination commands
+are prepared first; old API requests, interactions and workers then drain.
+Raffle cancellation/refunds, selection, audit and auth revocation commit in one
+transaction. Reset-forfeited experience is not restored.
+
+The switch response finishes before the runtime is closed and rebuilt in the
+same process. Tracking, OAuth membership, API authorization, workers and command
+handling all bind to the saved guild. All users must log in again. Cross-server
+drafts, pending requests and role/name caches are cleared, not replayed. A durable
+cleanup queue removes old guild commands and publishes cancellation notices,
+retrying Discord failures after restart. Failures are logged without exposing
+credentials. An inactive guild's queued orders/nickname jobs remain paused.
+
+Guild-scoped XP, attendance, products and settings stay separate and are never
+copied or reset by switching. Existing destination settings remain in force;
+unconfigured guilds default to nickname prefixes OFF. Existing old-guild
+nicknames are not changed during a switch. Check destination nickname settings
+before confirming; `XP_NICKNAME_PAUSED` still applies globally.
+For manual recovery while the process is stopped, back up the DB and remove the
+singleton `xp_runtime` row to return to the environment-selected guild. Do not
+restore an older database over live activity or downgrade v6 with older code.
 
 ```sh
 npm run xp:check
@@ -430,10 +451,22 @@ Do not enable request-URL/query/body logging for OAuth routes.
 | Shop and orders | `GET /api/shop`, `POST /api/purchases`, `GET /api/orders` |
 | Product/order management | `POST /api/products`, `PUT /api/products/:id`, `POST /api/orders/:id/action` |
 | XP operations | `POST /api/xp/adjust`, `/api/gifts`, `/api/games/:game` |
+| Dashboard role adjustment | `POST /api/xp/adjust/role/preview`, `POST /api/xp/adjust/role` |
 | Raffles | `POST /api/raffles/preview`, `/api/raffles` |
 | Nickname jobs | `GET /api/jobs`, `POST /api/jobs/sync` |
 | Administration | `GET /api/admin/summary`, `GET /api/audit` |
+| Owner server selection | `GET /api/owner/guild`, `POST /api/owner/guild/preview`, `POST /api/owner/guild` |
 | Liveness | `GET /health` (no member/configuration data) |
+
+Role adjustment requires `xp.adjust` and is dashboard-only; Discord adjustment
+commands still target one member. Select one current guild role, preview its
+human member count, then confirm add/remove/set for each member. Bulk removal
+floors insufficient experience at zero; individual removal retains its existing
+insufficient-experience error. Membership/lifecycle changes invalidate the preview,
+while ordinary XP changes are handled using balances at commit time. The entire
+batch, per-member ledger/audit records, nickname jobs and durable receipt commit
+atomically. Retrying the identical request returns its stored receipt without
+including new role holders or reapplying changes, even after a restart.
 
 Financial mutations require a stable `key`; preserve the original key and
 body after a timeout and inspect transaction/order state before retrying.

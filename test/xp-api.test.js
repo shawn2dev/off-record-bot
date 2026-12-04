@@ -4,7 +4,7 @@ import sinon from 'sinon';
 import { createHash, randomBytes } from 'node:crypto';
 import { XpStore } from '../src/xp-store.js';
 import { XpAuth } from '../src/xp-auth.js';
-import { readXpApiConfig, startXpApi } from '../src/xp-api.js';
+import { readXpApiConfig, startXpApi, XpApi } from '../src/xp-api.js';
 import { XpApiLimits, XpApiGate, xpRequestIp } from '../src/xp-api-limits.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
 
@@ -13,6 +13,38 @@ const GUILD = '234567890123456789';
 const APP = '345678901234567890';
 const LOCAL_DASHBOARD = 'http://localhost:3000/dashboard';
 const owner = { userId: XP_OWNER_ID, roleIds: [] };
+describe('Guild switch response ordering', () => {
+  it('does not let another finishing request restart the runtime before the switch response', async () => {
+    let finishRead, finishSwitch;
+    let restarts = 0;
+    const api = {
+      inFlight: new Set(),
+      onGuildChanged: () => {
+        restarts += 1;
+      },
+      handle(request, response, operation) {
+        if (request === 'switch') {
+          operation.restart = true;
+          return new Promise((resolve) => {
+            finishSwitch = resolve;
+          });
+        }
+        return new Promise((resolve) => {
+          finishRead = resolve;
+        });
+      },
+    };
+    const read = XpApi.prototype.run.call(api, 'read');
+    const changed = XpApi.prototype.run.call(api, 'switch');
+    finishRead();
+    await read;
+    expect(restarts).to.equal(0);
+    finishSwitch();
+    await changed;
+    expect(restarts).to.equal(1);
+    expect(api.inFlight.size).to.equal(0);
+  });
+});
 const random = () => randomBytes(32).toString('base64url');
 const proof = () => {
   const verifier = random();

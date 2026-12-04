@@ -3,6 +3,14 @@ export const XP_ERRORS_KO = Object.freeze({
   INVALID_RANKING:
     '선택한 순위를 확인할 수 없습니다. 명령어를 다시 실행해 주세요.',
   FORBIDDEN: '이 작업을 실행할 권한이 없습니다.',
+  INVALID_GUILD: '올바른 Discord 서버 ID를 입력해 주세요.',
+  GUILD_UNAVAILABLE:
+    '봇이 해당 서버에 가입되어 있는지와 서버 접근 권한을 확인해 주세요.',
+  GUILD_OWNER_REQUIRED: '오너가 대상 서버에 가입되어 있어야 합니다.',
+  GUILD_UNCHANGED: '이미 대상 서버로 사용 중입니다.',
+  GUILD_SWITCH_STALE:
+    '대상 서버가 먼저 변경되었습니다. 현재 서버를 새로 확인해 주세요.',
+  GUILD_SWITCH_BUSY: '서버를 변경하고 있습니다. 잠시 후 다시 확인해 주세요.',
   SETTINGS_CONFLICT:
     '다른 관리자가 설정을 변경했습니다. 새로 조회한 뒤 다시 저장해 주세요.',
   INVALID_SETTINGS: '설정값이 올바르지 않습니다.',
@@ -10,6 +18,12 @@ export const XP_ERRORS_KO = Object.freeze({
   INVALID_TRANSACTION: '경험치 처리 정보가 올바르지 않습니다.',
   TRANSACTION_CONFLICT: '같은 요청으로 서로 다른 처리를 실행할 수 없습니다.',
   INVALID_BALANCE: '보유 경험치가 부족하거나 처리 가능한 범위를 벗어났습니다.',
+  INVALID_ADJUST_ROLE:
+    '대상 역할을 찾을 수 없습니다. 역할 목록을 새로고침해 주세요.',
+  EMPTY_ADJUST_ROLE:
+    '선택한 역할을 가진 회원이 없습니다. 봇은 조정 대상에서 제외됩니다.',
+  ROLE_ADJUST_CHANGED:
+    '대상 회원이 변경되었습니다. 아무도 조정하지 않았습니다. 대상 인원을 다시 확인해 주세요.',
   INVALID_JOB: '작업 정보가 올바르지 않습니다.',
   JOB_CONFLICT: '작업 상태가 변경되었습니다. 다시 조회해 주세요.',
   UNAVAILABLE: '현재 처리를 준비 중입니다. 잠시 후 다시 시도해 주세요.',

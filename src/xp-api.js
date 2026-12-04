@@ -174,6 +174,8 @@ export class XpApi {
     fetcher = fetch,
     limits,
     gate,
+    guildControl,
+    onGuildChanged = () => {},
   }) {
     this.store = store;
     this.economy = economy;
@@ -186,6 +188,8 @@ export class XpApi {
     this.gate = gate ?? new XpApiGate();
     this.inFlight = new Set();
     this.closed = false;
+    this.guildControl = guildControl;
+    this.onGuildChanged = onGuildChanged;
   }
 
   available() {
@@ -240,14 +244,19 @@ export class XpApi {
   }
 
   run(request, response) {
-    const task = this.handle(request, response);
+    const operation = {};
+    const task = this.handle(request, response, operation);
+    operation.task = task;
     this.inFlight.add(task);
-    const finish = () => this.inFlight.delete(task);
+    const finish = () => {
+      this.inFlight.delete(task);
+      if (operation.restart) this.onGuildChanged();
+    };
     void task.then(finish, finish);
     return task;
   }
 
-  async handle(request, response) {
+  async handle(request, response, operation = {}) {
     const requestId = randomUUID();
     this.secureHeaders(response);
     response.setHeader('X-Request-Id', requestId);
@@ -439,7 +448,7 @@ export class XpApi {
       const actor = { userId: session.user.id, roleIds: member.roleIds };
       const access = this.store.settings(this.config.guildId, 'access').value;
       const permissions = permissionsFor(actor.userId, actor.roleIds, access);
-      const context = { session, member, actor, permissions };
+      const context = { session, member, actor, permissions, operation };
       if (controller.signal.aborted)
         throw new XpApiError('REQUEST_TIMEOUT', 408);
       const result = await this.route(request.method, url, body, context);
@@ -488,7 +497,12 @@ export class XpApi {
     }
   }
 
-  async route(method, url, body, { session, member, actor, permissions }) {
+  async route(
+    method,
+    url,
+    body,
+    { session, member, actor, permissions, operation },
+  ) {
     const { guildId } = this.config;
     const requirePermission = (permission) => {
       if (actor.userId !== XP_OWNER_ID && !permissions.includes(permission)) {
@@ -498,10 +512,34 @@ export class XpApi {
     const execute = (action, input = {}) =>
       this.economy.execute(action, actor.userId, input);
     const path = url.pathname;
+    if (path === '/api/owner/guild' || path === '/api/owner/guild/preview') {
+      if (actor.userId !== XP_OWNER_ID) throw new XpApiError('FORBIDDEN', 403);
+      if (!this.guildControl)
+        throw new XpApiError('TRACKING_UNAVAILABLE', 503, 5);
+      assertQuery(url, []);
+      if (method === 'GET' && path === '/api/owner/guild')
+        return this.guildControl.status(actor.userId);
+      if (method === 'POST' && path.endsWith('/preview')) {
+        assertBody(body, ['guildId'], ['guildId']);
+        return this.guildControl.preview(actor.userId, body);
+      }
+      if (method === 'POST' && path === '/api/owner/guild') {
+        assertBody(body, ['guildId', 'version'], ['guildId', 'version']);
+        const result = await this.guildControl.change(actor.userId, body, () =>
+          Promise.allSettled(
+            [...this.inFlight].filter((task) => task !== operation?.task),
+          ),
+        );
+        operation.restart = true;
+        return result;
+      }
+      throw new XpApiError('METHOD_NOT_ALLOWED', 405);
+    }
     if (method === 'GET') {
       if (path === '/api/me') {
         assertQuery(url, []);
         return {
+          guildId,
           user: {
             ...session.user,
             displayName: member.displayName ?? session.user.displayName,
@@ -731,6 +769,22 @@ export class XpApi {
         if (!snowflake(body.userId)) throw new XpApiError('INVALID_REQUEST');
         requireKey(body);
         return execute('xp.adjust', body);
+      }
+      if (
+        path === '/api/xp/adjust/role/preview' ||
+        path === '/api/xp/adjust/role'
+      ) {
+        requirePermission('xp.adjust');
+        const preview = path.endsWith('/preview');
+        const fields = ['roleId', 'amount', 'operation', 'reason'];
+        if (!preview) fields.push('targetHash', 'key');
+        assertBody(body, fields, fields);
+        if (!snowflake(body.roleId)) throw new XpApiError('INVALID_REQUEST');
+        if (!preview) requireKey(body);
+        return execute(
+          preview ? 'xp.adjustRole.preview' : 'xp.adjustRole',
+          body,
+        );
       }
       if (path === '/api/gifts') {
         assertBody(

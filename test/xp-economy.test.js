@@ -192,6 +192,285 @@ describe('XP economy transactions and durable recovery', () => {
     expect(store.profile(guildId, alice).xp).to.equal(900);
   });
 
+  describe('dashboard role experience adjustment', () => {
+    const input = (patch = {}) => ({
+      roleId,
+      amount: 50,
+      operation: 'add',
+      reason: '역할별 조정',
+      ...patch,
+    });
+    const preview = (patch = {}) =>
+      economy.execute('xp.adjustRole.preview', owner, input(patch));
+    const execute = (prepared, patch = {}) =>
+      economy.execute('xp.adjustRole', owner, {
+        ...input(),
+        targetHash: prepared.targetHash,
+        key: randomUUID(),
+        ...patch,
+      });
+    beforeEach(() => {
+      members.get(alice).roleIds = [roleId];
+      members.get(bob).roleIds = [roleId];
+    });
+
+    it('previews without writes, excludes bots, deduplicates members and includes every role holder', async () => {
+      const bot = '777777777777777777';
+      members.set(bot, human(bot, { bot: true, roleIds: [roleId] }));
+      const original = discord.members;
+      discord.members = async (role) => [
+        ...(await original(role)),
+        human(alice, { roleIds: [roleId] }),
+      ];
+      const prepared = await preview();
+      expect(prepared).to.include({
+        roleName: '상품 역할',
+        memberCount: 2,
+        operation: 'add',
+        amountXp: 50,
+      });
+      expect(prepared.targetHash).to.match(/^[a-f0-9]{64}$/);
+      expect(
+        store.database.prepare('SELECT COUNT(*) AS n FROM xp_ledger').get().n,
+      ).to.equal(0);
+      expect(
+        store.database.prepare('SELECT COUNT(*) AS n FROM xp_audit').get().n,
+      ).to.equal(0);
+      const result = await execute(prepared);
+      expect(result.memberCount).to.equal(2);
+      expect(store.profile(guildId, alice).xp).to.equal(50);
+      expect(store.profile(guildId, bob).xp).to.equal(50);
+      expect(store.profile(guildId, owner).xp).to.equal(0);
+    });
+
+    it('clamps removal to zero per member and preserves exact assignment semantics and nickname jobs', async () => {
+      await enableNicknames();
+      await credit(alice, 200);
+      await credit(bob, 10);
+      store.transaction(() => {
+        store.applyXp(guildId, bob, 125, {
+          key: 'fraction',
+          kind: 'adjust',
+          timestamp: now,
+        });
+      });
+      store.database.prepare('DELETE FROM xp_jobs').run();
+      let prepared = await preview({ operation: 'remove' });
+      const result = await execute(prepared, { operation: 'remove' });
+      expect(result).to.include({ memberCount: 2, zeroedCount: 1 });
+      expect(store.profile(guildId, alice).xp).to.equal(150);
+      expect(store.profile(guildId, bob).xp).to.equal(0);
+      for (const amount of [0, 750, 1000000000]) {
+        prepared = await preview({ amount, operation: 'set' });
+        await execute(prepared, { amount, operation: 'set' });
+        expect(store.profile(guildId, alice).xp).to.equal(amount);
+        expect(store.profile(guildId, bob).xp).to.equal(amount);
+      }
+      expect(
+        store.database.prepare('SELECT COUNT(*) AS n FROM xp_jobs').get().n,
+      ).to.equal(2);
+      expect(
+        JSON.parse(
+          store.database
+            .prepare(
+              "SELECT details_json FROM xp_audit WHERE action='xp.adjust' AND details_json LIKE '%deltaXp%' ORDER BY id LIMIT 1",
+            )
+            .get().details_json,
+        ),
+      ).to.include({ roleId, deltaXp: -50 });
+    });
+
+    it('replays receipts after restart and role deletion without reapplying or expanding the target set', async () => {
+      const prepared = await preview();
+      const request = {
+        ...input(),
+        targetHash: prepared.targetHash,
+        key: randomUUID(),
+      };
+      const result = await economy.execute('xp.adjustRole', owner, request);
+      await credit(alice, 25);
+      members.get(owner).roleIds = [roleId];
+      discord.roles = async () => [];
+      discord.members = async () => {
+        throw new Error('retries must not fetch targets');
+      };
+      await economy.close();
+      economy = new XpEconomy(store, { guildId, discord, clock: () => now });
+      expect(
+        await economy.execute('xp.adjustRole', owner, request),
+      ).to.deep.equal(result);
+      expect(store.profile(guildId, alice).xp).to.equal(75);
+      expect(store.profile(guildId, owner).xp).to.equal(0);
+      await rejects(
+        economy.execute('xp.adjustRole', owner, { ...request, amount: 51 }),
+        'TRANSACTION_CONFLICT',
+      );
+    });
+
+    it('rechecks role holders and lifecycle versions before the atomic transaction', async () => {
+      let prepared = await preview();
+      members.get(bob).roleIds = [];
+      await rejects(execute(prepared), 'ROLE_ADJUST_CHANGED');
+      expect(store.profile(guildId, alice).xp).to.equal(0);
+      members.get(bob).roleIds = [roleId];
+      prepared = await preview();
+      store.leave(guildId, bob, now);
+      members.get(bob).joinedAt = 2;
+      store.activate(guildId, bob, now, 2);
+      await rejects(execute(prepared), 'ROLE_ADJUST_CHANGED');
+      expect(store.profile(guildId, alice).xp).to.equal(0);
+      const fresh = await preview();
+      await credit(alice, 10);
+      await execute(fresh);
+      expect(store.profile(guildId, alice).xp).to.equal(60);
+    });
+
+    it('rolls back all balances, nickname jobs, audits and receipts on a later member failure', async () => {
+      store.database.prepare('DELETE FROM xp_jobs').run();
+      const prepared = await preview({ amount: 750 });
+      store.database
+        .exec(`CREATE TRIGGER reject_bulk_audit BEFORE INSERT ON xp_audit
+        WHEN NEW.action='xp.adjust' AND json_extract(NEW.details_json, '$.userId')='${bob}'
+        BEGIN SELECT RAISE(ABORT, 'audit failure'); END;`);
+      let error;
+      try {
+        await execute(prepared, { amount: 750 });
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error?.message).to.include('audit failure');
+      for (const table of ['xp_ledger', 'xp_jobs', 'xp_audit', 'xp_requests'])
+        expect(
+          store.database.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n,
+        ).to.equal(0);
+      expect(store.profile(guildId, alice).xp).to.equal(0);
+      expect(store.profile(guildId, bob).xp).to.equal(0);
+    });
+
+    it('enforces current permissions, role validity and adjustment input without silent skips', async () => {
+      await rejects(
+        economy.execute('xp.adjustRole.preview', alice, input()),
+        'FORBIDDEN',
+      );
+      await rejects(preview({ roleId: adminRoleId }), 'EMPTY_ADJUST_ROLE');
+      await rejects(
+        preview({ roleId: '999999999999999999' }),
+        'INVALID_ADJUST_ROLE',
+      );
+      for (const patch of [
+        { amount: 0 },
+        { amount: 0, operation: 'remove' },
+        { amount: -1 },
+        { amount: 0.5 },
+        { amount: 1000000001 },
+        { operation: 'invalid' },
+        { reason: '' },
+        { reason: ' ' },
+        { reason: 'x'.repeat(501) },
+      ])
+        await rejects(preview(patch), 'INVALID_TRANSACTION');
+      const prepared = await preview();
+      await rejects(
+        execute(prepared, { targetHash: 'invalid' }),
+        'INVALID_TRANSACTION',
+      );
+      await rejects(execute(prepared, { key: '' }), 'INVALID_KEY');
+      discord.members = async () => {
+        throw new Error('Discord failure');
+      };
+      let error;
+      try {
+        await preview();
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error?.message).to.equal('Discord failure');
+      expect(store.profile(guildId, alice).xp).to.equal(0);
+    });
+
+    it('applies concurrent identical requests exactly once', async () => {
+      const prepared = await preview();
+      const request = {
+        ...input(),
+        targetHash: prepared.targetHash,
+        key: randomUUID(),
+      };
+      const [first, second] = await Promise.all([
+        economy.execute('xp.adjustRole', owner, request),
+        economy.execute('xp.adjustRole', owner, request),
+      ]);
+      expect(second).to.deep.equal(first);
+      expect(store.profile(guildId, alice).xp).to.equal(50);
+      expect(store.profile(guildId, bob).xp).to.equal(50);
+      expect(
+        store.database.prepare('SELECT COUNT(*) AS n FROM xp_requests').get().n,
+      ).to.equal(1);
+    });
+
+    it('rolls back earlier members if a later member would exceed the safe experience range', async () => {
+      store.transaction(() => {
+        store.applyXp(guildId, bob, Number.MAX_SAFE_INTEGER, {
+          key: 'maximum',
+          kind: 'adjust',
+          timestamp: now,
+        });
+      });
+      const prepared = await preview();
+      await rejects(execute(prepared), 'INVALID_BALANCE');
+      expect(store.profile(guildId, alice).xp).to.equal(0);
+      expect(store.member(guildId, bob).xp_milli).to.equal(
+        Number.MAX_SAFE_INTEGER,
+      );
+      expect(
+        store.database.prepare('SELECT COUNT(*) AS n FROM xp_requests').get().n,
+      ).to.equal(0);
+      expect(
+        store.database.prepare('SELECT COUNT(*) AS n FROM xp_ledger').get().n,
+      ).to.equal(1);
+    });
+
+    it('revalidates delegated adjustment permission after fetching the role members', async () => {
+      members.get(owner).roleIds = [];
+      await economy.execute('settings.update', owner, {
+        section: 'access',
+        version: 0,
+        patch: { adminRoles: { [adminRoleId]: ['xp.adjust'] } },
+      });
+      members.get(alice).roleIds.push(adminRoleId);
+      const original = discord.members;
+      discord.members = async (role) => {
+        const result = await original(role);
+        members.get(alice).roleIds = [roleId];
+        return result;
+      };
+      await rejects(
+        economy.execute('xp.adjustRole.preview', alice, input()),
+        'FORBIDDEN',
+      );
+    });
+
+    it('adjusts a large role in one transaction without missing members', async () => {
+      for (let index = 0; index < 500; index += 1) {
+        const id = String(700000000000000000n + BigInt(index));
+        members.set(id, human(id, { roleIds: [roleId] }));
+        store.activate(guildId, id, now, 1);
+      }
+      const prepared = await preview();
+      const result = await execute(prepared);
+      expect(result.memberCount).to.equal(502);
+      expect(
+        store.database
+          .prepare("SELECT COUNT(*) AS n FROM xp_ledger WHERE kind='adjust'")
+          .get().n,
+      ).to.equal(502);
+      expect(
+        store.database
+          .prepare('SELECT SUM(xp_milli) AS n FROM xp_members')
+          .get().n,
+      ).to.equal(502 * 50 * 1000);
+    });
+  });
+
   describe('exact experience assignment', () => {
     const assign = (amount, key = randomUUID(), actor = owner) =>
       economy.execute('xp.adjust', actor, {

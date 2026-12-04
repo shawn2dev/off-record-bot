@@ -1,5 +1,44 @@
 import { PermissionFlagsBits, Routes } from 'discord.js';
 import { XpError } from './xp-errors.js';
+import { XP_OWNER_ID } from './xp-settings.js';
+
+export function createXpGuildAdmin(client, applicationId, store) {
+  return {
+    name: (guildId) => client.guilds.cache.get(guildId)?.name ?? guildId,
+    async inspect(guildId) {
+      let guild;
+      try {
+        guild = await client.guilds.fetch({ guild: guildId, force: true });
+        if (!guild.available || !client.isReady())
+          throw new XpError('GUILD_UNAVAILABLE');
+      } catch (error) {
+        if ([10004, 50001, 50013].includes(error.code))
+          throw new XpError('GUILD_UNAVAILABLE');
+        throw error;
+      }
+      let owner;
+      try {
+        owner = await guild.members.fetch({
+          user: XP_OWNER_ID,
+          force: true,
+          cache: false,
+        });
+      } catch (error) {
+        if ([10007, 10013].includes(error.code))
+          throw new XpError('GUILD_OWNER_REQUIRED');
+        throw error;
+      }
+      if (owner.user.bot) throw new XpError('GUILD_OWNER_REQUIRED');
+      return { guildId, guildName: guild.name, memberCount: guild.memberCount };
+    },
+    commands: (guildId, body) =>
+      client.rest.put(Routes.applicationGuildCommands(applicationId, guildId), {
+        body,
+      }),
+    notify: (guildId, row, body) =>
+      createXpDiscord(client, guildId, store).raffleMessage(row, body),
+  };
+}
 
 const dangerousPermissions = [
   PermissionFlagsBits.Administrator,

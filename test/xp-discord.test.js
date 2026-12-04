@@ -2,7 +2,103 @@ import { expect } from 'chai';
 import { describe, it } from 'mocha';
 import { PermissionFlagsBits } from 'discord.js';
 import sinon from 'sinon';
-import { createXpDiscord, normalizeDiscordMember } from '../src/xp-discord.js';
+import {
+  createXpDiscord,
+  createXpGuildAdmin,
+  normalizeDiscordMember,
+} from '../src/xp-discord.js';
+import { XP_OWNER_ID } from '../src/xp-settings.js';
+
+describe('Owner guild administration Discord adapter', () => {
+  it('fetches destination guild and owner freshly and registers commands only in the specified guild', async () => {
+    const calls = [];
+    const guild = {
+      id: guildId,
+      name: '서버',
+      memberCount: 123,
+      available: true,
+      members: {
+        fetch: async (options) => {
+          calls.push(['owner', options]);
+          return { user: { bot: false } };
+        },
+      },
+    };
+    const client = {
+      isReady: () => true,
+      guilds: {
+        cache: new Map([[guildId, guild]]),
+        fetch: async (options) => {
+          calls.push(['guild', options]);
+          return guild;
+        },
+      },
+      rest: {
+        put: async (...args) => {
+          calls.push(['commands', ...args]);
+        },
+      },
+    };
+    const admin = createXpGuildAdmin(client, '555555555555555555');
+    expect(await admin.inspect(guildId)).to.deep.equal({
+      guildId,
+      guildName: '서버',
+      memberCount: 123,
+    });
+    expect(calls[0]).to.deep.equal(['guild', { guild: guildId, force: true }]);
+    expect(calls[1]).to.deep.equal([
+      'owner',
+      { user: XP_OWNER_ID, force: true, cache: false },
+    ]);
+    await admin.commands(guildId, [{ name: '출석' }]);
+    expect(calls[2]).to.deep.equal([
+      'commands',
+      `/applications/555555555555555555/guilds/${guildId}/commands`,
+      { body: [{ name: '출석' }] },
+    ]);
+  });
+
+  it('reports absent bot access and owner membership without masking unexpected Discord errors', async () => {
+    const guild = {
+      available: true,
+      members: {
+        fetch: async () => {
+          throw Object.assign(new Error(), { code: 10007 });
+        },
+      },
+    };
+    const client = {
+      isReady: () => true,
+      guilds: { fetch: async () => guild },
+    };
+    const admin = createXpGuildAdmin(client, '555555555555555555');
+    let caught;
+    try {
+      await admin.inspect(guildId);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.code).to.equal('GUILD_OWNER_REQUIRED');
+    client.guilds.fetch = async () => {
+      throw Object.assign(new Error(), { code: 10004 });
+    };
+    try {
+      await admin.inspect(guildId);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.code).to.equal('GUILD_UNAVAILABLE');
+    client.guilds.fetch = async () => {
+      throw new Error('provider failure');
+    };
+    try {
+      await admin.inspect(guildId);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.message).to.equal('provider failure');
+  });
+});
 
 const guildId = '111111111111111111';
 const userId = '222222222222222222';

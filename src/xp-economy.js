@@ -47,6 +47,16 @@ const cursor = (value) => {
   if (!integer(parsed)) fail('INVALID_CURSOR');
   return parsed;
 };
+const validateAdjustment = (input) => {
+  if (
+    !integer(input.amount, input.operation === 'set' ? 0 : 1) ||
+    !['add', 'remove', 'set'].includes(input.operation) ||
+    typeof input.reason !== 'string' ||
+    !input.reason.trim() ||
+    input.reason.length > 500
+  )
+    fail('INVALID_TRANSACTION');
+};
 const productShape = (row) => ({
   id: String(row.id),
   version: row.version,
@@ -150,7 +160,7 @@ export class XpEconomy {
       .run(this.guildId, actorId, action, canonical(details), this.clock());
   }
 
-  request(action, actor, input, work) {
+  requestRecord(action, actor, input) {
     if (
       typeof input.key !== 'string' ||
       !/^[a-zA-Z0-9:_-]{1,120}$/.test(input.key)
@@ -160,25 +170,37 @@ export class XpEconomy {
     const fingerprint = createHash('sha256')
       .update(canonical(body))
       .digest('hex');
+    const previous = this.db
+      .prepare(
+        'SELECT fingerprint, response_json FROM xp_requests WHERE guild_id = ? AND user_id = ? AND action = ? AND request_key = ?',
+      )
+      .get(this.guildId, actor.userId, action, key);
+    if (previous && previous.fingerprint !== fingerprint)
+      fail('TRANSACTION_CONFLICT');
+    return {
+      fingerprint,
+      previous: previous ? JSON.parse(previous.response_json) : undefined,
+    };
+  }
+
+  request(action, actor, input, work) {
     return this.store.transaction(() => {
       this.assertAvailable();
       this.assertGeneration(actor);
       const permission = {
         'products.save': 'shop.manage',
         'xp.adjust': 'xp.adjust',
+        'xp.adjustRole': 'xp.adjust',
         'order.review': 'orders.manage',
         'raffle.execute': 'raffle.execute',
       }[action];
       if (permission) this.allowed(actor, permission);
-      const previous = this.db
-        .prepare(
-          'SELECT fingerprint, response_json FROM xp_requests WHERE guild_id = ? AND user_id = ? AND action = ? AND request_key = ?',
-        )
-        .get(this.guildId, actor.userId, action, key);
-      if (previous) {
-        if (previous.fingerprint !== fingerprint) fail('TRANSACTION_CONFLICT');
-        return JSON.parse(previous.response_json);
-      }
+      const { fingerprint, previous } = this.requestRecord(
+        action,
+        actor,
+        input,
+      );
+      if (previous !== undefined) return previous;
       const result = work();
       if (result?.then)
         throw new TypeError('Economy transactions must be synchronous.');
@@ -190,7 +212,7 @@ export class XpEconomy {
           this.guildId,
           actor.userId,
           action,
-          key,
+          input.key,
           fingerprint,
           JSON.stringify(result),
           this.clock(),
@@ -227,6 +249,10 @@ export class XpEconomy {
         return this.reviewOrder(actor, input);
       case 'xp.adjust':
         return this.adjust(actor, input);
+      case 'xp.adjustRole.preview':
+        return this.adjustRolePreview(actor, input);
+      case 'xp.adjustRole':
+        return this.adjustRole(actor, input);
       case 'gift.send':
         return this.gift(actor, input);
       case 'game.play':
@@ -561,37 +587,18 @@ export class XpEconomy {
 
   async adjust(actor, input) {
     this.allowed(actor, 'xp.adjust');
-    if (
-      !integer(input.amount, input.operation === 'set' ? 0 : 1) ||
-      !['add', 'remove', 'set'].includes(input.operation) ||
-      typeof input.reason !== 'string' ||
-      !input.reason.trim() ||
-      input.reason.length > 500
-    )
-      fail('INVALID_TRANSACTION');
+    validateAdjustment(input);
     const target = await this.trusted(input.userId);
     actor = await this.trusted(actor.userId);
     return this.request('xp.adjust', actor, input, () => {
       this.allowed(actor, 'xp.adjust');
       const member = this.assertGeneration(target);
-      const deltaMilli =
-        input.operation === 'set'
-          ? input.amount * 1000 - member.xp_milli
-          : input.amount * 1000 * (input.operation === 'add' ? 1 : -1);
-      const ledger = this.change(
-        target.userId,
-        deltaMilli,
-        'adjust',
-        `adjust:${actor.userId}:${input.key}`,
+      this.adjustMember(
+        actor,
         member,
+        input,
+        `adjust:${actor.userId}:${input.key}`,
       );
-      this.audit(actor.userId, 'xp.adjust', {
-        userId: target.userId,
-        amount: input.amount,
-        operation: input.operation,
-        reason: input.reason,
-        ledgerId: ledger.id,
-      });
       return {
         userId: target.userId,
         amountXp: input.amount,
@@ -599,6 +606,137 @@ export class XpEconomy {
         reason: input.reason,
         profile: this.store.profile(this.guildId, target.userId),
       };
+    });
+  }
+
+  adjustMember(actor, member, input, key, roleId = null) {
+    let deltaMilli =
+      input.operation === 'set'
+        ? input.amount * 1000 - member.xp_milli
+        : input.amount * 1000 * (input.operation === 'add' ? 1 : -1);
+    if (roleId && input.operation === 'remove')
+      deltaMilli = Math.max(deltaMilli, -member.xp_milli);
+    const ledger = this.change(
+      member.user_id,
+      deltaMilli,
+      'adjust',
+      key,
+      member,
+    );
+    this.audit(actor.userId, 'xp.adjust', {
+      userId: member.user_id,
+      amount: input.amount,
+      operation: input.operation,
+      reason: input.reason,
+      ledgerId: ledger.id,
+      ...(roleId
+        ? { roleId, batchKey: input.key, deltaXp: deltaMilli / 1000 }
+        : {}),
+    });
+  }
+
+  async roleAdjustmentTargets(actor, input) {
+    this.allowed(actor, 'xp.adjust');
+    validateAdjustment(input);
+    if (!userIdValid(input.roleId)) fail('INVALID_ADJUST_ROLE');
+    const roles = await this.discord.roles();
+    const role = roles.find(({ id }) => id === input.roleId);
+    if (!role) fail('INVALID_ADJUST_ROLE');
+    const members = await this.discord.members(input.roleId);
+    actor = await this.trusted(actor.userId);
+    this.allowed(actor, 'xp.adjust');
+    const targets = [
+      ...new Map(
+        members
+          .filter(
+            (member) => !member.bot && member.roleIds.includes(input.roleId),
+          )
+          .map((member) => [member.userId, this.assertGeneration(member)]),
+      ).values(),
+    ].sort((a, b) => a.user_id.localeCompare(b.user_id));
+    if (!targets.length) fail('EMPTY_ADJUST_ROLE');
+    const targetHash = createHash('sha256')
+      .update(
+        canonical(
+          targets.map((member) => ({
+            userId: member.user_id,
+            generation: member.generation,
+            resetVersion: member.reset_version,
+            joinedAt: member.joined_at,
+          })),
+        ),
+      )
+      .digest('hex');
+    return { actor, targets, roleName: role.name, targetHash };
+  }
+
+  async adjustRolePreview(actor, input) {
+    const { targets, roleName, targetHash } = await this.roleAdjustmentTargets(
+      actor,
+      input,
+    );
+    return {
+      roleId: input.roleId,
+      roleName,
+      memberCount: targets.length,
+      amountXp: input.amount,
+      operation: input.operation,
+      reason: input.reason,
+      targetHash,
+    };
+  }
+
+  async adjustRole(actor, input) {
+    this.allowed(actor, 'xp.adjust');
+    validateAdjustment(input);
+    if (!userIdValid(input.roleId)) fail('INVALID_ADJUST_ROLE');
+    if (
+      typeof input.targetHash !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(input.targetHash)
+    )
+      fail('INVALID_TRANSACTION');
+    const previous = this.requestRecord('xp.adjustRole', actor, input).previous;
+    if (previous !== undefined) return previous;
+    const selected = await this.roleAdjustmentTargets(actor, input);
+    return this.request('xp.adjustRole', selected.actor, input, () => {
+      if (selected.targetHash !== input.targetHash) fail('ROLE_ADJUST_CHANGED');
+      let zeroedCount = 0;
+      for (const target of selected.targets) {
+        const member = this.store.member(this.guildId, target.user_id);
+        if (
+          !member?.active ||
+          member.generation !== target.generation ||
+          member.reset_version !== target.reset_version ||
+          member.joined_at !== target.joined_at
+        )
+          fail('ROLE_ADJUST_CHANGED');
+        if (
+          input.operation === 'remove' &&
+          member.xp_milli <= input.amount * 1000
+        )
+          zeroedCount += 1;
+        this.adjustMember(
+          selected.actor,
+          member,
+          input,
+          `adjustRole:${actor.userId}:${input.key}`,
+          input.roleId,
+        );
+      }
+      const result = {
+        roleId: input.roleId,
+        roleName: selected.roleName,
+        memberCount: selected.targets.length,
+        amountXp: input.amount,
+        operation: input.operation,
+        reason: input.reason,
+        zeroedCount,
+      };
+      this.audit(actor.userId, 'xp.adjustRole', {
+        ...result,
+        batchKey: input.key,
+      });
+      return result;
     });
   }
 
@@ -1290,8 +1428,7 @@ export class XpEconomy {
     }
   }
 
-  async close() {
-    this.closed = true;
+  async idle() {
     await Promise.allSettled(
       [
         this.running,
@@ -1299,5 +1436,10 @@ export class XpEconomy {
         ...this.raffles.publishing.values(),
       ].filter(Boolean),
     );
+  }
+
+  async close() {
+    this.closed = true;
+    await this.idle();
   }
 }

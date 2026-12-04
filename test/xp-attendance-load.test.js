@@ -81,6 +81,8 @@ describe('Persistent attendance summaries', () => {
           DROP TABLE xp_member_names;
           DROP TABLE xp_raffle_entries;
           DROP TABLE xp_timed_raffles;
+          DROP TABLE xp_runtime;
+          DROP TABLE xp_guild_cleanup;
           PRAGMA user_version = 2;
           WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<999)
           INSERT INTO xp_members(guild_id,user_id) SELECT 'load', 'member-' || i FROM n;
