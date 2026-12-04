@@ -240,6 +240,13 @@ Buyer screens hide product versions, but purchase requests still send them
 and stale versions are rejected.
 Any order permanently locks its product's role, even after refund.
 Dangerous, managed, above-bot and delegated administrator roles cannot be sold.
+Each registered product reserves its role within the guild, including disabled
+products. Creation and role changes reject another product's role inside the
+same write transaction, while editing a product may retain its own role.
+Legacy disabled duplicate-role records are not deleted or rewritten; retaining
+their existing role remains editable, but two products cannot be active for it.
+`GET /api/roles` includes `productRegistered` on every paginated role, computed
+from all guild products rather than only the visible shop page.
 Role delivery is attempted immediately after the charge commits, with bounded
 transient retries and explicit review for ambiguous outcomes. There is no
 one-second delivery guarantee and no blind refund. Administrators can retry,

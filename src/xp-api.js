@@ -632,7 +632,18 @@ export class XpApi {
         const roles = (await this.discord.roles({ cached: true }))
           .filter((role) => after === null || role.id > after)
           .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-        const items = roles.slice(0, 50);
+        const productRoles = new Set(
+          this.store.database
+            .prepare(
+              'SELECT DISTINCT role_id FROM xp_products WHERE guild_id = ?',
+            )
+            .all(guildId)
+            .map((product) => product.role_id),
+        );
+        const items = roles.slice(0, 50).map((role) => ({
+          ...role,
+          productRegistered: productRoles.has(role.id),
+        }));
         return {
           items,
           nextCursor: roles.length > 50 ? items.at(-1).id : null,

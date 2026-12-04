@@ -607,9 +607,17 @@ describe('Dashboard and bot shared-service integration', () => {
       name: '서버 역할',
     }));
     api.api.discord.roles = async () => roles.toReversed();
+    const insert = store.database.prepare(
+      'INSERT INTO xp_products (guild_id, version, title, description, role_id, price_xp, enabled, sort_order, updated_at) VALUES (?, 1, ?, ?, ?, 100, ?, 0, ?)',
+    );
+    insert.run(GUILD, '활성 상품', '', roles[0].id, 1, now);
+    insert.run(GUILD, '비활성 상품', '', roles[60].id, 0, now);
+    insert.run('777777777777777777', '다른 서버 상품', '', roles[1].id, 1, now);
     const first = await call(XP_OWNER_ID, '/api/roles');
     expect(first.items).to.have.length(50);
     expect(first.nextCursor).to.equal(roles[49].id);
+    expect(first.items[0].productRegistered).to.equal(true);
+    expect(first.items[1].productRegistered).to.equal(false);
     const second = await call(
       XP_OWNER_ID,
       `/api/roles?after=${first.nextCursor}`,
@@ -617,8 +625,59 @@ describe('Dashboard and bot shared-service integration', () => {
     expect(second.items).to.have.length(25);
     expect(second.items[0].id).to.equal(roles[50].id);
     expect(second.nextCursor).to.equal(null);
+    expect(
+      second.items.find((role) => role.id === roles[60].id).productRegistered,
+    ).to.equal(true);
     await call(USER, '/api/roles', undefined, 403);
     await call(XP_OWNER_ID, '/api/roles?after=invalid', undefined, 400);
+  });
+
+  it('rejects API product registration for roles already used by disabled products', async () => {
+    const product = {
+      title: '역할 상품',
+      description: '',
+      roleId: PRODUCT_ROLE,
+      priceXp: 100,
+      enabled: false,
+      sortOrder: 0,
+    };
+    const saved = await call(XP_OWNER_ID, '/api/products', {
+      version: 0,
+      product,
+      key: 'first-product',
+    });
+    for (const enabled of [true, false]) {
+      const result = await call(
+        XP_OWNER_ID,
+        '/api/products',
+        {
+          version: 0,
+          product: { ...product, enabled },
+          key: `duplicate-${enabled}`,
+        },
+        400,
+      );
+      expect(result.error.code).to.equal('DUPLICATE_ROLE');
+    }
+    const roles = await call(XP_OWNER_ID, '/api/roles');
+    expect(
+      roles.items.find((role) => role.id === PRODUCT_ROLE).productRegistered,
+    ).to.equal(true);
+    const edited = await call(
+      XP_OWNER_ID,
+      `/api/products/${saved.product.id}`,
+      {
+        version: 1,
+        product: { ...product, title: '수정한 상품' },
+        key: 'edit-product',
+      },
+      200,
+      'PUT',
+    );
+    expect(edited.product.title).to.equal('수정한 상품');
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_products').get().n,
+    ).to.equal(1);
   });
 
   it('identifies the exact blocked role while allowing Discord-admin and ordinary raffle roles', async () => {

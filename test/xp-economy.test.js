@@ -711,7 +711,7 @@ describe('XP economy transactions and durable recovery', () => {
     expect((await economy.execute('shop.list', alice)).profile.xp).to.equal(0);
   });
 
-  it('enforces versions and permanent role locks while allowing repurchases after role loss and re-registration', async () => {
+  it('enforces versions and permanent role locks while allowing repurchases after role loss and product reactivation', async () => {
     await credit(alice);
     const { product: saved } = await product();
     const result = await economy.execute('purchase', alice, {
@@ -742,7 +742,11 @@ describe('XP economy transactions and durable recovery', () => {
       'PRODUCT_CONFLICT',
     );
     await product({ enabled: false }, { id: saved.id, version: 1 });
-    const { product: replacement } = await product();
+    await rejects(product(), 'DUPLICATE_ROLE');
+    const { product: replacement } = await product(
+      {},
+      { id: saved.id, version: 2 },
+    );
     members.get(alice).roleIds = [];
     expect((await economy.execute('shop.list', alice)).items[0]).to.include({
       purchased: false,
@@ -751,7 +755,7 @@ describe('XP economy transactions and durable recovery', () => {
     });
     const rebought = await economy.execute('purchase', alice, {
       productId: replacement.id,
-      version: 1,
+      version: replacement.version,
       key: 'rebuy',
     });
     expect(rebought.order.state).to.equal('completed');
@@ -768,7 +772,7 @@ describe('XP economy transactions and durable recovery', () => {
     await rejects(
       economy.execute('purchase', alice, {
         productId: replacement.id,
-        version: 1,
+        version: replacement.version,
         key: 'already-has-role',
       }),
       'ROLE_OWNED',
@@ -1009,6 +1013,101 @@ describe('XP economy transactions and durable recovery', () => {
         'xp.adjust',
       ),
     ).to.equal(true);
+  });
+
+  it('reserves product roles even when either product is disabled, without blocking same-product edits', async () => {
+    const { product: saved } = await product();
+    for (const enabled of [true, false]) {
+      await rejects(product({ enabled }), 'DUPLICATE_ROLE');
+    }
+    await product({ enabled: false }, { id: saved.id, version: 1 });
+    for (const enabled of [true, false]) {
+      await rejects(product({ enabled }), 'DUPLICATE_ROLE');
+    }
+    const edited = await product(
+      { enabled: false, title: '수정한 상품' },
+      { id: saved.id, version: 2 },
+    );
+    expect(edited.product).to.include({
+      id: saved.id,
+      version: 3,
+      roleId,
+      enabled: false,
+      title: '수정한 상품',
+    });
+    const other = await product({ roleId: adminRoleId, enabled: false });
+    await rejects(
+      product({ roleId, enabled: false }, { id: other.product.id, version: 1 }),
+      'DUPLICATE_ROLE',
+    );
+    expect(
+      store.database
+        .prepare('SELECT role_id, version FROM xp_products WHERE id = ?')
+        .get(other.product.id),
+    ).to.include({ role_id: adminRoleId, version: 1 });
+    const otherGuild = '666666666666666666';
+    store.activate(otherGuild, owner, now, 1);
+    const otherEconomy = new XpEconomy(store, {
+      guildId: otherGuild,
+      discord,
+      clock: () => now,
+    });
+    try {
+      const result = await otherEconomy.execute('products.save', owner, {
+        version: 0,
+        product: {
+          title: saved.title,
+          description: saved.description,
+          roleId,
+          priceXp: saved.priceXp,
+          enabled: false,
+          sortOrder: saved.sortOrder,
+        },
+      });
+      expect(result.product.roleId).to.equal(roleId);
+    } finally {
+      await otherEconomy.close();
+    }
+  });
+
+  it('rejects concurrent new products for one role atomically, including disabled products', async () => {
+    const results = await Promise.allSettled([
+      product({ enabled: false }, { key: 'first-product' }),
+      product({ enabled: false }, { key: 'second-product' }),
+    ]);
+    expect(
+      results.filter((result) => result.status === 'fulfilled'),
+    ).to.have.length(1);
+    expect(
+      results.find((result) => result.status === 'rejected').reason.code,
+    ).to.equal('DUPLICATE_ROLE');
+    for (const table of ['xp_products', 'xp_requests', 'xp_audit']) {
+      expect(
+        store.database.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n,
+      ).to.equal(1);
+    }
+  });
+
+  it('preserves edits of legacy duplicate-role products without allowing new registrations or simultaneous activation', async () => {
+    const { product: saved } = await product();
+    const legacyId = String(
+      store.database
+        .prepare(
+          'INSERT INTO xp_products (guild_id, version, title, description, role_id, price_xp, enabled, sort_order, updated_at) VALUES (?, 1, ?, ?, ?, 100, 0, 0, ?)',
+        )
+        .run(guildId, '이전 비활성 상품', '', roleId, now).lastInsertRowid,
+    );
+    await product({ title: '현재 상품 수정' }, { id: saved.id, version: 1 });
+    await product(
+      { title: '이전 상품 수정', enabled: false },
+      { id: legacyId, version: 1 },
+    );
+    await rejects(product(), 'DUPLICATE_ROLE');
+    await rejects(product({ enabled: false }), 'DUPLICATE_ROLE');
+    await rejects(product({}, { id: legacyId, version: 2 }), 'DUPLICATE_ROLE');
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_products').get().n,
+    ).to.equal(2);
   });
 
   it('does not double charge concurrent purchases or duplicate product creation retries', async () => {

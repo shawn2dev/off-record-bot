@@ -35,7 +35,7 @@ export const XP_ERRORS_KO = Object.freeze({
     '상품 조건이 변경되었습니다. 현재 필요 경험치와 역할을 다시 확인해 주세요.',
   PRODUCT_UNAVAILABLE: '현재 구매할 수 없는 상품입니다.',
   ROLE_LOCKED: '주문이 생성된 상품의 지급 역할은 변경할 수 없습니다.',
-  DUPLICATE_ROLE: '같은 역할을 판매하는 활성 상품이 이미 있습니다.',
+  DUPLICATE_ROLE: '이미 상품에 등록된 역할입니다. 다른 역할을 선택해 주세요.',
   UNSAFE_ROLE:
     '관리자·위험 권한·역할 위치 등의 이유로 사용할 수 없는 역할입니다.',
   ADMIN_ROLE_PRODUCT:

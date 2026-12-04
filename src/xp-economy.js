@@ -439,13 +439,14 @@ export class XpEconomy {
         this.assertSafeRole(product.roleId, roles);
       if (previous?.role_locked && previous.role_id !== product.roleId)
         fail('ROLE_LOCKED');
+      const registeringRole = !previous || previous.role_id !== product.roleId;
       if (
-        product.enabled &&
+        (registeringRole || product.enabled) &&
         this.db
           .prepare(
-            'SELECT 1 FROM xp_products WHERE guild_id = ? AND role_id = ? AND enabled = 1 AND id != ?',
+            'SELECT 1 FROM xp_products WHERE guild_id = ? AND role_id = ? AND id != ? AND (? = 1 OR enabled = 1)',
           )
-          .get(this.guildId, product.roleId, id ?? 0)
+          .get(this.guildId, product.roleId, id ?? 0, Number(registeringRole))
       )
         fail('DUPLICATE_ROLE');
       const version = (previous?.version ?? 0) + 1;
