@@ -288,7 +288,7 @@ export async function shopReply(
         ...(confirm
           ? [
               button(
-                componentId('page', userId, expires, `p${page.pageNumber}`),
+                componentId('cancel', userId, expires, `p${page.pageNumber}`),
                 XP_KO.cancelButton,
               ),
             ]
@@ -381,7 +381,7 @@ export async function economyReply(economy, interaction) {
       return payload(XP_KO.componentExpired);
     const [, action, ownerId, expiry, extra] = match;
     if (ownerId !== userId) return payload(XP_KO.componentOtherUser);
-    if (action === 'page')
+    if (action === 'page' || action === 'cancel')
       return shopReply(economy, userId, {
         after: extra === '-' ? undefined : extra,
         expires: Number(expiry),

@@ -2591,6 +2591,100 @@ describe('XP economy transactions and durable recovery', () => {
     expect(roleCalls).to.deep.equal([]);
   });
 
+  for (const count of [1, 25, 26, 43, 126]) {
+    it(`keeps every shop component ID unique through selection, confirmation and cancellation for ${count} products`, async () => {
+      const rows = seedBotMenu(count);
+      await credit(alice);
+      for (const index of [
+        ...new Set([0, Math.min(25, count - 1), count - 1]),
+      ]) {
+        const selected = await shopReply(economy, alice, {
+          productId: String(rows[index].id),
+        });
+        const buy = selected.components
+          .flatMap((row) => row.components)
+          .find((item) => item.label === XP_KO.buyButton);
+        const confirmation = await economyReply(economy, {
+          customId: buy.custom_id,
+          user: { id: alice },
+        });
+        const cancel = confirmation.components
+          .flatMap((row) => row.components)
+          .find((item) => item.label === XP_KO.cancelButton);
+        const cancelled = await economyReply(economy, {
+          customId: cancel.custom_id,
+          user: { id: alice },
+        });
+        for (const reply of [selected, confirmation, cancelled]) {
+          const ids = reply.components
+            .flatMap((row) => row.components)
+            .filter((item) => item.custom_id)
+            .map((item) => item.custom_id);
+          expect(
+            new Set(ids).size,
+            `Discord rejects duplicate custom_id in ${reply.content || 'shop menu'}`,
+          ).to.equal(ids.length);
+          expect(reply.components.length).to.be.at.most(5);
+          expect(ids.every((id) => id.length <= 100)).to.equal(true);
+        }
+        expect(cancelled.components[0].components[0].options[0].value).to.equal(
+          String(rows[Math.floor(index / 25) * 25].id),
+        );
+      }
+      expect(store.profile(guildId, alice).xp).to.equal(10000);
+      expect(roleCalls).to.deep.equal([]);
+    });
+  }
+
+  it('accepts legacy page-action cancellation and keeps distinct cancel buttons bound to the original user and expiry', async () => {
+    const rows = seedBotMenu(26);
+    const confirmation = await shopReply(economy, alice, {
+      productId: String(rows[25].id),
+      confirm: true,
+    });
+    const cancel = confirmation.components
+      .flatMap((row) => row.components)
+      .find((item) => item.label === XP_KO.cancelButton);
+    expect(cancel.custom_id).to.match(/^xe:cancel:/);
+    const modern = await economyReply(economy, {
+      customId: cancel.custom_id,
+      user: { id: alice },
+    });
+    const legacy = await economyReply(economy, {
+      customId: cancel.custom_id.replace('xe:cancel:', 'xe:page:'),
+      user: { id: alice },
+    });
+    expect(legacy).to.deep.equal(modern);
+    expect(
+      (
+        await economyReply(economy, {
+          customId: cancel.custom_id,
+          user: { id: bob },
+        })
+      ).content,
+    ).to.equal(XP_KO.componentOtherUser);
+    const expired = shopInteraction({
+      customId: `xe:cancel:${alice}:1:p2`,
+      message: {
+        id: '777777777777777777',
+        flags: new MessageFlagsBitField(MessageFlags.Ephemeral),
+      },
+    });
+    await handleXpInteraction(
+      expired,
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(expired.responses.updated).to.equal(1);
+    expect(expired.responses.deferred).to.deep.equal([]);
+    expect(expired.responses.edited[0].content).to.equal(
+      XP_KO.componentExpired,
+    );
+    expect(roleCalls).to.deep.equal([]);
+  });
+
   it('keeps large page windows reachable and confirmation/cancel buttons within five-row limits', async () => {
     const rows = seedBotMenu(126);
     const first = await shopReply(economy, alice);
@@ -3340,6 +3434,11 @@ describe('XP economy transactions and durable recovery', () => {
       expect(interaction.responses.edited[0]).not.to.have.property('flags');
       expect(interaction.message.id).to.equal(message.id);
       Object.assign(message, interaction.responses.edited[0]);
+      const ids = message.components
+        .flatMap((row) => row.components)
+        .filter((item) => item.custom_id)
+        .map((item) => item.custom_id);
+      expect(new Set(ids).size).to.equal(ids.length);
       expect(
         message.components
           .flatMap((item) => item.components)
@@ -3356,7 +3455,7 @@ describe('XP economy transactions and durable recovery', () => {
     await click('select', { values: ['1'] });
     await click('buy');
     expect(message.content).to.equal(XP_KO.confirmPurchase);
-    await click('page', { label: XP_KO.cancelButton });
+    await click('cancel', { label: XP_KO.cancelButton });
     expect(store.profile(guildId, alice).xp).to.equal(10000);
     expect(roleCalls).to.have.length(0);
     await click('select', { values: ['1'] });

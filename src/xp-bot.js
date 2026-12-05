@@ -298,7 +298,7 @@ export async function handleXpInteraction(
     (interaction.isButton?.() || interaction.isStringSelectMenu?.());
   const isShopComponent =
     isEconomyComponent &&
-    /^xe:(page|select|buy|confirm):/.test(interaction.customId);
+    /^xe:(page|select|buy|confirm|cancel):/.test(interaction.customId);
   const isShopInteraction =
     isShopComponent ||
     (isCommand && interaction.commandName === XP_KO.shopCommand);

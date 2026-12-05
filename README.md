@@ -240,6 +240,8 @@ old bot components. New menus use **페이지 1**, **페이지 2**, etc. buttons
 current page highlighted and disabled. Up to five numbered buttons appear in a
 moving window for larger catalogs, keeping Discord row/component limits valid.
 Selection, purchase confirmation and cancellation preserve the selected page.
+Cancellation uses a separate component action so its ID never duplicates the
+current-page button; Discord requires unique custom IDs across the whole message.
 If filtering removes the last page, stale numbered buttons open the last
 remaining page. Empty/closed menus show an explicit explanation.
 The web/API `shop.list` keeps the configured category-local product order and
