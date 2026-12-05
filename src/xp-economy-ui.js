@@ -208,8 +208,8 @@ export async function shopReply(
     expires = Math.floor(Date.now() / 1000) + 600,
   } = {},
 ) {
-  const page = await economy.execute('shop.list', userId, { after });
-  const items = page.items.slice(0, 25);
+  const page = await economy.execute('shop.menu', userId, { after });
+  const items = page.items;
   let selected = productId ? items.find((item) => item.id === productId) : null;
   if (productId && !selected)
     selected = (await economy.execute('shop.list', userId, { productId }))
@@ -222,7 +222,11 @@ export async function shopReply(
     .setTitle(selected?.title ?? XP_KO.shopTitle)
     .setDescription(
       selected?.description ||
-        (items.length ? XP_KO.shopIntro : XP_KO.shopEmpty),
+        (items.length
+          ? XP_KO.shopIntro
+          : page.enabled
+            ? XP_KO.shopNoAvailable
+            : XP_KO.shopClosed),
     );
   const components = [];
   if (items.length)
@@ -233,15 +237,19 @@ export async function shopReply(
             .setCustomId(componentId('select', userId, expires, after ?? '-'))
             .setPlaceholder(XP_KO.shopPlaceholder)
             .addOptions(
-              items.map((item) => ({
-                label: item.title,
-                value: item.id,
-                description: cut(
-                  `${item.owned ? XP_KO.shopBought : item.pending ? XP_KO.shopPending : item.roleUnavailable ? XP_KO.shopRoleUnavailable : XP_KO.shopUnowned} · ${XP_KO.xpValue(item.priceXp)} · ${item.description.replace(/\s+/g, ' ')}`,
+              items.map((item) => {
+                const price = ` · ${XP_KO.shopOptionPrice(item.priceXp)}`;
+                const description = cut(
+                  item.description.replace(/\s+/g, ' ').trim(),
                   100,
-                ),
-                default: item.id === productId,
-              })),
+                );
+                return {
+                  label: `${cut(item.title, 100 - price.length)}${price}`,
+                  value: item.id,
+                  ...(description ? { description } : {}),
+                  default: item.id === productId,
+                };
+              }),
             ),
         )
         .toJSON(),
@@ -308,15 +316,10 @@ export async function shopReply(
       value: XP_KO.xpValue(page.profile.xp),
     });
   const navigation = [];
-  if (items.length === 25)
+  if (page.nextCursor)
     navigation.push(
       button(
-        componentId(
-          'page',
-          userId,
-          expires,
-          `${items.at(-1).sortOrder}.${items.at(-1).id}`,
-        ),
+        componentId('page', userId, expires, page.nextCursor),
         XP_KO.nextButton,
       ),
     );

@@ -226,7 +226,20 @@ allowed. Gifts cannot target self, bots or inactive/nonmembers.
 
 Role products have versioned titles, descriptions, prices and roles without
 automatic expiry. Discord uses a native scrollable select menu, grouped beyond
-25 options, followed by an explicit confirmation. Web and bot purchases use
+25 options, followed by an explicit confirmation. Its option labels use
+`상품명 · 100xp`, reserving room for the price within Discord's 100 UTF-16-unit
+limit; option descriptions contain only the product description and are omitted
+when empty. The bot menu excludes current role holders, pending/processing/review
+orders, unavailable roles and disabled products before pagination. Products
+remain listed when the member lacks sufficient XP, but purchase stays disabled.
+The bot-only `shop.menu` read orders all eligible products by current Discord
+role hierarchy (highest first, lower snowflake first for position ties), then
+paginates 25 choices. Role-based cursors keep pages navigable when an earlier
+product becomes owned or pending; existing sort-order cursors are accepted for
+old bot components. Empty/closed menus show an explicit explanation.
+The web/API `shop.list` keeps the configured category-local product order and
+its existing purchase-state display. Detailed bot embeds and final purchase
+confirmation remain unchanged. Web and bot purchases use
 the same service. Current role holders see purchase completion and cannot be
 charged again, regardless of how the role was obtained. If the role is removed
 or lost on departure, a new purchase at the current price is allowed after

@@ -16,6 +16,7 @@ const userIdValid = (value) =>
 const object = (value) =>
   value && typeof value === 'object' && !Array.isArray(value);
 const readActions = new Set([
+  'shop.menu',
   'shop.list',
   'orders.list',
   'nickname.status',
@@ -242,6 +243,8 @@ export class XpEconomy {
     switch (action) {
       case 'shop.list':
         return this.shop(actor, input);
+      case 'shop.menu':
+        return this.shop(actor, input, true);
       case 'orders.list':
         return this.orders(actor, input);
       case 'products.save':
@@ -295,7 +298,7 @@ export class XpEconomy {
     );
   }
 
-  async shop(actor, input) {
+  async shop(actor, input, menu = false) {
     if (input.manage) this.allowed(actor, 'shop.manage');
     const settings = this.store.settings(this.guildId, 'shop').value;
     const categoryId = input.categoryId ?? null;
@@ -306,7 +309,25 @@ export class XpEconomy {
       fail('INVALID_CATEGORY');
     let afterSort = -1000001;
     let afterId = 0;
-    if (input.after) {
+    let menuAfter;
+    if (
+      menu &&
+      typeof input.after === 'string' &&
+      input.after.startsWith('r')
+    ) {
+      const match = /^r(\d{1,7})\.(\d{17,20})\.(\d{1,16})$/.exec(input.after);
+      if (
+        !match ||
+        !integer(Number(match[1]), 0, 1000000) ||
+        !integer(Number(match[3]), 1)
+      )
+        fail('INVALID_CURSOR');
+      menuAfter = {
+        rolePosition: Number(match[1]),
+        roleId: match[2],
+        id: match[3],
+      };
+    } else if (input.after) {
       if (
         typeof input.after !== 'string' ||
         !/^-?\d{1,7}\.\d{1,16}$/.test(input.after)
@@ -318,30 +339,35 @@ export class XpEconomy {
     }
     const productId =
       input.productId === undefined ? null : cursor(input.productId);
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM xp_products WHERE guild_id = ?
+    const rows =
+      menu && !settings.enabled
+        ? []
+        : this.db
+            .prepare(
+              `SELECT * FROM xp_products WHERE guild_id = ?
       AND (? = 1 OR enabled = 1) AND (? IS NULL OR id = ?)
       AND (? IS NULL OR category_id = ?)
-      AND (sort_order > ? OR (sort_order = ? AND id > ?))
-      ORDER BY sort_order, id LIMIT 50`,
-      )
-      .all(
-        this.guildId,
-        Number(Boolean(input.manage)),
-        productId,
-        productId,
-        categoryId,
-        categoryId,
-        afterSort,
-        afterSort,
-        afterId,
-      );
+      ${
+        menu
+          ? ''
+          : `AND (sort_order > ? OR (sort_order = ? AND id > ?))
+      ORDER BY sort_order, id LIMIT 50`
+      }`,
+            )
+            .all(
+              this.guildId,
+              Number(Boolean(input.manage)),
+              productId,
+              productId,
+              categoryId,
+              categoryId,
+              ...(menu ? [] : [afterSort, afterSort, afterId]),
+            );
     const roles = rows.length ? await this.discord.roles({ cached: true }) : [];
     this.assertAvailable();
     const roleNames = new Map(roles.map((role) => [role.id, role.name]));
     const roleDetails = new Map(roles.map((role) => [role.id, role]));
-    const items = rows.map((row) => {
+    let items = rows.map((row) => {
       this.assertCategory(row.category_id);
       const owned = actor.roleIds.includes(row.role_id);
       const pending = this.db
@@ -365,15 +391,54 @@ export class XpEconomy {
         pending: Boolean(pending),
       };
     });
-    items.sort(
-      (a, b) => a.sortOrder - b.sortOrder || Number(a.id) - Number(b.id),
-    );
+    let nextCursor =
+      rows.length === 50 ? `${rows.at(-1).sort_order}.${rows.at(-1).id}` : null;
+    if (menu) {
+      const rolePosition = (roleId) => {
+        const position = roleDetails.get(roleId)?.position;
+        if (!integer(position, 0, 1000000)) fail('INVALID_ROLE_POSITION');
+        return Number(position);
+      };
+      const compare = (a, b) =>
+        b.rolePosition - a.rolePosition ||
+        (BigInt(a.roleId) < BigInt(b.roleId)
+          ? -1
+          : BigInt(a.roleId) > BigInt(b.roleId)
+            ? 1
+            : 0) ||
+        Number(a.id) - Number(b.id);
+      items = items
+        .filter((item) => !item.owned && !item.pending && !item.roleUnavailable)
+        .map((item) => ({ ...item, rolePosition: rolePosition(item.roleId) }))
+        .sort(compare);
+      if (!menuAfter && afterId && items.length) {
+        const anchor = this.db
+          .prepare(
+            'SELECT role_id FROM xp_products WHERE guild_id = ? AND id = ?',
+          )
+          .get(this.guildId, afterId);
+        if (!anchor || !roleDetails.has(anchor.role_id)) fail('INVALID_CURSOR');
+        menuAfter = {
+          rolePosition: rolePosition(anchor.role_id),
+          roleId: anchor.role_id,
+          id: String(afterId),
+        };
+      }
+      if (menuAfter)
+        items = items.filter((item) => compare(item, menuAfter) > 0);
+      const hasMore = items.length > 25;
+      items = items.slice(0, 25);
+      nextCursor = hasMore
+        ? `r${items.at(-1).rolePosition}.${items.at(-1).roleId}.${items.at(-1).id}`
+        : null;
+    } else {
+      items.sort(
+        (a, b) => a.sortOrder - b.sortOrder || Number(a.id) - Number(b.id),
+      );
+    }
     return {
       items,
-      nextCursor:
-        rows.length === 50
-          ? `${rows.at(-1).sort_order}.${rows.at(-1).id}`
-          : null,
+      nextCursor,
       profile: this.store.profile(this.guildId, actor.userId),
       enabled: settings.enabled,
       intro: settings.intro,

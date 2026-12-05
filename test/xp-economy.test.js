@@ -2445,6 +2445,209 @@ describe('XP economy transactions and durable recovery', () => {
     });
   });
 
+  it('shows only eligible dropdown products while retaining unaffordable options and detailed purchase restrictions', async () => {
+    const saved = [];
+    for (let index = 0; index < 8; index += 1) {
+      const id = String(700000000000000000n + BigInt(index));
+      roles.push({
+        id,
+        name: `역할 ${index}`,
+        position: 20 - index,
+        managed: false,
+        dangerous: false,
+        manageable: true,
+      });
+      saved.push(
+        (
+          await product({
+            title: `상품 ${index}`,
+            roleId: id,
+            description: index ? '설명' : '첫 줄\n둘째 줄',
+            priceXp: index ? 100 : 1000000000,
+            enabled: index !== 7,
+          })
+        ).product,
+      );
+    }
+    await credit(alice, 1000);
+    members.get(alice).roleIds.push(saved[1].roleId);
+    economy.nicknameRunning = true;
+    const queued = await economy.execute('purchase', alice, {
+      productId: saved[2].id,
+      version: saved[2].version,
+      key: 'pending-menu',
+    });
+    expect(queued.order.state).to.equal('pending');
+    economy.nicknameRunning = false;
+    roles.find((role) => role.id === saved[3].roleId).dangerous = true;
+    roles.find((role) => role.id === saved[4].roleId).managed = true;
+    roles.find((role) => role.id === saved[5].roleId).manageable = false;
+    roles = roles.filter((role) => role.id !== saved[6].roleId);
+    const reply = await shopReply(economy, alice);
+    const options = reply.components[0].components[0].options;
+    expect(options).to.have.length(1);
+    expect(options[0]).to.include({
+      value: saved[0].id,
+      label: '상품 0 · 1000000000xp',
+      description: '첫 줄 둘째 줄',
+    });
+    const selected = await shopReply(economy, alice, {
+      productId: saved[0].id,
+    });
+    expect(selected.embeds[0].title).to.equal(saved[0].title);
+    expect(
+      selected.embeds[0].fields.find((field) => field.name === XP_KO.priceLabel)
+        .value,
+    ).to.equal(XP_KO.xpValue(saved[0].priceXp));
+    expect(
+      selected.components
+        .flatMap((row) => row.components)
+        .find((item) => item.label === XP_KO.buyButton).disabled,
+    ).to.equal(true);
+    for (const state of ['processing', 'review']) {
+      store.database
+        .prepare('UPDATE xp_orders SET state = ? WHERE id = ?')
+        .run(state, queued.order.id);
+      expect(
+        (await economy.execute('shop.menu', alice)).items.map(
+          (item) => item.id,
+        ),
+      ).to.deep.equal([saved[0].id]);
+    }
+    expect((await economy.execute('shop.list', alice)).items).to.have.length(7);
+    members.get(alice).roleIds.push(saved[0].roleId);
+    const empty = await shopReply(economy, alice);
+    expect(empty.embeds[0].description).to.equal(XP_KO.shopNoAvailable);
+    expect(
+      empty.components
+        .flatMap((row) => row.components)
+        .some((item) => item.options),
+    ).to.equal(false);
+    await economy.execute('settings.update', owner, {
+      section: 'shop',
+      version: 0,
+      patch: { enabled: false },
+    });
+    expect((await shopReply(economy, alice)).embeds[0].description).to.equal(
+      XP_KO.shopClosed,
+    );
+  });
+
+  it('filters owned products before role pagination, handles vanished eligibility at page anchors and keeps all 51 remaining products reachable', async () => {
+    const insert = store.database.prepare(
+      'INSERT INTO xp_products (guild_id, version, title, description, role_id, price_xp, enabled, sort_order, updated_at) VALUES (?, 1, ?, ?, ?, 100, 1, ?, ?)',
+    );
+    for (let index = 0; index < 81; index += 1) {
+      const id = String(710000000000000000n + BigInt(index));
+      roles.push({
+        id,
+        name: `역할 ${index}`,
+        position: 100 - index,
+        managed: false,
+        dangerous: false,
+        manageable: true,
+      });
+      insert.run(guildId, `상품 ${index}`, '', id, 81 - index, now);
+      if (index < 30) members.get(alice).roleIds.push(id);
+    }
+    const first = await economy.execute('shop.menu', alice);
+    expect(first.items).to.have.length(25);
+    expect(first.items[0].title).to.equal('상품 30');
+    expect(first.items.at(-1).title).to.equal('상품 54');
+    expect(first.nextCursor).to.match(/^r46\.710000000000000054\.55$/);
+    expect(first.nextCursor.length).to.be.at.most(50);
+    const anchor = first.items.at(-1);
+    members.get(alice).roleIds.push(anchor.roleId);
+    const second = await economy.execute('shop.menu', alice, {
+      after: first.nextCursor,
+    });
+    const legacy = await economy.execute('shop.menu', alice, {
+      after: `${anchor.sortOrder}.${anchor.id}`,
+    });
+    expect(legacy).to.deep.equal(second);
+    expect(second.items).to.have.length(25);
+    expect(second.items[0].title).to.equal('상품 55');
+    const third = await economy.execute('shop.menu', alice, {
+      after: second.nextCursor,
+    });
+    expect(third.items.map((item) => item.title)).to.deep.equal(['상품 80']);
+    expect(third.nextCursor).to.equal(null);
+    expect(
+      new Set(
+        [...first.items, ...second.items, ...third.items].map(
+          (item) => item.id,
+        ),
+      ).size,
+    ).to.equal(51);
+    const web = await economy.execute('shop.list', alice);
+    expect(web.items[0].title).to.equal('상품 80');
+    const dropdown = await shopReply(economy, alice);
+    expect(dropdown.components[0].components[0].options[0].label).to.equal(
+      '상품 30 · 100xp',
+    );
+    expect(
+      dropdown.components[0].components[0].options[0],
+    ).not.to.have.property('description');
+    expect(
+      dropdown.components.every((row) =>
+        row.components.every(
+          (item) => !item.custom_id || item.custom_id.length <= 100,
+        ),
+      ),
+    ).to.equal(true);
+    for (const after of [
+      'r-1.710000000000000000.1',
+      'r1000001.710000000000000000.1',
+      'r1.invalid.1',
+      'r1.710000000000000000.0',
+      'r1.710000000000000000.9999999999999999',
+    ]) {
+      await rejects(
+        economy.execute('shop.menu', alice, { after }),
+        'INVALID_CURSOR',
+      );
+    }
+    await rejects(
+      economy.execute('shop.list', alice, { after: first.nextCursor }),
+      'INVALID_CURSOR',
+    );
+  });
+
+  it('uses exact Discord snowflake tie ordering and reorders the bot menu when server roles move without changing web positions', async () => {
+    const lowerId = '720000000000000001';
+    const higherId = '720000000000000002';
+    roles.push(
+      ...[higherId, lowerId].map((id) => ({
+        id,
+        name: id,
+        position: 10,
+        managed: false,
+        dangerous: false,
+        manageable: true,
+      })),
+    );
+    const first = (
+      await product({ roleId: higherId, title: '웹 첫 상품', sortOrder: 0 })
+    ).product;
+    const second = (
+      await product({ roleId: lowerId, title: '웹 둘째 상품', sortOrder: 1 })
+    ).product;
+    expect(
+      (await economy.execute('shop.menu', alice)).items.map((item) => item.id),
+    ).to.deep.equal([second.id, first.id]);
+    roles.find((role) => role.id === higherId).position = 11;
+    expect(
+      (await economy.execute('shop.menu', alice)).items.map((item) => item.id),
+    ).to.deep.equal([first.id, second.id]);
+    expect(
+      (await economy.execute('shop.list', alice)).items.map(
+        (item) => item.sortOrder,
+      ),
+    ).to.deep.equal([0, 1]);
+    roles.find((role) => role.id === higherId).position = undefined;
+    await rejects(economy.execute('shop.menu', alice), 'INVALID_ROLE_POSITION');
+  });
+
   it('registers and routes a dashboard command for ordinary members with a native URL button', async () => {
     expect(isEconomyCommand(XP_KO.dashboardCommand)).to.equal(true);
     let response;
@@ -2525,18 +2728,22 @@ describe('XP economy transactions and durable recovery', () => {
     await product({ title: music.repeat(50), description: music.repeat(100) });
     const reply = await shopReply(economy, alice);
     const option = reply.components[0].components[0].options[0];
-    expect(option.label).to.equal(music.repeat(50));
+    expect(option.label.length).to.be.at.most(100);
+    expect(option.label.isWellFormed()).to.equal(true);
+    expect(option.label).to.match(/ · 100xp$/);
+    expect(option.label).to.include(music);
     expect(option.description.length).to.be.at.most(100);
     expect(option.description.isWellFormed()).to.equal(true);
     expect(option.description).to.include(music);
   });
 
-  it('orders all shop pages globally by configured sort order and groups menus into 25 choices', async () => {
+  it('preserves configured web ordering while ordering bot menus by server roles across 25-choice pages', async () => {
     for (let index = 0; index < 52; index += 1) {
       const id = String(600000000000000000n + BigInt(index));
       roles.push({
         id,
         name: String(index),
+        position: 52 - index,
         dangerous: false,
         managed: false,
         manageable: true,
@@ -2559,12 +2766,15 @@ describe('XP economy transactions and durable recovery', () => {
     ]);
     const display = await shopReply(economy, alice);
     expect(display.components[0].components[0].options).to.have.length(25);
+    expect(display.components[0].components[0].options[0].label).to.equal(
+      '상품 0 · 100xp',
+    );
     const next = await economyReply(economy, {
       customId: display.components[1].components[0].custom_id,
       user: { id: alice },
     });
     expect(next.components[0].components[0].options[0].label).to.equal(
-      '상품 26',
+      '상품 25 · 100xp',
     );
     expect(next.components[0].components[0].options).to.have.length(25);
   });
@@ -2768,7 +2978,16 @@ describe('XP economy transactions and durable recovery', () => {
     });
     expect(result.content).to.include(XP_KO.shopBought);
     const purchased = await shopReply(economy, alice, { productId: '1' });
-    expect(purchased.components[1].components[0].disabled).to.equal(true);
+    expect(
+      purchased.components
+        .flatMap((row) => row.components)
+        .find((item) => item.label === XP_KO.buyButton).disabled,
+    ).to.equal(true);
+    expect(
+      purchased.components
+        .flatMap((row) => row.components)
+        .some((item) => item.options),
+    ).to.equal(false);
   });
 
   it('creates a fresh bot confirmation key for repurchases on the same message while duplicate confirms stay idempotent', async () => {
@@ -2801,7 +3020,7 @@ describe('XP economy transactions and durable recovery', () => {
     expect(restored.components[1].components[0].disabled).to.equal(false);
     expect(
       restored.components[0].components[0].options[0].description,
-    ).to.include(XP_KO.shopUnowned);
+    ).not.to.include(XP_KO.shopUnowned);
     const second = await confirm();
     expect(second.components[1].components[0].custom_id).not.to.equal(
       first.components[1].components[0].custom_id,
@@ -2919,6 +3138,10 @@ describe('XP economy transactions and durable recovery', () => {
         url: `${readXpDashboardUrl()}#/shop`,
       });
     };
+    await click('page', { label: XP_KO.nextButton });
+    expect(message.components[0].components[0].options).to.have.length(1);
+    await click('page', { label: XP_KO.firstButton });
+    expect(message.components[0].components[0].options).to.have.length(25);
     await click('select', { values: ['1'] });
     await click('buy');
     expect(message.content).to.equal(XP_KO.confirmPurchase);
@@ -2933,14 +3156,16 @@ describe('XP economy transactions and durable recovery', () => {
     expect(roleCalls).to.deep.equal([[alice, roleId]]);
     await click('page', { label: XP_KO.refreshButton });
     expect(
-      message.components[0].components[0].options[0].description,
-    ).to.include(XP_KO.shopBought);
+      message.components[0].components[0].options.map((item) => item.value),
+    ).not.to.include('1');
     await click('select', { values: ['1'] });
     expect(message.components[1].components[0].disabled).to.equal(true);
-    await click('page', { label: XP_KO.nextButton });
-    expect(message.components[0].components[0].options).to.have.length(1);
-    await click('page', { label: XP_KO.firstButton });
     expect(message.components[0].components[0].options).to.have.length(25);
+    expect(
+      message.components
+        .flatMap((row) => row.components)
+        .some((item) => item.label === XP_KO.nextButton),
+    ).to.equal(false);
   });
 
   it('opens empty shops privately and never updates a shop owned by someone else', async () => {
@@ -2956,7 +3181,7 @@ describe('XP economy transactions and durable recovery', () => {
       { flags: MessageFlags.Ephemeral },
     ]);
     expect(opening.responses.edited[0].embeds[0].description).to.equal(
-      XP_KO.shopEmpty,
+      XP_KO.shopNoAvailable,
     );
     for (const flags of [0, MessageFlags.Ephemeral]) {
       const interaction = shopInteraction({

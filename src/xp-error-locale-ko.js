@@ -34,6 +34,8 @@ export const XP_ERRORS_KO = Object.freeze({
   INVALID_CATEGORY: '상품 카테고리를 확인해 주세요.',
   INVALID_ROLE_PERMISSIONS:
     '역할 권한 정보를 확인할 수 없습니다. 역할 목록을 다시 불러와 주세요.',
+  INVALID_ROLE_POSITION:
+    '서버 역할 순서를 확인할 수 없습니다. 역할 목록을 다시 불러와 주세요.',
   PRODUCT_CONFLICT:
     '상품 조건이 변경되었습니다. 현재 필요 경험치와 역할을 다시 확인해 주세요.',
   PRODUCT_UNAVAILABLE: '현재 구매할 수 없는 상품입니다.',
