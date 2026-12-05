@@ -455,6 +455,38 @@ Run `npm run xp:register` after deployment to replace guild commands with the
 current Korean command list for this application, removing retired commands
 such as `/구매관리`.
 
+### Configurable Discord logs
+
+The dashboard's server-operation **로그 설정** page (`#/admin/logs`) assigns
+one optional text/announcement channel to each log type. The four types are
+role purchases (completed or refunded), timed raffles (result or cancellation),
+experience gifts and administrator experience adjustments (add/remove/set).
+Role-wide adjustments emit one summary rather than one message per member.
+Start, join, pending, review and rejected requests do not produce these logs.
+Existing dashboard audit history remains unchanged.
+
+`logs.manage` is delegatable by the owner. `GET /api/channels` returns the current
+guild's text/announcement channels in category/channel order, including an
+explicit `sendable` flag. Threads, forums, voice channels and other guilds are
+not valid targets. A fresh permission check is required when saving or sending:
+the bot needs View Channel, Send Messages and Embed Links. Several log types
+may share one channel. All four settings default to `null` (off); no historical
+events are replayed when a channel is enabled.
+
+Schema v9 adds `xp_log_deliveries` without modifying existing tables or balances.
+Events are queued in the same transaction as their final economy result.
+The Gateway worker sends Korean embeds with mentions disabled and retries failed
+delivery with exponential backoff, capped at five minutes. Pending logs survive
+restart and keep the channel selected at event time even after configuration
+changes. `GET /api/logs` exposes per-type pending and failed/retrying counts to
+log administrators. Previous-guild cleanup also drains queued cancellation logs.
+Changing or deleting channels never repeats a purchase, gift or XP adjustment.
+Stable event keys prevent duplicate queue entries and Discord nonces suppress
+short-window retry duplicates; delivery remains at-least-once if Discord accepts
+a message but the process loses its response outside the nonce window.
+Back up compatible sources and the database before upgrading; do not downgrade
+the new database with schema-v8 sources.
+
 ### Dashboard API and Discord Login
 
 The optional dashboard API shares the Gateway process and SQLite store. It is
@@ -601,7 +633,9 @@ confirmation and renders names in display-only request details.
 
 HTTP protection is independent of Cloudflare paid features:
 
-- JSON bodies at most 32 KiB, headers 8 KiB, list pages at most 50.
+- JSON bodies at most 32 KiB, headers 8 KiB, record/role list pages at most 50.
+  Channel selection returns the complete guild text/announcement list (Discord
+  limits non-thread guild channels to 500).
 - Per-user reads 60/minute and writes 10/minute; IP reads 120/minute and writes
   30/minute; login/code exchange 10/minute per route/IP.
 - Global read/write/auth budgets, bounded rate-cache keys, at most eight active

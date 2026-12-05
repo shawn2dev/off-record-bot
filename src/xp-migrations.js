@@ -1,6 +1,6 @@
 import { defaultXpSettings } from './xp-settings.js';
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -327,6 +327,19 @@ export function migrateXpDatabase(database) {
       `,
         )
         .run(Date.now());
+    }
+    if (version < 9) {
+      database.exec(`
+        CREATE TABLE xp_log_deliveries (
+          id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, kind TEXT NOT NULL,
+          event_key TEXT NOT NULL, channel_id TEXT NOT NULL, payload_json TEXT NOT NULL,
+          created_at INTEGER NOT NULL, next_attempt_at INTEGER NOT NULL DEFAULT 0,
+          attempts INTEGER NOT NULL DEFAULT 0, error_code TEXT,
+          message_id TEXT, delivered_at INTEGER,
+          UNIQUE (guild_id, event_key)
+        );
+        CREATE INDEX xp_log_pending ON xp_log_deliveries (guild_id, delivered_at, next_attempt_at, id);
+      `);
     }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {

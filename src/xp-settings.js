@@ -31,9 +31,11 @@ export const XP_PERMISSIONS = Object.freeze([
   'orders.manage',
   'admin.view',
   'audit.view',
+  'logs.manage',
 ]);
 
 const defaults = {
+  logs: { purchase: null, raffle: null, gift: null, xp: null },
   rolepolicy: { blockedPermissions: [...DEFAULT_BLOCKED_ROLE_PERMISSIONS] },
   attendance: { rewardXp: XP_SETTINGS.attendanceXp },
   lifecycle: { resetOnLeave: true },
@@ -82,6 +84,14 @@ export function validateXpSettings(section, patch, current) {
     throw new XpError('INVALID_SETTINGS');
   }
   const value = { ...current, ...patch };
+  if (
+    section === 'logs' &&
+    Object.values(value).some(
+      (id) =>
+        id !== null && (typeof id !== 'string' || !/^\d{17,20}$/.test(id)),
+    )
+  )
+    throw new XpError('INVALID_SETTINGS');
   if (
     section === 'rolepolicy' &&
     (!Array.isArray(value.blockedPermissions) ||

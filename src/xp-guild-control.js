@@ -1,6 +1,7 @@
 import { XP_OWNER_ID } from './xp-settings.js';
 import { XpError } from './xp-errors.js';
 import { raffleMessage } from './xp-raffles.js';
+import { XpLogs } from './xp-logs.js';
 
 const fail = (code) => {
   throw new XpError(code);
@@ -202,7 +203,16 @@ export class XpGuildControl {
           "SELECT 1 FROM xp_timed_raffles WHERE guild_id = ? AND state = 'cancelled' AND notify_pending = 1 LIMIT 1",
         )
         .get(guildId);
-      if (!left)
+      const logs = new XpLogs(this.store, {
+        guildId,
+        clock: this.clock,
+        discord: {
+          logMessage: (...args) => this.admin.logMessage(guildId, ...args),
+        },
+      });
+      await logs.tick();
+      const logPending = logs.status().some((item) => item.pending > 0);
+      if (!left && !logPending)
         this.store.database
           .prepare('DELETE FROM xp_guild_cleanup WHERE guild_id = ?')
           .run(guildId);

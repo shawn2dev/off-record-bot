@@ -1,6 +1,10 @@
 import { expect } from 'chai';
 import { describe, it } from 'mocha';
-import { PermissionFlagsBits, PermissionsBitField } from 'discord.js';
+import {
+  ChannelType,
+  PermissionFlagsBits,
+  PermissionsBitField,
+} from 'discord.js';
 import sinon from 'sinon';
 import {
   createXpDiscord,
@@ -206,6 +210,106 @@ function fixture(store) {
 }
 
 describe('Trusted Discord economy adapter', () => {
+  it('lists only server text/announcement channels in category order, caches reads and freshly checks permissions for log posts', async () => {
+    const { discord, guild, client } = fixture();
+    const channel = {
+      id: roleId,
+      guildId,
+      name: '▸역할구매로그',
+      type: ChannelType.GuildText,
+      rawPosition: 2,
+      parent: { name: '기록', rawPosition: 1 },
+      permissionsFor: () =>
+        permissions(
+          PermissionFlagsBits.ViewChannel,
+          PermissionFlagsBits.SendMessages,
+          PermissionFlagsBits.EmbedLinks,
+        ),
+    };
+    const other = {
+      ...channel,
+      id: unsafeId,
+      type: ChannelType.GuildAnnouncement,
+      rawPosition: 1,
+    };
+    const voice = { ...channel, id: userId, type: ChannelType.GuildVoice };
+    let reads = 0;
+    guild.channels = {
+      fetch: async () => {
+        reads += 1;
+        return new Map([
+          [channel.id, channel],
+          [other.id, other],
+          [voice.id, voice],
+        ]);
+      },
+    };
+    const posted = [];
+    client.channels = { fetch: async () => channel };
+    client.rest.post = async (path, request) => {
+      posted.push({ path, request });
+      return { id: userId };
+    };
+    const list = await discord.channels({ cached: true });
+    expect(list.map((item) => item.id)).to.deep.equal([unsafeId, roleId]);
+    expect(list[1]).to.include({
+      name: '▸역할구매로그',
+      categoryName: '기록',
+      sendable: true,
+    });
+    await discord.channels({ cached: true });
+    expect(reads).to.equal(1);
+    discord.invalidateReadCache();
+    await discord.channels({ cached: true });
+    expect(reads).to.equal(2);
+    await discord.logMessage(
+      channel.id,
+      {
+        embeds: [{ title: '구매 완료' }],
+        allowed_mentions: { parse: ['everyone'] },
+      },
+      'xl1',
+    );
+    expect(posted[0].request.body).to.include({
+      nonce: 'xl1',
+      enforce_nonce: true,
+    });
+    expect(posted[0].request.body.allowed_mentions).to.deep.equal({
+      parse: [],
+      replied_user: false,
+    });
+    for (const patch of [
+      { guildId: userId },
+      { type: ChannelType.PublicThread },
+      { type: ChannelType.GuildForum },
+      {
+        permissionsFor: () =>
+          permissions(
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+          ),
+      },
+    ]) {
+      client.channels.fetch = async () => ({ ...channel, ...patch });
+      let error;
+      try {
+        await discord.logMessage(channel.id, {}, 'xl1');
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error.code).to.equal('LOG_CHANNEL');
+    }
+    expect(posted).to.have.length(1);
+    client.channels.fetch = async () => {
+      throw Object.assign(new Error('deleted'), { code: 10003 });
+    };
+    try {
+      await discord.logChannel(channel.id);
+    } catch (error) {
+      expect(error.code).to.equal('LOG_CHANNEL');
+    }
+  });
+
   it('checks raffle channel guild and send/embed permissions before reserving experience', async () => {
     const { discord, client } = fixture();
     const channel = {

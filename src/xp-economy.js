@@ -1,10 +1,11 @@
 import { randomInt, randomUUID, createHash } from 'node:crypto';
 import { XpError } from './xp-errors.js';
-import { canManage } from './xp-settings.js';
+import { canManage, validateXpSettings } from './xp-settings.js';
 import { drawGame, gameRtp, XP_GAMES } from './xp-games.js';
 import { levelProgress } from './xp.js';
 import { XpRaffles } from './xp-raffles.js';
 import { assertSafeShopRole, isUnsafeShopRole } from './xp-role-policy.js';
+import { XpLogs } from './xp-logs.js';
 
 const fail = (code) => {
   throw new XpError(code);
@@ -113,6 +114,12 @@ export class XpEconomy {
     this.running = null;
     this.activeOrders = new Map();
     this.raffles = new XpRaffles(this);
+    this.logs = new XpLogs(store, {
+      guildId,
+      discord,
+      clock,
+      isAvailable: () => !this.closed && this.isAvailable(),
+    });
   }
 
   assertAvailable() {
@@ -156,11 +163,40 @@ export class XpEconomy {
   }
 
   audit(actorId, action, details) {
-    this.db
+    const record = this.db
       .prepare(
         'INSERT INTO xp_audit (guild_id, actor_id, action, details_json, created_at) VALUES (?, ?, ?, ?, ?)',
       )
       .run(this.guildId, actorId, action, canonical(details), this.clock());
+    if (action === 'gift')
+      this.logs.enqueue('gift', `audit:${record.lastInsertRowid}`, 'gift', {
+        actorId,
+        ...details,
+      });
+    if (
+      (action === 'xp.adjust' && !details.roleId) ||
+      action === 'xp.adjustRole'
+    ) {
+      const ledger =
+        action === 'xp.adjust'
+          ? this.db
+              .prepare('SELECT delta_milli FROM xp_ledger WHERE id = ?')
+              .get(details.ledgerId)
+          : null;
+      this.logs.enqueue('xp', `audit:${record.lastInsertRowid}`, 'xp', {
+        actorId,
+        ...details,
+        amountXp: details.amountXp ?? details.amount,
+        ...(ledger ? { deltaXp: ledger.delta_milli / 1000 } : {}),
+      });
+    }
+    if (action === 'raffle.finish' || action === 'raffle.cancel')
+      this.logs.enqueue(
+        'raffle',
+        `raffle:${details.id}:final`,
+        action === 'raffle.finish' ? 'raffle' : 'cancelled',
+        { actorId, ...details, raffleId: details.id },
+      );
   }
 
   requestRecord(action, actor, input) {
@@ -286,7 +322,20 @@ export class XpEconomy {
 
   async updateSettings(actor, input) {
     this.allowed(actor, `${input.section}.manage`);
-    const roles = await this.discord.roles();
+    if (input.section === 'logs') {
+      const value = validateXpSettings(
+        'logs',
+        input.patch,
+        this.store.settings(this.guildId, 'logs').value,
+      );
+      for (const channelId of new Set(
+        Object.values(value).filter((id) => id !== null),
+      )) {
+        await this.discord.logChannel(channelId);
+      }
+    }
+    const roles =
+      input.section === 'logs' ? undefined : await this.discord.roles();
     const currentActor = await this.trusted(actor.userId);
     return this.store.updateSettings(
       this.guildId,
@@ -1179,6 +1228,13 @@ export class XpEconomy {
         "UPDATE xp_orders SET state = 'completed', claim_token = NULL, claimed_until = NULL, error_code = NULL, updated_at = ? WHERE id = ?",
       )
       .run(this.clock(), order.id);
+    this.logs.enqueue('purchase', `order:${order.id}:completed`, 'purchase', {
+      userId: order.user_id,
+      orderId: order.id,
+      roleId: order.role_id,
+      title: JSON.parse(order.snapshot_json).title,
+      amountXp: order.amount_milli / 1000,
+    });
   }
 
   refundOrder(order, actorId, code) {
@@ -1202,6 +1258,17 @@ export class XpEconomy {
       state,
       amountXp: ledger.delta_milli / 1000,
       reason: code,
+    });
+    this.logs.enqueue('purchase', `order:${order.id}:refund`, 'refund', {
+      actorId,
+      userId: order.user_id,
+      orderId: order.id,
+      roleId: order.role_id,
+      title: JSON.parse(order.snapshot_json).title,
+      amountXp: order.amount_milli / 1000,
+      refundXp: ledger.delta_milli / 1000,
+      reason: code,
+      forfeited: state === 'refund_forfeited',
     });
   }
 
@@ -1589,6 +1656,7 @@ export class XpEconomy {
     if (this.activeOrders.size) {
       await Promise.all(this.activeOrders.values());
       await this.raffles.tick();
+      await this.logs.tick();
       return;
     }
     const sweep = this.nicknamePaused
@@ -1635,6 +1703,7 @@ export class XpEconomy {
       }
       await this.raffles.tick();
     }
+    await this.logs.tick();
   }
 
   async idle() {
@@ -1643,6 +1712,7 @@ export class XpEconomy {
         this.running,
         ...this.activeOrders.values(),
         ...this.raffles.publishing.values(),
+        this.logs.running,
       ].filter(Boolean),
     );
   }

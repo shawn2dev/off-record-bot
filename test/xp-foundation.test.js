@@ -695,6 +695,7 @@ describe('XP schema upgrades and persistence', () => {
       store.database.exec(`
         DROP INDEX xp_products_category;
         ALTER TABLE xp_products DROP COLUMN category_id;
+        DROP TABLE xp_log_deliveries;
         PRAGMA user_version = 6;
         INSERT INTO xp_products (guild_id, version, title, description, role_id, price_xp, enabled, sort_order, updated_at)
           VALUES ('guild', 3, '상품', '설명', 'role', 100, 0, 7, 1),
@@ -788,7 +789,7 @@ describe('XP schema upgrades and persistence', () => {
       const before = rows();
       const tables = store.database
         .prepare(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name != 'xp_products' ORDER BY name",
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('xp_products', 'xp_log_deliveries') ORDER BY name",
         )
         .all();
       const others = () =>
@@ -799,6 +800,7 @@ describe('XP schema upgrades and persistence', () => {
         );
       const beforeOthers = others();
       store.database.exec(`
+        DROP TABLE xp_log_deliveries;
         PRAGMA user_version = 7;
         CREATE TRIGGER reject_category_order BEFORE UPDATE OF sort_order ON xp_products
           WHEN NEW.id = 7 BEGIN SELECT RAISE(ABORT, 'order migration failure'); END;
@@ -835,7 +837,7 @@ describe('XP schema upgrades and persistence', () => {
       expect(others()).to.deep.equal(beforeOthers);
       expect(
         store.database.prepare('PRAGMA user_version').get().user_version,
-      ).to.equal(8);
+      ).to.equal(9);
       migrateXpDatabase(store.database);
       expect(rows()).to.deep.equal(after);
       expect(others()).to.deep.equal(beforeOthers);

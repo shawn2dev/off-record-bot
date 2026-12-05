@@ -14,6 +14,8 @@ export const XP_ERRORS_KO = Object.freeze({
   SETTINGS_CONFLICT:
     '다른 관리자가 설정을 변경했습니다. 새로 조회한 뒤 다시 저장해 주세요.',
   INVALID_SETTINGS: '설정값이 올바르지 않습니다.',
+  LOG_CHANNEL:
+    '로그 채널을 사용할 수 없습니다. 현재 서버의 텍스트·공지 채널인지와 봇의 채널 보기·메시지 보내기·링크 첨부 권한을 확인해 주세요.',
   INVALID_MEMBER: '서버 회원 정보를 확인할 수 없습니다.',
   INVALID_TRANSACTION: '경험치 처리 정보가 올바르지 않습니다.',
   TRANSACTION_CONFLICT: '같은 요청으로 서로 다른 처리를 실행할 수 없습니다.',

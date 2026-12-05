@@ -296,6 +296,51 @@ describe('Owner-only persisted guild selection', () => {
     expect(store.profile(NEXT, USER).xp).to.equal(0);
   });
 
+  it('delivers queued cancellation logs to the previous guild channel without using destination settings', async () => {
+    await credit(USER, 10000);
+    store.updateSettings(
+      OLD,
+      'logs',
+      { raffle: CHANNEL },
+      0,
+      { userId: OWNER },
+      now,
+    );
+    const raffle = await economy.execute('raffle.start', USER, {
+      amount: 5000,
+      channelId: CHANNEL,
+      key: randomUUID(),
+    });
+    const logs = [];
+    admin.logMessage = async (...args) => {
+      logs.push(args);
+      return { id: '666666666666666666' };
+    };
+    await change();
+    expect(logs).to.have.length(0);
+    await economy.close();
+    makeControl(NEXT);
+    await control.tick();
+    expect(logs).to.have.length(1);
+    expect(logs[0].slice(0, 2)).to.deep.equal([OLD, CHANNEL]);
+    expect(logs[0][2].embeds[0].title).to.equal('경험치 추첨 취소');
+    expect(
+      logs[0][2].embeds[0].fields.some(
+        (field) => field.value === '봇의 대상 서버가 변경되었습니다.',
+      ),
+    ).to.equal(true);
+    expect(
+      store.database
+        .prepare(
+          'SELECT delivered_at FROM xp_log_deliveries WHERE event_key = ?',
+        )
+        .get(`raffle:${raffle.id}:final`).delivered_at,
+    ).to.equal(now);
+    expect(store.settings(NEXT, 'logs').value.raffle).to.equal(null);
+    await control.tick();
+    expect(logs).to.have.length(1);
+  });
+
   it('resumes the old runtime on command preparation or persistence failure without losing reservations', async () => {
     await credit(USER, 10000);
     const raffle = await economy.execute('raffle.start', USER, {
@@ -382,7 +427,7 @@ describe('Owner-only persisted guild selection', () => {
 
   it('upgrades v5 without changing existing guild tables and is repeatable', () => {
     store.database.exec(
-      'DROP TABLE xp_runtime; DROP TABLE xp_guild_cleanup; DROP INDEX xp_products_category; ALTER TABLE xp_products DROP COLUMN category_id; PRAGMA user_version=5;',
+      'DROP TABLE xp_log_deliveries; DROP TABLE xp_runtime; DROP TABLE xp_guild_cleanup; DROP INDEX xp_products_category; ALTER TABLE xp_products DROP COLUMN category_id; PRAGMA user_version=5;',
     );
     const members = store.database
       .prepare('SELECT * FROM xp_members ORDER BY guild_id,user_id')
@@ -391,7 +436,7 @@ describe('Owner-only persisted guild selection', () => {
     migrateXpDatabase(store.database);
     expect(
       store.database.prepare('PRAGMA user_version').get().user_version,
-    ).to.equal(8);
+    ).to.equal(9);
     expect(
       store.database
         .prepare('SELECT * FROM xp_members ORDER BY guild_id,user_id')

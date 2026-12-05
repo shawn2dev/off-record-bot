@@ -678,6 +678,14 @@ export async function runXpRuntime(
   client.on(Events.GuildRoleUpdate, (previous, role) =>
     invalidateRoleCache(role),
   );
+  const invalidateChannelCache = protect((channel) => {
+    if (channel.guildId === config.guildId) discord.invalidateReadCache();
+  });
+  client.on(Events.ChannelCreate, invalidateChannelCache);
+  client.on(Events.ChannelDelete, invalidateChannelCache);
+  client.on(Events.ChannelUpdate, (previous, channel) =>
+    invalidateChannelCache(channel),
+  );
   client.on(Events.InteractionCreate, (interaction) => {
     const task = handleXpInteraction(
       interaction,

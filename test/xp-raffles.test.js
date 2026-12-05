@@ -415,7 +415,7 @@ describe('Durable bot-only timed raffles', () => {
   it('migrates schema v4 settings without touching experience or legacy raffle records', () => {
     const balance = store.profile(GUILD, ALICE).xp;
     store.database.exec(
-      'DROP TABLE xp_raffle_entries; DROP TABLE xp_timed_raffles; DROP TABLE xp_runtime; DROP TABLE xp_guild_cleanup; DROP INDEX xp_products_category; ALTER TABLE xp_products DROP COLUMN category_id; PRAGMA user_version = 4;',
+      'DROP TABLE xp_log_deliveries; DROP TABLE xp_raffle_entries; DROP TABLE xp_timed_raffles; DROP TABLE xp_runtime; DROP TABLE xp_guild_cleanup; DROP INDEX xp_products_category; ALTER TABLE xp_products DROP COLUMN category_id; PRAGMA user_version = 4;',
     );
     store.database
       .prepare(

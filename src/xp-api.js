@@ -26,6 +26,7 @@ const settingsSections = [
   'raffle',
   'shop',
   'rolepolicy',
+  'logs',
 ];
 const mutatingMethods = ['POST', 'PUT', 'DELETE'];
 const snowflake = (value) =>
@@ -637,6 +638,16 @@ export class XpApi {
           throw new XpApiError('FORBIDDEN', 403);
         }
         return this.store.settings(guildId, setting[1]);
+      }
+      if (path === '/api/channels') {
+        assertQuery(url, []);
+        requirePermission('logs.manage');
+        return { items: await this.discord.channels({ cached: true }) };
+      }
+      if (path === '/api/logs') {
+        assertQuery(url, []);
+        requirePermission('logs.manage');
+        return { items: this.economy.logs.status() };
       }
       if (path === '/api/roles') {
         assertQuery(url, ['after']);

@@ -1,4 +1,4 @@
-import { PermissionFlagsBits, Routes } from 'discord.js';
+import { ChannelType, PermissionFlagsBits, Routes } from 'discord.js';
 import { XpError } from './xp-errors.js';
 import { XP_OWNER_ID } from './xp-settings.js';
 import {
@@ -42,6 +42,12 @@ export function createXpGuildAdmin(client, applicationId, store) {
       }),
     notify: (guildId, row, body) =>
       createXpDiscord(client, guildId, store).raffleMessage(row, body),
+    logMessage: (guildId, channelId, body, nonce) =>
+      createXpDiscord(client, guildId, store).logMessage(
+        channelId,
+        body,
+        nonce,
+      ),
   };
 }
 
@@ -77,7 +83,10 @@ export function createXpDiscord(client, guildId, store) {
       userId === undefined
         ? new Set([...readCache.keys(), ...readInFlight.keys()])
         : new Set([`member:${userId}`]);
-    if (userId !== undefined && userId === client.user?.id) keys.add('roles');
+    if (userId !== undefined && userId === client.user?.id) {
+      keys.add('roles');
+      keys.add('channels');
+    }
     for (const key of keys) {
       const pending = readInFlight.get(key);
       if (pending) pending.valid = false;
@@ -188,6 +197,64 @@ export function createXpDiscord(client, guildId, store) {
         self.roles.highest.comparePositionTo(role) > 0,
     }));
   };
+  const logPermissions = [
+    PermissionFlagsBits.ViewChannel,
+    PermissionFlagsBits.SendMessages,
+    PermissionFlagsBits.EmbedLinks,
+  ];
+  const logType = (channel) =>
+    [ChannelType.GuildText, ChannelType.GuildAnnouncement].includes(
+      channel?.type,
+    );
+  const canLog = (channel, self) =>
+    channel?.guildId === guildId &&
+    logType(channel) &&
+    Boolean(channel.permissionsFor(self)?.has(logPermissions));
+  const fetchChannels = async () => {
+    const current = guild();
+    const [channels, self] = await bounded(() =>
+      Promise.all([
+        current.channels.fetch(),
+        current.members.fetchMe({ force: true }),
+      ]),
+    );
+    return [...channels.values()]
+      .filter((channel) => logType(channel))
+      .map((channel) => ({
+        id: channel.id,
+        name: channel.name,
+        type: channel.type,
+        position: channel.rawPosition,
+        categoryName: channel.parent?.name ?? null,
+        categoryPosition: channel.parent?.rawPosition ?? -1,
+        sendable: canLog(channel, self),
+      }))
+      .sort(
+        (a, b) =>
+          a.categoryPosition - b.categoryPosition ||
+          a.position - b.position ||
+          (BigInt(a.id) < BigInt(b.id)
+            ? -1
+            : BigInt(a.id) > BigInt(b.id)
+              ? 1
+              : 0),
+      );
+  };
+  const checkLogChannel = async (channelId) => {
+    try {
+      const [channel, self] = await bounded(() =>
+        Promise.all([
+          client.channels.fetch(channelId, { force: true }),
+          guild().members.fetchMe({ force: true }),
+        ]),
+      );
+      if (!canLog(channel, self)) throw new XpError('LOG_CHANNEL');
+    } catch (error) {
+      if ([10003, 50001, 50013].includes(error.code))
+        throw new XpError('LOG_CHANNEL');
+      throw error;
+    }
+  };
   return {
     invalidateReadCache,
     observeMember(member) {
@@ -212,6 +279,23 @@ export function createXpDiscord(client, guildId, store) {
         dangerous:
           blockedRolePermissions(role.permissionBits, blocked).length > 0,
       }));
+    },
+    channels: ({ cached = false } = {}) =>
+      read('channels', fetchChannels, cached),
+    logChannel: checkLogChannel,
+    async logMessage(channelId, body, nonce) {
+      await checkLogChannel(channelId);
+      return bounded((signal) =>
+        client.rest.post(Routes.channelMessages(channelId), {
+          body: {
+            ...body,
+            allowed_mentions: { parse: [], replied_user: false },
+            nonce,
+            enforce_nonce: true,
+          },
+          signal,
+        }),
+      );
     },
     async members(roleId) {
       const observedAt = Date.now();

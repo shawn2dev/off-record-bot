@@ -64,6 +64,12 @@ describe('Dashboard and bot shared-service integration', () => {
           manageable: true,
         }));
       },
+      async channels() {
+        return [{ id: PRODUCT_ROLE, name: '▸역할구매로그', sendable: true }];
+      },
+      async logChannel(id) {
+        if (id !== PRODUCT_ROLE) throw new Error('Unexpected channel');
+      },
       async addRole(id, roleId) {
         roleCalls += 1;
         if (!members.get(id).roleIds.includes(roleId))
@@ -508,6 +514,81 @@ describe('Dashboard and bot shared-service integration', () => {
     });
     expect(roleCalls).to.equal(0);
     expect(store.profile(GUILD, USER).xp).to.equal(0);
+  });
+
+  it('delegates only log management, exposes current channels/status and rejects forbidden, malformed and stale requests', async () => {
+    for (const path of ['/api/channels', '/api/logs', '/api/settings/logs']) {
+      await call(USER, path, null, 403);
+    }
+    expect((await call(USER, '/api/settings')).sections).not.to.have.property(
+      'logs',
+    );
+    const current = await call(XP_OWNER_ID, '/api/settings/logs');
+    expect(current.value).to.deep.equal({
+      purchase: null,
+      raffle: null,
+      gift: null,
+      xp: null,
+    });
+    const saved = await call(
+      XP_OWNER_ID,
+      '/api/settings/logs',
+      {
+        version: 0,
+        patch: { purchase: PRODUCT_ROLE, raffle: PRODUCT_ROLE },
+      },
+      200,
+      'PUT',
+    );
+    expect(saved.version).to.equal(1);
+    await call(
+      XP_OWNER_ID,
+      '/api/settings/logs',
+      { version: 0, patch: { gift: null } },
+      409,
+      'PUT',
+    );
+    await call(
+      XP_OWNER_ID,
+      '/api/settings/logs',
+      { version: 1, patch: { gift: 'bad' } },
+      400,
+      'PUT',
+    );
+    await call(XP_OWNER_ID, '/api/channels?after=1', null, 400);
+    await call(
+      XP_OWNER_ID,
+      '/api/settings/access',
+      {
+        version: 0,
+        patch: { adminRoles: { [ADMIN_ROLE]: ['logs.manage'] } },
+      },
+      200,
+      'PUT',
+    );
+    members.get(USER).roleIds = [ADMIN_ROLE];
+    await issue(USER);
+    expect((await call(USER, '/api/channels')).items[0].name).to.equal(
+      '▸역할구매로그',
+    );
+    expect((await call(USER, '/api/logs')).items).to.have.length(4);
+    expect((await call(USER, '/api/me')).permissionCatalog).to.include(
+      'logs.manage',
+    );
+    await call(
+      USER,
+      '/api/settings/logs',
+      { version: 1, patch: { gift: PRODUCT_ROLE } },
+      200,
+      'PUT',
+    );
+    await call(
+      USER,
+      '/api/settings/attendance',
+      { version: 0, patch: { rewardXp: 100 } },
+      403,
+      'PUT',
+    );
   });
 
   it('exposes role policy only to the fixed owner and prevents delegated, malformed and stale updates', async () => {
