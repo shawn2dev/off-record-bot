@@ -252,7 +252,8 @@ Product cards show role names, not IDs or versions. Dashboard drag-and-drop
 ordering saves immediately through `POST /api/products/reorder` with the full
 guild product ID/version/category snapshot, including disabled products. The transaction
 rejects missing, added or stale products before updating anything, normalizes
-sort positions, increments changed product versions and records one audit entry.
+sort positions independently from zero within each category, increments changed
+product versions and records one audit entry.
 An idempotency key makes retries safe. Sorting does not change product roles,
 prices, purchase snapshots or XP balances. Dropping into another category
 changes membership in that same audited/idempotent transaction. Legacy ordering
@@ -291,8 +292,17 @@ independently verify category membership inside their write transaction.
 `GET /api/shop` includes `intro`, all configured `categories`, and category
 IDs/names on products. Its optional `categoryId` filter is guild-scoped and
 applied before cursor pagination. New dashboard products default to the highest
-existing sort order plus one (zero when empty), not a fixed zero.
+existing sort order in the selected category plus one (zero when that category
+is empty), including disabled products and later pages. Changing a new product's
+category updates this default; existing product editors retain their manually
+chosen order. Management cards show product descriptions. The member shop
+retains category headings without repeating category names on each product card.
 Back up the database before migration; schema-v6 code cannot open a v7 database.
+Schema v8 converts legacy global sort numbers to category-local positions once,
+preserving each guild/category's relative product order (ties use product IDs).
+Only changed products receive new sort numbers, versions and update timestamps;
+roles, prices, categories, purchase snapshots, settings and XP records are
+preserved. Back up before upgrading; schema-v7 code cannot open a v8 database.
 Role delivery is attempted immediately after the charge commits, with bounded
 transient retries and explicit review for ambiguous outcomes. There is no
 one-second delivery guarantee and no blind refund. Administrators can retry,

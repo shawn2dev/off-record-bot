@@ -582,10 +582,13 @@ export class XpEconomy {
       const update = this.db.prepare(
         'UPDATE xp_products SET sort_order = ?, category_id = ?, version = ?, updated_at = ? WHERE guild_id = ? AND id = ?',
       );
-      const items = input.items.map((item, sortOrder) => {
-        if (!integer(sortOrder, 0, 1000000)) fail('INVALID_PRODUCT');
+      const categoryOrders = new Map();
+      const items = input.items.map((item) => {
         const row = byId.get(item.id);
         const categoryId = item.categoryId ?? row.category_id;
+        const sortOrder = categoryOrders.get(categoryId) ?? 0;
+        if (!integer(sortOrder, 0, 1000000)) fail('INVALID_PRODUCT');
+        categoryOrders.set(categoryId, sortOrder + 1);
         const changed =
           row.sort_order !== sortOrder || row.category_id !== categoryId;
         const version = row.version + Number(changed);

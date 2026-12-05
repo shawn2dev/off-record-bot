@@ -1,6 +1,6 @@
 import { defaultXpSettings } from './xp-settings.js';
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -309,6 +309,24 @@ export function migrateXpDatabase(database) {
           row.guild_id,
         );
       }
+    }
+    if (version < 8) {
+      database
+        .prepare(
+          `
+        WITH positions AS MATERIALIZED (
+          SELECT id, ROW_NUMBER() OVER (
+            PARTITION BY guild_id, category_id ORDER BY sort_order, id
+          ) - 1 AS sort_order
+          FROM xp_products
+        )
+        UPDATE xp_products
+        SET sort_order = (SELECT sort_order FROM positions WHERE positions.id = xp_products.id),
+            version = version + 1, updated_at = ?
+        WHERE sort_order != (SELECT sort_order FROM positions WHERE positions.id = xp_products.id)
+      `,
+        )
+        .run(Date.now());
     }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {

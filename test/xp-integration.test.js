@@ -483,6 +483,7 @@ describe('Dashboard and bot shared-service integration', () => {
     const moved = await call(XP_OWNER_ID, '/api/products/reorder', drop);
     expect(moved.items[0]).to.include({
       categoryId: 'special',
+      sortOrder: 0,
       version: created.version + 1,
     });
     expect(

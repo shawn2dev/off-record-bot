@@ -148,11 +148,11 @@ describe('XP economy transactions and durable recovery', () => {
       patch: { enabled: true },
     });
 
-  const seedOrdering = () => {
+  const seedOrdering = (sortOrders = [-5, -5, 40]) => {
     const insert = store.database.prepare(
       'INSERT INTO xp_products (guild_id, version, title, description, role_id, price_xp, enabled, sort_order, role_locked, updated_at) VALUES (?, 1, ?, ?, ?, 100, 0, ?, 1, ?)',
     );
-    [-5, -5, 40].forEach((sort, index) =>
+    sortOrders.forEach((sort, index) =>
       insert.run(guildId, `상품 ${index}`, '설명', roleId, sort, now),
     );
     return store.database
@@ -423,6 +423,7 @@ describe('XP economy transactions and durable recovery', () => {
     ).to.deep.equal(rows);
     const input = { items, key: 'move-category' };
     const result = await economy.execute('products.reorder', owner, input);
+    expect(result.items.map((item) => item.sortOrder)).to.deep.equal([0, 0, 1]);
     expect(result.items[0]).to.include({
       categoryId: 'special',
       version: 2,
@@ -452,6 +453,52 @@ describe('XP economy transactions and durable recovery', () => {
     });
     expect(roleCalls).to.deep.equal([]);
     expect(store.profile(guildId, alice).xp).to.equal(0);
+  });
+
+  it('numbers interleaved category snapshots independently and retains categories for legacy reorder requests', async () => {
+    const rows = seedOrdering();
+    await economy.execute('settings.update', owner, {
+      section: 'shop',
+      version: 0,
+      patch: {
+        categories: [
+          ...defaultXpSettings('shop').categories,
+          { id: 'special', name: '특별한 역할' },
+        ],
+      },
+    });
+    const items = orderingSnapshot(rows).map((item, index) => ({
+      ...item,
+      categoryId: index === 1 ? 'special' : 'default',
+    }));
+    const first = await economy.execute('products.reorder', owner, {
+      items,
+      key: 'independent-categories',
+    });
+    expect(first.items.map((item) => item.sortOrder)).to.deep.equal([0, 0, 1]);
+    const second = await economy.execute('products.reorder', owner, {
+      items: first.items
+        .toReversed()
+        .map(({ id, version }) => ({ id, version })),
+      key: 'legacy-category-order',
+    });
+    expect(second.items.map((item) => item.categoryId)).to.deep.equal([
+      'default',
+      'special',
+      'default',
+    ]);
+    expect(second.items.map((item) => item.sortOrder)).to.deep.equal([0, 0, 1]);
+    const category = await economy.execute('shop.list', owner, {
+      manage: true,
+      categoryId: 'default',
+    });
+    expect(category.items.map((item) => item.id)).to.deep.equal([
+      rows[2].id.toString(),
+      rows[0].id.toString(),
+    ]);
+    expect(category.items.map((item) => item.sortOrder)).to.deep.equal([0, 1]);
+    expect(store.profile(guildId, alice).xp).to.equal(0);
+    expect(roleCalls).to.deep.equal([]);
   });
 
   it('paginates category filters independently without losing matching products beyond the first full-shop page', async () => {
@@ -642,6 +689,57 @@ describe('XP economy transactions and durable recovery', () => {
       [...first.items, ...second.items].map((item) => item.id),
     ).to.deep.equal(items.map((item) => item.id));
     expect(second.nextCursor).to.equal(null);
+  });
+
+  it('paginates all and filtered categories without skipping products with matching category-local sort numbers', async () => {
+    const rows = seedOrdering(Array.from({ length: 102 }, (_, index) => index));
+    await economy.execute('settings.update', owner, {
+      section: 'shop',
+      version: 0,
+      patch: {
+        categories: [
+          ...defaultXpSettings('shop').categories,
+          { id: 'special', name: '특별한 역할' },
+        ],
+      },
+    });
+    const items = orderingSnapshot(rows).map((item, index) => ({
+      ...item,
+      categoryId: index % 2 ? 'special' : 'default',
+    }));
+    await economy.execute('products.reorder', owner, {
+      items,
+      key: 'category-pages',
+    });
+    for (const categoryId of [undefined, 'default', 'special']) {
+      const pages = [];
+      let after;
+      do {
+        const page = await economy.execute('shop.list', owner, {
+          manage: true,
+          categoryId,
+          after,
+        });
+        pages.push(page.items);
+        after = page.nextCursor;
+      } while (after);
+      expect(pages.map((page) => page.length)).to.deep.equal(
+        categoryId ? [50, 1] : [50, 50, 2],
+      );
+      const products = pages.flat();
+      expect(new Set(products.map((item) => item.id)).size).to.equal(
+        categoryId ? 51 : 102,
+      );
+      for (const category of categoryId
+        ? [categoryId]
+        : ['default', 'special']) {
+        expect(
+          products
+            .filter((item) => item.categoryId === category)
+            .map((item) => item.sortOrder),
+        ).to.deep.equal(Array.from({ length: 51 }, (_, index) => index));
+      }
+    }
   });
 
   it('rolls back the whole reorder on a late write failure and detects concurrent ordering and additions', async () => {

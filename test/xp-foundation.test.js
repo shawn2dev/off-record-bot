@@ -732,10 +732,113 @@ describe('XP schema upgrades and persistence', () => {
           expect(category_id).to.equal(settings.value.categories[0].id);
           return item;
         }),
-      ).to.deep.equal(products);
+      ).to.deep.equal(
+        products.map((item, index) =>
+          index === 0
+            ? {
+                ...item,
+                sort_order: 0,
+                version: item.version + 1,
+                updated_at: saved[index].updated_at,
+              }
+            : item,
+        ),
+      );
       migrateXpDatabase(store.database);
       expect(store.settings('guild', 'shop')).to.deep.equal(settings);
       expect(store.profile('guild', 'user')).to.deep.equal(profile);
+      expect(
+        store.database.prepare('PRAGMA integrity_check').get().integrity_check,
+      ).to.equal('ok');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('normalizes legacy order per guild/category once, preserves product and economy data, and rolls back late failures', () => {
+    const store = new XpStore(':memory:');
+    try {
+      store.message('guild', 'user', 'before-category-order', 1);
+      store.checkIn('guild', 'user', 1);
+      const insert = store.database.prepare(
+        'INSERT INTO xp_products (guild_id, category_id, version, title, description, role_id, price_xp, enabled, sort_order, updated_at) VALUES (?, ?, ?, ?, ?, ?, 100, 0, ?, 1)',
+      );
+      const seeds = [
+        ['guild', 'default', 3, 10],
+        ['guild', 'default', 2, -2],
+        ['guild', 'default', 5, 10],
+        ['guild', 'special', 4, 0],
+        ['guild', 'special', 6, 99],
+        ['other', 'default', 2, 0],
+        ['other', 'default', 3, 5],
+      ];
+      seeds.forEach(([guildId, categoryId, version, sortOrder], index) => {
+        insert.run(
+          guildId,
+          categoryId,
+          version,
+          `상품 ${index}`,
+          `설명 ${index}`,
+          `role-${index}`,
+          sortOrder,
+        );
+      });
+      const rows = () =>
+        store.database.prepare('SELECT * FROM xp_products ORDER BY id').all();
+      const before = rows();
+      const tables = store.database
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name != 'xp_products' ORDER BY name",
+        )
+        .all();
+      const others = () =>
+        tables.map(({ name }) =>
+          store.database
+            .prepare(`SELECT * FROM "${name}" ORDER BY rowid`)
+            .all(),
+        );
+      const beforeOthers = others();
+      store.database.exec(`
+        PRAGMA user_version = 7;
+        CREATE TRIGGER reject_category_order BEFORE UPDATE OF sort_order ON xp_products
+          WHEN NEW.id = 7 BEGIN SELECT RAISE(ABORT, 'order migration failure'); END;
+      `);
+      expect(() => migrateXpDatabase(store.database)).to.throw(
+        'order migration failure',
+      );
+      expect(
+        store.database.prepare('PRAGMA user_version').get().user_version,
+      ).to.equal(7);
+      expect(rows()).to.deep.equal(before);
+      expect(others()).to.deep.equal(beforeOthers);
+      store.database.exec('DROP TRIGGER reject_category_order');
+      migrateXpDatabase(store.database);
+      const after = rows();
+      expect(after.map((row) => row.sort_order)).to.deep.equal([
+        1, 0, 2, 0, 1, 0, 1,
+      ]);
+      expect(after.map((row) => row.version)).to.deep.equal([
+        4, 3, 6, 4, 7, 2, 4,
+      ]);
+      const productFields = (row) =>
+        Object.fromEntries(
+          Object.entries(row).filter(
+            ([key]) => !['sort_order', 'version', 'updated_at'].includes(key),
+          ),
+        );
+      expect(after.map(productFields)).to.deep.equal(before.map(productFields));
+      expect(
+        after
+          .filter((row) => [4, 6].includes(row.id))
+          .map((row) => row.updated_at),
+      ).to.deep.equal([1, 1]);
+      expect(others()).to.deep.equal(beforeOthers);
+      expect(
+        store.database.prepare('PRAGMA user_version').get().user_version,
+      ).to.equal(8);
+      migrateXpDatabase(store.database);
+      expect(rows()).to.deep.equal(after);
+      expect(others()).to.deep.equal(beforeOthers);
       expect(
         store.database.prepare('PRAGMA integrity_check').get().integrity_check,
       ).to.equal('ok');
