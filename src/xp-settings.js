@@ -2,12 +2,20 @@ import { XpError } from './xp-errors.js';
 import { XP_SETTINGS } from './xp.js';
 import { XP_KO } from './xp-locale-ko.js';
 import {
+  DEFAULT_BLOCKED_ROLE_PERMISSIONS,
+  ROLE_PERMISSION_CATALOG,
+} from './xp-role-policy.js';
+import {
   defaultGameSettings,
   validateGameSettings,
   XP_GAMES,
 } from './xp-games.js';
 
 export const XP_OWNER_ID = '851312069915574332';
+export const XP_OWNER_PERMISSIONS = Object.freeze([
+  'access.manage',
+  'rolepolicy.manage',
+]);
 export const XP_PERMISSIONS = Object.freeze([
   'attendance.manage',
   'lifecycle.manage',
@@ -17,6 +25,7 @@ export const XP_PERMISSIONS = Object.freeze([
   'games.manage',
   'raffle.manage',
   'shop.manage',
+  'rolepolicy.manage',
   'xp.adjust',
   'raffle.execute',
   'orders.manage',
@@ -25,6 +34,7 @@ export const XP_PERMISSIONS = Object.freeze([
 ]);
 
 const defaults = {
+  rolepolicy: { blockedPermissions: [...DEFAULT_BLOCKED_ROLE_PERMISSIONS] },
   attendance: { rewardXp: XP_SETTINGS.attendanceXp },
   lifecycle: { resetOnLeave: true },
   access: { adminRoles: {} },
@@ -72,6 +82,18 @@ export function validateXpSettings(section, patch, current) {
     throw new XpError('INVALID_SETTINGS');
   }
   const value = { ...current, ...patch };
+  if (
+    section === 'rolepolicy' &&
+    (!Array.isArray(value.blockedPermissions) ||
+      value.blockedPermissions.length > ROLE_PERMISSION_CATALOG.length ||
+      new Set(value.blockedPermissions).size !==
+        value.blockedPermissions.length ||
+      value.blockedPermissions.some(
+        (id) =>
+          !ROLE_PERMISSION_CATALOG.some((permission) => permission.id === id),
+      ))
+  )
+    throw new XpError('INVALID_SETTINGS');
   if (
     section === 'attendance' &&
     (!Number.isSafeInteger(value.rewardXp) ||
@@ -187,7 +209,7 @@ export function validateXpSettings(section, patch, current) {
           permissions.some(
             (permission) =>
               !XP_PERMISSIONS.includes(permission) ||
-              permission === 'access.manage',
+              XP_OWNER_PERMISSIONS.includes(permission),
           ),
       )
     ) {
@@ -205,7 +227,7 @@ export function canManageXpSettings(userId, roleIds, access, section) {
 export function canManage(userId, roleIds, access, permission) {
   if (!XP_PERMISSIONS.includes(permission)) return false;
   if (userId === XP_OWNER_ID) return true;
-  if (permission === 'access.manage') return false;
+  if (XP_OWNER_PERMISSIONS.includes(permission)) return false;
   if (
     !Array.isArray(roleIds) ||
     roleIds.some(

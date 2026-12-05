@@ -1,6 +1,11 @@
 import { PermissionFlagsBits, Routes } from 'discord.js';
 import { XpError } from './xp-errors.js';
 import { XP_OWNER_ID } from './xp-settings.js';
+import {
+  DEFAULT_BLOCKED_ROLE_PERMISSIONS,
+  blockedRolePermissions,
+  assertSafeShopRole,
+} from './xp-role-policy.js';
 
 export function createXpGuildAdmin(client, applicationId, store) {
   return {
@@ -39,24 +44,6 @@ export function createXpGuildAdmin(client, applicationId, store) {
       createXpDiscord(client, guildId, store).raffleMessage(row, body),
   };
 }
-
-const dangerousPermissions = [
-  PermissionFlagsBits.Administrator,
-  PermissionFlagsBits.ManageGuild,
-  PermissionFlagsBits.ManageRoles,
-  PermissionFlagsBits.ManageChannels,
-  PermissionFlagsBits.ManageWebhooks,
-  PermissionFlagsBits.KickMembers,
-  PermissionFlagsBits.BanMembers,
-  PermissionFlagsBits.ModerateMembers,
-  PermissionFlagsBits.MentionEveryone,
-  PermissionFlagsBits.ManageMessages,
-  PermissionFlagsBits.ManageNicknames,
-  PermissionFlagsBits.ViewAuditLog,
-  PermissionFlagsBits.ManageGuildExpressions,
-  PermissionFlagsBits.ManageThreads,
-  PermissionFlagsBits.ManageEvents,
-];
 
 export function normalizeDiscordMember(member) {
   return {
@@ -193,9 +180,7 @@ export function createXpDiscord(client, guildId, store) {
       name: role.name,
       position: role.position,
       managed: role.managed,
-      dangerous: dangerousPermissions.some((permission) =>
-        role.permissions.has(permission),
-      ),
+      permissionBits: role.permissions.bitfield.toString(),
       manageable:
         role.id !== guildId &&
         !role.managed &&
@@ -218,7 +203,15 @@ export function createXpDiscord(client, guildId, store) {
       return read(`member:${userId}`, () => fetchMember(userId), cached);
     },
     async roles({ cached = false } = {}) {
-      return read('roles', fetchRoles, cached);
+      const roles = await read('roles', fetchRoles, cached);
+      const blocked = store
+        ? store.settings(guildId, 'rolepolicy').value.blockedPermissions
+        : DEFAULT_BLOCKED_ROLE_PERMISSIONS;
+      return roles.map((role) => ({
+        ...role,
+        dangerous:
+          blockedRolePermissions(role.permissionBits, blocked).length > 0,
+      }));
     },
     async members(roleId) {
       const observedAt = Date.now();
@@ -294,6 +287,7 @@ export function createXpDiscord(client, guildId, store) {
         )
           throw new XpError('STALE_MEMBER');
         signal.throwIfAborted();
+        if (expected.role) assertSafeShopRole(expected.role, guildId, store);
         await client.rest
           .put(Routes.guildMemberRole(guildId, userId, roleId), {
             signal,

@@ -4,6 +4,7 @@ import { canManage } from './xp-settings.js';
 import { drawGame, gameRtp, XP_GAMES } from './xp-games.js';
 import { levelProgress } from './xp.js';
 import { XpRaffles } from './xp-raffles.js';
+import { assertSafeShopRole, isUnsafeShopRole } from './xp-role-policy.js';
 
 const fail = (code) => {
   throw new XpError(code);
@@ -339,6 +340,7 @@ export class XpEconomy {
     const roles = rows.length ? await this.discord.roles({ cached: true }) : [];
     this.assertAvailable();
     const roleNames = new Map(roles.map((role) => [role.id, role.name]));
+    const roleDetails = new Map(roles.map((role) => [role.id, role]));
     const items = rows.map((row) => {
       this.assertCategory(row.category_id);
       const owned = actor.roleIds.includes(row.role_id);
@@ -353,6 +355,11 @@ export class XpEconomy {
           (category) => category.id === row.category_id,
         )?.name,
         roleName: roleNames.get(row.role_id) ?? null,
+        roleUnavailable: isUnsafeShopRole(
+          roleDetails.get(row.role_id),
+          this.guildId,
+          this.store,
+        ),
         purchased: owned,
         owned,
         pending: Boolean(pending),
@@ -398,21 +405,7 @@ export class XpEconomy {
 
   assertSafeRole(roleId, roles) {
     const role = roles.find((item) => item.id === roleId);
-    const delegated = this.store.settings(this.guildId, 'access').value
-      .adminRoles;
-    if (
-      !role ||
-      roleId === this.guildId ||
-      role.managed ||
-      role.dangerous ||
-      !role.manageable ||
-      Object.hasOwn(delegated, roleId) ||
-      this.store
-        .settings(this.guildId, 'raffle')
-        .value.adminRoleIds.includes(roleId)
-    )
-      fail('UNSAFE_ROLE');
-    return role;
+    return assertSafeShopRole(role, this.guildId, this.store);
   }
 
   async saveProduct(actor, input) {
@@ -1234,8 +1227,10 @@ export class XpEconomy {
           this.assertGeneration(member, order);
           let deliveryError = null;
           try {
+            const role = this.assertSafeRole(order.role_id, roles);
             await this.discord.addRole(order.user_id, order.role_id, {
               joinedAt: member.joinedAt,
+              role,
             });
           } catch (error) {
             deliveryError = error;
@@ -1258,6 +1253,9 @@ export class XpEconomy {
             ) {
               status = 'refund';
               code = 'ROLE_UNAVAILABLE';
+            } else if (deliveryError?.code === 'UNSAFE_ROLE') {
+              status = 'refund';
+              code = 'UNSAFE_ROLE';
             }
           }
         }

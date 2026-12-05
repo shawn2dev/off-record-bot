@@ -237,7 +237,7 @@ export async function shopReply(
                 label: item.title,
                 value: item.id,
                 description: cut(
-                  `${item.owned ? XP_KO.shopBought : item.pending ? XP_KO.shopPending : XP_KO.shopUnowned} · ${XP_KO.xpValue(item.priceXp)} · ${item.description.replace(/\s+/g, ' ')}`,
+                  `${item.owned ? XP_KO.shopBought : item.pending ? XP_KO.shopPending : item.roleUnavailable ? XP_KO.shopRoleUnavailable : XP_KO.shopUnowned} · ${XP_KO.xpValue(item.priceXp)} · ${item.description.replace(/\s+/g, ' ')}`,
                   100,
                 ),
                 default: item.id === productId,
@@ -252,7 +252,9 @@ export async function shopReply(
       ? XP_KO.shopBought
       : selected.pending
         ? XP_KO.shopPending
-        : XP_KO.shopUnowned;
+        : selected.roleUnavailable
+          ? XP_KO.shopRoleUnavailable
+          : XP_KO.shopUnowned;
     embed.addFields(
       {
         name: XP_KO.priceLabel,
@@ -295,6 +297,7 @@ export async function shopReply(
           !page.enabled ||
             selected.owned ||
             selected.pending ||
+            selected.roleUnavailable ||
             page.profile.xp < selected.priceXp,
         ),
       ),

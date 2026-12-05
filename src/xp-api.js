@@ -10,6 +10,7 @@ import {
   XP_PERMISSIONS,
 } from './xp-settings.js';
 import { readXpApiConfig } from './xp-api-config.js';
+import { ROLE_PERMISSION_CATALOG } from './xp-role-policy.js';
 
 export { readXpApiConfig };
 
@@ -23,6 +24,7 @@ const settingsSections = [
   'games',
   'raffle',
   'shop',
+  'rolepolicy',
 ];
 const mutatingMethods = ['POST', 'PUT', 'DELETE'];
 const snowflake = (value) =>
@@ -536,6 +538,14 @@ export class XpApi {
       throw new XpApiError('METHOD_NOT_ALLOWED', 405);
     }
     if (method === 'GET') {
+      if (path === '/api/owner/role-policy') {
+        assertQuery(url, []);
+        requirePermission('rolepolicy.manage');
+        return {
+          ...this.store.settings(guildId, 'rolepolicy'),
+          catalog: ROLE_PERMISSION_CATALOG,
+        };
+      }
       if (path === '/api/me') {
         assertQuery(url, []);
         return {

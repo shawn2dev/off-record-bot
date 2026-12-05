@@ -239,7 +239,8 @@ Shop lists include current `roleName` from one cached roles lookup per page.
 Buyer screens hide product versions, but purchase requests still send them
 and stale versions are rejected.
 Any order permanently locks its product's role, even after refund.
-Dangerous, managed, above-bot and delegated administrator roles cannot be sold.
+Roles blocked by the current permission policy, managed roles, above-bot roles
+and delegated administrator roles cannot be sold.
 Each registered product reserves its role within the guild, including disabled
 products. Creation and role changes reject another product's role inside the
 same write transaction, while editing a product may retain its own role.
@@ -256,6 +257,28 @@ An idempotency key makes retries safe. Sorting does not change product roles,
 prices, purchase snapshots or XP balances. Dropping into another category
 changes membership in that same audited/idempotent transaction. Legacy ordering
 requests without category IDs retain each product's current category.
+
+#### Owner-only role permission policy
+
+The owner page **상품 권한 차단** manages the guild's versioned `rolepolicy`
+settings. `GET /api/owner/role-policy` returns the current setting and a Korean
+catalog of every distinct permission bit supported by the installed Discord
+library; `PUT /api/settings/rolepolicy` saves `blockedPermissions` with the
+expected version and an audit entry. `rolepolicy.manage` cannot be delegated,
+and non-owner reads and writes are rejected even with a forged access grant.
+The existing 15 blocked permissions remain the default until the owner saves.
+An empty list is allowed. Administrator implies every permission: removing
+only Administrator still blocks those roles if any other permission is blocked.
+Managed roles, the guild role, hierarchy restrictions and dashboard/raffle
+administrator exclusions remain independent of this list.
+
+Cached roles retain raw permission bits and are reclassified against the
+current saved policy on every read. Product saves, purchase transactions and
+pending delivery recheck the current policy, including immediately before
+Discord role dispatch. Both shop UIs disable unavailable-role purchases.
+Newly blocked undelivered orders follow existing safe refund rules; already
+granted roles are not revoked. This section uses the existing settings table
+without a schema migration or changes to product/order history.
 
 Schema v7 adds a required product category ID and backfills existing products to
 the editable first/default category **열람권**. Shop settings include an editable plain-text

@@ -2,7 +2,12 @@ import { expect } from 'chai';
 import { afterEach, beforeEach, describe, it } from 'mocha';
 import { mkdirSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { ButtonStyle, MessageFlags, MessageFlagsBitField } from 'discord.js';
+import {
+  ButtonStyle,
+  MessageFlags,
+  MessageFlagsBitField,
+  PermissionFlagsBits,
+} from 'discord.js';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
 import {
@@ -24,6 +29,8 @@ import {
 import { XP_KO } from '../src/xp-locale-ko.js';
 import { handleXpInteraction } from '../src/xp-bot.js';
 import { readXpDashboardUrl } from '../src/xp-api-config.js';
+import { DEFAULT_BLOCKED_ROLE_PERMISSIONS } from '../src/xp-role-policy.js';
+import { XpError } from '../src/xp-errors.js';
 
 const guildId = '111111111111111111';
 const alice = '222222222222222222';
@@ -156,6 +163,130 @@ describe('XP economy transactions and durable recovery', () => {
   };
   const orderingSnapshot = (rows) =>
     rows.map((row) => ({ id: String(row.id), version: row.version }));
+
+  const policy = (blockedPermissions) =>
+    store.updateSettings(
+      guildId,
+      'rolepolicy',
+      { blockedPermissions },
+      store.settings(guildId, 'rolepolicy').version,
+      { userId: owner, roleIds: [] },
+      now,
+    );
+
+  it('allows owner-unblocked mention roles and reblocks registration, purchases and both shop interfaces without spending XP', async () => {
+    roles[0].permissionBits = String(PermissionFlagsBits.MentionEveryone);
+    await rejects(product(), 'UNSAFE_ROLE');
+    policy(
+      DEFAULT_BLOCKED_ROLE_PERMISSIONS.filter((id) => id !== 'MentionEveryone'),
+    );
+    const saved = await product();
+    await credit(alice, 1000);
+    expect(
+      (await economy.execute('shop.list', alice)).items[0].roleUnavailable,
+    ).to.equal(false);
+    policy([...DEFAULT_BLOCKED_ROLE_PERMISSIONS]);
+    expect(
+      (await economy.execute('shop.list', alice)).items[0].roleUnavailable,
+    ).to.equal(true);
+    const menu = await shopReply(economy, alice, {
+      productId: saved.product.id,
+    });
+    expect(
+      menu.components
+        .flatMap((row) => row.components)
+        .find((item) => item.label === XP_KO.buyButton).disabled,
+    ).to.equal(true);
+    expect(
+      menu.embeds[0].fields.find((field) => field.name === XP_KO.statusLabel)
+        .value,
+    ).to.equal(XP_KO.shopRoleUnavailable);
+    await rejects(
+      product({}, { id: saved.product.id, version: saved.product.version }),
+      'UNSAFE_ROLE',
+    );
+    await rejects(
+      economy.execute('purchase', alice, {
+        productId: saved.product.id,
+        version: saved.product.version,
+        key: 'blocked-role-policy',
+      }),
+      'UNSAFE_ROLE',
+    );
+    expect(store.profile(guildId, alice).xp).to.equal(1000);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS count FROM xp_orders').get()
+        .count,
+    ).to.equal(0);
+    policy(
+      DEFAULT_BLOCKED_ROLE_PERMISSIONS.filter((id) => id !== 'MentionEveryone'),
+    );
+    const result = await economy.execute('purchase', alice, {
+      productId: saved.product.id,
+      version: saved.product.version,
+      key: 'allowed-role-policy',
+    });
+    expect(result.order.state).to.equal('completed');
+    expect(store.profile(guildId, alice).xp).to.equal(900);
+    policy([...DEFAULT_BLOCKED_ROLE_PERMISSIONS]);
+    expect(members.get(alice).roleIds).to.include(roleId);
+  });
+
+  it('checks the current policy inside purchase transactions after asynchronous role reads', async () => {
+    roles[0].permissionBits = String(PermissionFlagsBits.MentionEveryone);
+    policy([]);
+    const saved = await product();
+    await credit(alice, 1000);
+    discord.roles = async () => {
+      const snapshot = structuredClone(roles);
+      policy(['MentionEveryone']);
+      return snapshot;
+    };
+    await rejects(
+      economy.execute('purchase', alice, {
+        productId: saved.product.id,
+        version: saved.product.version,
+        key: 'policy-race',
+      }),
+      'UNSAFE_ROLE',
+    );
+    expect(store.profile(guildId, alice).xp).to.equal(1000);
+    expect(roleCalls).to.deep.equal([]);
+  });
+
+  it('returns XP for newly blocked queued roles and for a final dispatch policy rejection without retrying unsafe delivery', async () => {
+    roles[0].permissionBits = String(PermissionFlagsBits.MentionEveryone);
+    policy([]);
+    const saved = await product();
+    await credit(alice, 1000);
+    economy.nicknameRunning = true;
+    const queued = await economy.execute('purchase', alice, {
+      productId: saved.product.id,
+      version: saved.product.version,
+      key: 'queued-policy',
+    });
+    expect(queued.order.state).to.equal('pending');
+    expect(store.profile(guildId, alice).xp).to.equal(900);
+    economy.nicknameRunning = false;
+    policy(['MentionEveryone']);
+    await economy.processOrder(queued.order.id);
+    expect(economy.order(queued.order.id).state).to.equal('refunded');
+    expect(store.profile(guildId, alice).xp).to.equal(1000);
+    expect(roleCalls).to.deep.equal([]);
+    policy([]);
+    discord.addRole = async () => {
+      policy(['MentionEveryone']);
+      throw new XpError('UNSAFE_ROLE');
+    };
+    const rejected = await economy.execute('purchase', alice, {
+      productId: saved.product.id,
+      version: saved.product.version,
+      key: 'dispatch-policy',
+    });
+    expect(rejected.order.state).to.equal('refunded');
+    expect(rejected.order.errorCode).to.equal('UNSAFE_ROLE');
+    expect(store.profile(guildId, alice).xp).to.equal(1000);
+  });
 
   it('persists shop copy and categories with permission, version and immutable category identity checks', async () => {
     const categories = [

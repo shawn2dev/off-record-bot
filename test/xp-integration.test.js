@@ -8,6 +8,10 @@ import { startXpApi, readXpApiConfig } from '../src/xp-api.js';
 import { verifyXpLedger } from '../src/xp-api-maintenance.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
 import { XpGuildControl } from '../src/xp-guild-control.js';
+import {
+  ROLE_PERMISSION_CATALOG,
+  DEFAULT_BLOCKED_ROLE_PERMISSIONS,
+} from '../src/xp-role-policy.js';
 
 const USER = '123456789012345678';
 const OTHER = '234567890123456789';
@@ -505,6 +509,70 @@ describe('Dashboard and bot shared-service integration', () => {
     expect(store.profile(GUILD, USER).xp).to.equal(0);
   });
 
+  it('exposes role policy only to the fixed owner and prevents delegated, malformed and stale updates', async () => {
+    await call(USER, '/api/owner/role-policy', null, 403);
+    await call(USER, '/api/settings/rolepolicy', null, 403);
+    expect((await call(USER, '/api/settings')).sections).not.to.have.property(
+      'rolepolicy',
+    );
+    const record = await call(XP_OWNER_ID, '/api/owner/role-policy');
+    expect(record.catalog).to.deep.equal(ROLE_PERMISSION_CATALOG);
+    expect(record.value.blockedPermissions).to.deep.equal(
+      DEFAULT_BLOCKED_ROLE_PERMISSIONS,
+    );
+    const update = {
+      version: 0,
+      patch: {
+        blockedPermissions: DEFAULT_BLOCKED_ROLE_PERMISSIONS.filter(
+          (id) => id !== 'MentionEveryone',
+        ),
+      },
+    };
+    await call(USER, '/api/settings/rolepolicy', update, 403, 'PUT');
+    await call(
+      XP_OWNER_ID,
+      '/api/settings/access',
+      {
+        version: 0,
+        patch: { adminRoles: { [ADMIN_ROLE]: ['rolepolicy.manage'] } },
+      },
+      400,
+      'PUT',
+    );
+    const saved = await call(
+      XP_OWNER_ID,
+      '/api/settings/rolepolicy',
+      update,
+      200,
+      'PUT',
+    );
+    expect(saved.version).to.equal(1);
+    expect(saved.value.blockedPermissions).not.to.include('MentionEveryone');
+    await call(XP_OWNER_ID, '/api/settings/rolepolicy', update, 409, 'PUT');
+    for (const blockedPermissions of [
+      ['MentionEveryone', 'MentionEveryone'],
+      ['UnknownPermission'],
+      'MentionEveryone',
+    ]) {
+      await call(
+        XP_OWNER_ID,
+        '/api/settings/rolepolicy',
+        { version: 1, patch: { blockedPermissions } },
+        400,
+        'PUT',
+      );
+    }
+    expect(
+      (await call(XP_OWNER_ID, '/api/settings')).sections.rolepolicy,
+    ).to.deep.equal(saved);
+    expect((await call(XP_OWNER_ID, '/api/me')).permissions).to.include(
+      'rolepolicy.manage',
+    );
+    expect((await call(USER, '/api/me')).permissions).not.to.include(
+      'rolepolicy.manage',
+    );
+  });
+
   it('uses current role ownership for API purchase completion and allows a new keyed purchase after role loss', async () => {
     await economy.execute('xp.adjust', XP_OWNER_ID, {
       userId: USER,
@@ -620,7 +688,7 @@ describe('Dashboard and bot shared-service integration', () => {
                 name,
                 position: 1,
                 managed: false,
-                permissions: { has: () => false },
+                permissions: { bitfield: 0n, has: () => false },
               },
             ],
           ]);

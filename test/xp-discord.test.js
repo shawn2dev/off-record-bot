@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import { describe, it } from 'mocha';
-import { PermissionFlagsBits } from 'discord.js';
+import { PermissionFlagsBits, PermissionsBitField } from 'discord.js';
 import sinon from 'sinon';
 import {
   createXpDiscord,
@@ -8,6 +8,8 @@ import {
   normalizeDiscordMember,
 } from '../src/xp-discord.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
+import { XpStore } from '../src/xp-store.js';
+import { DEFAULT_BLOCKED_ROLE_PERMISSIONS } from '../src/xp-role-policy.js';
 
 describe('Owner guild administration Discord adapter', () => {
   it('fetches destination guild and owner freshly and registers commands only in the specified guild', async () => {
@@ -104,11 +106,9 @@ const guildId = '111111111111111111';
 const userId = '222222222222222222';
 const roleId = '333333333333333333';
 const unsafeId = '444444444444444444';
-const permissions = (...values) => ({
-  has: (permission) => values.includes(permission),
-});
+const permissions = (...values) => new PermissionsBitField(values);
 
-function fixture() {
+function fixture(store) {
   const calls = [];
   const role = {
     id: roleId,
@@ -195,7 +195,7 @@ function fixture() {
     },
   };
   return {
-    discord: createXpDiscord(client, guildId),
+    discord: createXpDiscord(client, guildId, store),
     calls,
     member,
     guild,
@@ -636,6 +636,7 @@ describe('Trusted Discord economy adapter', () => {
         name: '역할',
         position: 2,
         managed: false,
+        permissionBits: '0',
         dangerous: false,
         manageable: true,
       },
@@ -644,10 +645,132 @@ describe('Trusted Discord economy adapter', () => {
         name: '관리',
         position: 1,
         managed: false,
+        permissionBits: String(PermissionFlagsBits.ManageRoles),
         dangerous: true,
         manageable: false,
       },
     ]);
+  });
+
+  it('reclassifies cached raw roles immediately when the owner changes the guild policy', async () => {
+    const store = new XpStore(':memory:');
+    try {
+      const { discord, guild, role } = fixture(store);
+      role.permissions = permissions(PermissionFlagsBits.MentionEveryone);
+      const fetch = sinon.spy(guild.roles, 'fetch');
+      expect((await discord.roles({ cached: true }))[0].dangerous).to.equal(
+        true,
+      );
+      store.updateSettings(
+        guildId,
+        'rolepolicy',
+        {
+          blockedPermissions: DEFAULT_BLOCKED_ROLE_PERMISSIONS.filter(
+            (id) => id !== 'MentionEveryone',
+          ),
+        },
+        0,
+        { userId: XP_OWNER_ID, roleIds: [] },
+        1,
+      );
+      expect((await discord.roles({ cached: true }))[0].dangerous).to.equal(
+        false,
+      );
+      store.updateSettings(
+        guildId,
+        'rolepolicy',
+        {
+          blockedPermissions: [...DEFAULT_BLOCKED_ROLE_PERMISSIONS],
+        },
+        1,
+        { userId: XP_OWNER_ID, roleIds: [] },
+        2,
+      );
+      expect((await discord.roles({ cached: true }))[0].dangerous).to.equal(
+        true,
+      );
+      expect(fetch.callCount).to.equal(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('rechecks policy after the final member fetch and before dispatching a role grant', async () => {
+    const store = new XpStore(':memory:');
+    try {
+      store.updateSettings(
+        guildId,
+        'rolepolicy',
+        { blockedPermissions: [] },
+        0,
+        { userId: XP_OWNER_ID, roleIds: [] },
+        1,
+      );
+      const { discord, guild, role, calls } = fixture(store);
+      role.permissions = permissions(PermissionFlagsBits.MentionEveryone);
+      const snapshot = (await discord.roles())[0];
+      const fetch = guild.members.fetch;
+      guild.members.fetch = async (input) => {
+        const result = await fetch(input);
+        store.updateSettings(
+          guildId,
+          'rolepolicy',
+          { blockedPermissions: ['MentionEveryone'] },
+          1,
+          { userId: XP_OWNER_ID, roleIds: [] },
+          2,
+        );
+        return result;
+      };
+      let caught;
+      try {
+        await discord.addRole(userId, roleId, { joinedAt: 12, role: snapshot });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught?.code).to.equal('UNSAFE_ROLE');
+      expect(
+        calls.filter((call) => Array.isArray(call) && call[0] === 'addRole'),
+      ).to.deep.equal([]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('applies policy updates made while an asynchronous role read is still in flight', async () => {
+    const store = new XpStore(':memory:');
+    try {
+      const { discord, guild, role } = fixture(store);
+      role.permissions = permissions(PermissionFlagsBits.MentionEveryone);
+      let release;
+      let started;
+      const pending = new Promise((resolve) => {
+        release = resolve;
+      });
+      const reading = new Promise((resolve) => {
+        started = resolve;
+      });
+      const fetch = guild.roles.fetch;
+      guild.roles.fetch = async () => {
+        started();
+        await pending;
+        return fetch();
+      };
+      const result = discord.roles({ cached: true });
+      await reading;
+      store.updateSettings(
+        guildId,
+        'rolepolicy',
+        { blockedPermissions: [] },
+        0,
+        { userId: XP_OWNER_ID, roleIds: [] },
+        1,
+      );
+      release();
+      expect((await result)[0].dangerous).to.equal(false);
+    } finally {
+      store.close();
+    }
   });
 
   it('returns only current humans and applies optional role filters', async () => {
