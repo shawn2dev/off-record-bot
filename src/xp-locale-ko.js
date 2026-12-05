@@ -123,9 +123,6 @@ export const XP_KO = Object.freeze({
     '시간제 경험치 추첨을 시작합니다. 기본 5분 뒤 당첨자 1명을 뽑습니다.',
   ordersCommand: '내구매',
   ordersDescription: '본인의 최근 역할 상품 구매 내역을 확인합니다.',
-  reviewCommand: '구매관리',
-  reviewDescription:
-    '(Admin) 현재 역할 상태를 확인하여 지급 재시도·완료·사용 경험치 반환을 처리합니다.',
   amountOption: '경험치',
   amountDescription:
     '사용하거나 지급·조정할 경험치입니다. 양의 정수를 입력하세요.',
@@ -140,10 +137,6 @@ export const XP_KO = Object.freeze({
   choiceOption: '선택',
   choiceDescription:
     '맞힐 결과를 선택합니다. 획득 경험치는 사용한 경험치를 포함합니다.',
-  orderOption: '주문번호',
-  orderDescription: '처리할 주문의 번호입니다.',
-  actionOption: '처리',
-  actionDescription: '현재 역할 상태를 확인한 후 처리합니다.',
   games: Object.freeze({
     slots: {
       command: '슬롯',
@@ -182,11 +175,6 @@ export const XP_KO = Object.freeze({
     refunded: '경험치 반환 완료',
     refund_forfeited: '초기화 이전 주문 · 경험치 복원 없음',
   }),
-  reviewActions: Object.freeze({
-    retry: '재시도',
-    complete: '완료',
-    refund: '사용 경험치 반환',
-  }),
   shopTitle: '오프레코드 경험치 상점',
   shopIntro: '상품을 선택하면 설명과 구매 조건을 확인할 수 있습니다.',
   shopEmpty: '현재 판매 중인 상품이 없습니다.',
@@ -205,8 +193,7 @@ export const XP_KO = Object.freeze({
   confirmButton: '최종 확인',
   cancelButton: '취소',
   refreshButton: '상점 새로고침',
-  nextButton: '다음 상품 묶음',
-  firstButton: '처음 상품 묶음',
+  shopPageButton: (page) => `페이지 ${page}`,
   moreOrdersButton: '이전 구매 내역',
   confirmPurchase:
     '아래 조건으로 구매하시겠습니까? 확인하면 경험치가 차감됩니다.',

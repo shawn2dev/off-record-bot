@@ -310,7 +310,17 @@ export class XpEconomy {
     let afterSort = -1000001;
     let afterId = 0;
     let menuAfter;
+    let requestedPage;
     if (
+      menu &&
+      typeof input.after === 'string' &&
+      input.after.startsWith('p')
+    ) {
+      const match = /^p(\d{1,7})$/.exec(input.after);
+      if (!match || !integer(Number(match[1]), 1, 1000000))
+        fail('INVALID_CURSOR');
+      requestedPage = Number(match[1]);
+    } else if (
       menu &&
       typeof input.after === 'string' &&
       input.after.startsWith('r')
@@ -393,6 +403,7 @@ export class XpEconomy {
     });
     let nextCursor =
       rows.length === 50 ? `${rows.at(-1).sort_order}.${rows.at(-1).id}` : null;
+    let pagination;
     if (menu) {
       const rolePosition = (roleId) => {
         const position = roleDetails.get(roleId)?.position;
@@ -411,6 +422,15 @@ export class XpEconomy {
         .filter((item) => !item.owned && !item.pending && !item.roleUnavailable)
         .map((item) => ({ ...item, rolePosition: rolePosition(item.roleId) }))
         .sort(compare);
+      const pageCount = Math.max(1, Math.ceil(items.length / 25));
+      if (!input.after && input.selectedProductId !== undefined) {
+        const selectedId = cursor(input.selectedProductId);
+        const selectedIndex = items.findIndex(
+          (item) => Number(item.id) === selectedId,
+        );
+        if (selectedIndex >= 0)
+          requestedPage = Math.floor(selectedIndex / 25) + 1;
+      }
       if (!menuAfter && afterId && items.length) {
         const anchor = this.db
           .prepare(
@@ -424,10 +444,17 @@ export class XpEconomy {
           id: String(afterId),
         };
       }
-      if (menuAfter)
-        items = items.filter((item) => compare(item, menuAfter) > 0);
-      const hasMore = items.length > 25;
-      items = items.slice(0, 25);
+      let start = (Math.min(requestedPage ?? 1, pageCount) - 1) * 25;
+      if (menuAfter) {
+        const index = items.findIndex((item) => compare(item, menuAfter) > 0);
+        start = index < 0 ? (pageCount - 1) * 25 : index;
+      }
+      pagination = {
+        pageNumber: Math.min(pageCount, Math.ceil(start / 25) + 1),
+        pageCount,
+      };
+      const hasMore = start + 25 < items.length;
+      items = items.slice(start, start + 25);
       nextCursor = hasMore
         ? `r${items.at(-1).rolePosition}.${items.at(-1).roleId}.${items.at(-1).id}`
         : null;
@@ -439,6 +466,7 @@ export class XpEconomy {
     return {
       items,
       nextCursor,
+      ...pagination,
       profile: this.store.profile(this.guildId, actor.userId),
       enabled: settings.enabled,
       intro: settings.intro,

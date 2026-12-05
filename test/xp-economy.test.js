@@ -164,6 +164,27 @@ describe('XP economy transactions and durable recovery', () => {
   const orderingSnapshot = (rows) =>
     rows.map((row) => ({ id: String(row.id), version: row.version }));
 
+  const seedBotMenu = (count) => {
+    const insert = store.database.prepare(
+      'INSERT INTO xp_products (guild_id, version, title, description, role_id, price_xp, enabled, sort_order, updated_at) VALUES (?, 1, ?, ?, ?, 100, 1, ?, ?)',
+    );
+    for (let index = 0; index < count; index += 1) {
+      const id = String(730000000000000000n + BigInt(index));
+      roles.push({
+        id,
+        name: `역할 ${index}`,
+        position: count + 10 - index,
+        managed: false,
+        dangerous: false,
+        manageable: true,
+      });
+      insert.run(guildId, `상품 ${index}`, '설명', id, count - index, now);
+    }
+    return store.database
+      .prepare('SELECT * FROM xp_products WHERE guild_id = ? ORDER BY id')
+      .all(guildId);
+  };
+
   const policy = (blockedPermissions) =>
     store.updateSettings(
       guildId,
@@ -2445,6 +2466,194 @@ describe('XP economy transactions and durable recovery', () => {
     });
   });
 
+  it('rejects the removed purchase-review slash command without executing order management', async () => {
+    expect(isEconomyCommand('구매관리')).to.equal(false);
+    await rejects(
+      economyReply(economy, {
+        commandName: '구매관리',
+        user: { id: owner },
+        id: 'removed-review-command',
+      }),
+      'INVALID_ACTION',
+    );
+    expect(roleCalls).to.deep.equal([]);
+  });
+
+  for (const count of [0, 1, 25, 26, 43, 50, 51, 125, 126]) {
+    it(`renders numbered page controls within Discord limits for ${count} eligible products`, async () => {
+      seedBotMenu(count);
+      const data = await economy.execute('shop.menu', alice);
+      expect(data.pageNumber).to.equal(1);
+      expect(data.pageCount).to.equal(Math.max(1, Math.ceil(count / 25)));
+      const reply = await shopReply(economy, alice);
+      const components = reply.components.flatMap((row) => row.components);
+      const pages = components.filter((item) =>
+        item.custom_id?.startsWith('xe:page:'),
+      );
+      expect(pages.map((item) => item.label)).to.deep.equal(
+        count > 25
+          ? Array.from({ length: Math.min(5, data.pageCount) }, (_, index) =>
+              XP_KO.shopPageButton(index + 1),
+            )
+          : [],
+      );
+      if (pages.length) {
+        expect(pages[0]).to.include({
+          disabled: true,
+          style: ButtonStyle.Primary,
+        });
+        expect(
+          pages
+            .slice(1)
+            .every(
+              (item) =>
+                item.disabled === false && item.style === ButtonStyle.Secondary,
+            ),
+        ).to.equal(true);
+      }
+      expect(reply.components.length).to.be.at.most(5);
+      expect(
+        reply.components.every((row) => row.components.length <= 5),
+      ).to.equal(true);
+      expect(
+        new Set(
+          components
+            .filter((item) => item.custom_id)
+            .map((item) => item.custom_id),
+        ).size,
+      ).to.equal(components.filter((item) => item.custom_id).length);
+      expect(JSON.stringify(reply)).not.to.include('묶음');
+      if (count)
+        expect(components.find((item) => item.options).options).to.have.length(
+          Math.min(25, count),
+        );
+    });
+  }
+
+  it('jumps directly between numbered pages and preserves page 2 through selection, confirmation and cancellation', async () => {
+    const rows = seedBotMenu(43);
+    await credit(alice);
+    const first = await shopReply(economy, alice);
+    const page2 = first.components
+      .flatMap((row) => row.components)
+      .find((item) => item.label === XP_KO.shopPageButton(2));
+    const second = await economyReply(economy, {
+      customId: page2.custom_id,
+      user: { id: alice },
+    });
+    const menu = second.components
+      .flatMap((row) => row.components)
+      .find((item) => item.options);
+    expect(menu.options).to.have.length(18);
+    expect(menu.options[0].value).to.equal(String(rows[25].id));
+    const selected = await economyReply(economy, {
+      customId: menu.custom_id,
+      values: [String(rows[30].id)],
+      user: { id: alice },
+    });
+    expect(
+      selected.components[0].components[0].options.find(
+        (item) => item.value === String(rows[30].id),
+      ).default,
+    ).to.equal(true);
+    const buy = selected.components
+      .flatMap((row) => row.components)
+      .find((item) => item.label === XP_KO.buyButton);
+    const confirmation = await economyReply(economy, {
+      customId: buy.custom_id,
+      user: { id: alice },
+    });
+    expect(confirmation.content).to.equal(XP_KO.confirmPurchase);
+    const current = confirmation.components
+      .flatMap((row) => row.components)
+      .find((item) => item.label === XP_KO.shopPageButton(2));
+    expect(current).to.include({ disabled: true, style: ButtonStyle.Primary });
+    const cancel = confirmation.components
+      .flatMap((row) => row.components)
+      .find((item) => item.label === XP_KO.cancelButton);
+    const cancelled = await economyReply(economy, {
+      customId: cancel.custom_id,
+      user: { id: alice },
+    });
+    expect(cancelled.components[0].components[0].options).to.have.length(18);
+    const page1 = cancelled.components
+      .flatMap((row) => row.components)
+      .find((item) => item.label === XP_KO.shopPageButton(1));
+    const returned = await economyReply(economy, {
+      customId: page1.custom_id,
+      user: { id: alice },
+    });
+    expect(returned.components[0].components[0].options[0].value).to.equal(
+      String(rows[0].id),
+    );
+    expect(returned.components[0].components[0].options).to.have.length(25);
+    expect(store.profile(guildId, alice).xp).to.equal(10000);
+    expect(roleCalls).to.deep.equal([]);
+  });
+
+  it('keeps large page windows reachable and confirmation/cancel buttons within five-row limits', async () => {
+    const rows = seedBotMenu(126);
+    const first = await shopReply(economy, alice);
+    const page5 = first.components
+      .flatMap((row) => row.components)
+      .find((item) => item.label === XP_KO.shopPageButton(5));
+    const fifth = await economyReply(economy, {
+      customId: page5.custom_id,
+      user: { id: alice },
+    });
+    const page6 = fifth.components
+      .flatMap((row) => row.components)
+      .find((item) => item.label === XP_KO.shopPageButton(6));
+    expect(page6.disabled).to.equal(false);
+    const selected = await shopReply(economy, alice, {
+      productId: String(rows[125].id),
+      confirm: true,
+    });
+    const components = selected.components.flatMap((row) => row.components);
+    expect(selected.components[0].components[0].options).to.have.length(1);
+    expect(
+      components.find((item) => item.label === XP_KO.shopPageButton(6))
+        .disabled,
+    ).to.equal(true);
+    expect(
+      components.filter((item) => item.label?.startsWith('페이지 ')),
+    ).to.have.length(5);
+    expect(
+      components.find((item) => item.label === XP_KO.cancelButton).custom_id,
+    ).to.match(/:p6$/);
+    expect(selected.components.length).to.be.at.most(5);
+    expect(
+      selected.components.every((row) => row.components.length <= 5),
+    ).to.equal(true);
+  });
+
+  it('clamps a stale numbered page to the last remaining page and rejects malformed page selectors', async () => {
+    const rows = seedBotMenu(26);
+    const oldCursor = (await economy.execute('shop.menu', alice)).nextCursor;
+    members.get(alice).roleIds.push(rows[25].role_id);
+    const last = await economy.execute('shop.menu', alice, { after: 'p2' });
+    expect(last).to.include({ pageNumber: 1, pageCount: 1 });
+    expect(last.items).to.have.length(25);
+    expect(
+      (await economy.execute('shop.menu', alice, { after: 'p1000000' })).items,
+    ).to.deep.equal(last.items);
+    for (const after of [oldCursor, `${rows[24].sort_order}.${rows[24].id}`]) {
+      const legacy = await economy.execute('shop.menu', alice, { after });
+      expect(legacy).to.include({ pageNumber: 1, pageCount: 1 });
+      expect(legacy.items).to.deep.equal(last.items);
+    }
+    for (const after of ['p0', 'p-1', 'p1x', 'p1000001', 'p1.2']) {
+      await rejects(
+        economy.execute('shop.menu', alice, { after }),
+        'INVALID_CURSOR',
+      );
+    }
+    await rejects(
+      economy.execute('shop.list', alice, { after: 'p2' }),
+      'INVALID_CURSOR',
+    );
+  });
+
   it('shows only eligible dropdown products while retaining unaffordable options and detailed purchase restrictions', async () => {
     const saved = [];
     for (let index = 0; index < 8; index += 1) {
@@ -2770,7 +2979,9 @@ describe('XP economy transactions and durable recovery', () => {
       '상품 0 · 100xp',
     );
     const next = await economyReply(economy, {
-      customId: display.components[1].components[0].custom_id,
+      customId: display.components
+        .flatMap((row) => row.components)
+        .find((item) => item.label === XP_KO.shopPageButton(2)).custom_id,
       user: { id: alice },
     });
     expect(next.components[0].components[0].options[0].label).to.equal(
@@ -3138,9 +3349,9 @@ describe('XP economy transactions and durable recovery', () => {
         url: `${readXpDashboardUrl()}#/shop`,
       });
     };
-    await click('page', { label: XP_KO.nextButton });
+    await click('page', { label: XP_KO.shopPageButton(2) });
     expect(message.components[0].components[0].options).to.have.length(1);
-    await click('page', { label: XP_KO.firstButton });
+    await click('page', { label: XP_KO.shopPageButton(1) });
     expect(message.components[0].components[0].options).to.have.length(25);
     await click('select', { values: ['1'] });
     await click('buy');
@@ -3164,7 +3375,7 @@ describe('XP economy transactions and durable recovery', () => {
     expect(
       message.components
         .flatMap((row) => row.components)
-        .some((item) => item.label === XP_KO.nextButton),
+        .some((item) => item.label === XP_KO.shopPageButton(2)),
     ).to.equal(false);
   });
 

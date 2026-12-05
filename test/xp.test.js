@@ -433,7 +433,6 @@ describe('XP commands and configuration', () => {
       '경험치추가',
       '경험치제거',
       '경험치추첨',
-      '구매관리',
       '슬롯',
       '돌림판',
       '홀짝',
@@ -453,8 +452,6 @@ describe('XP commands and configuration', () => {
           '인원',
           '대상역할',
           '역할',
-          '주문번호',
-          '처리',
           '선택',
           '시간',
           '최소레벨',
@@ -474,11 +471,7 @@ describe('XP commands and configuration', () => {
 
   it('marks only admin-restricted commands and makes adjustment reasons optional', () => {
     const commands = xpCommands();
-    const administrative = [
-      XP_KO.addCommand,
-      XP_KO.removeCommand,
-      XP_KO.reviewCommand,
-    ];
+    const administrative = [XP_KO.addCommand, XP_KO.removeCommand];
     expect(
       commands
         .filter((command) => command.description.includes('(Admin)'))
@@ -547,9 +540,7 @@ describe('XP commands and configuration', () => {
         }
         expect(value).to.match(/[가-힣]/u);
         expect(
-          ['adjustDescription', 'reviewDescription'].includes(key)
-            ? value.replace('(Admin)', '')
-            : value,
+          key === 'adjustDescription' ? value.replace('(Admin)', '') : value,
         ).not.to.match(/[A-Za-z]/);
       }
     } finally {

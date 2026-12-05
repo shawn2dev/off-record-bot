@@ -126,26 +126,6 @@ export function economyCommands() {
           '기본값은 켜짐입니다. 끄면 조건에 맞는 전체 서버원 중 추첨합니다.',
         ),
     );
-  const review = command(XP_KO.reviewCommand, XP_KO.reviewDescription)
-    .addIntegerOption((option) =>
-      option
-        .setName(XP_KO.orderOption)
-        .setDescription(XP_KO.orderDescription)
-        .setMinValue(1)
-        .setRequired(true),
-    )
-    .addStringOption((option) =>
-      option
-        .setName(XP_KO.actionOption)
-        .setDescription(XP_KO.actionDescription)
-        .setRequired(true)
-        .addChoices(
-          ...Object.entries(XP_KO.reviewActions).map(([value, name]) => ({
-            value,
-            name,
-          })),
-        ),
-    );
   const games = XP_GAMES.map((game) => {
     const result = command(
       XP_KO.games[game].command,
@@ -171,16 +151,9 @@ export function economyCommands() {
       );
     return result;
   });
-  return [
-    dashboard,
-    shop,
-    orders,
-    gift,
-    ...adjusts,
-    raffle,
-    review,
-    ...games,
-  ].map((value) => value.toJSON());
+  return [dashboard, shop, orders, gift, ...adjusts, raffle, ...games].map(
+    (value) => value.toJSON(),
+  );
 }
 
 export function isEconomyCommand(name) {
@@ -192,7 +165,6 @@ export function isEconomyCommand(name) {
     XP_KO.addCommand,
     XP_KO.removeCommand,
     XP_KO.raffleCommand,
-    XP_KO.reviewCommand,
     ...XP_GAMES.map((game) => XP_KO.games[game].command),
   ].includes(name);
 }
@@ -208,7 +180,10 @@ export async function shopReply(
     expires = Math.floor(Date.now() / 1000) + 600,
   } = {},
 ) {
-  const page = await economy.execute('shop.menu', userId, { after });
+  const page = await economy.execute('shop.menu', userId, {
+    after,
+    selectedProductId: productId,
+  });
   const items = page.items;
   let selected = productId ? items.find((item) => item.id === productId) : null;
   if (productId && !selected)
@@ -234,7 +209,9 @@ export async function shopReply(
       new ActionRowBuilder()
         .addComponents(
           new StringSelectMenuBuilder()
-            .setCustomId(componentId('select', userId, expires, after ?? '-'))
+            .setCustomId(
+              componentId('select', userId, expires, `p${page.pageNumber}`),
+            )
             .setPlaceholder(XP_KO.shopPlaceholder)
             .addOptions(
               items.map((item) => {
@@ -308,6 +285,14 @@ export async function shopReply(
             selected.roleUnavailable ||
             page.profile.xp < selected.priceXp,
         ),
+        ...(confirm
+          ? [
+              button(
+                componentId('page', userId, expires, `p${page.pageNumber}`),
+                XP_KO.cancelButton,
+              ),
+            ]
+          : []),
       ),
     );
   } else
@@ -316,21 +301,27 @@ export async function shopReply(
       value: XP_KO.xpValue(page.profile.xp),
     });
   const navigation = [];
-  if (page.nextCursor)
-    navigation.push(
-      button(
-        componentId('page', userId, expires, page.nextCursor),
-        XP_KO.nextButton,
-      ),
+  if (page.pageCount > 1) {
+    const first = Math.min(
+      Math.max(1, page.pageNumber - 2),
+      Math.max(1, page.pageCount - 4),
     );
-  if (after)
-    navigation.push(
-      button(componentId('page', userId, expires), XP_KO.firstButton),
-    );
-  if (confirm)
-    navigation.push(
-      button(componentId('page', userId, expires), XP_KO.cancelButton),
-    );
+    for (
+      let number = first;
+      number <= Math.min(first + 4, page.pageCount);
+      number += 1
+    ) {
+      const current = number === page.pageNumber;
+      navigation.push(
+        button(
+          componentId('page', userId, expires, `p${number}`),
+          XP_KO.shopPageButton(number),
+          current ? ButtonStyle.Primary : ButtonStyle.Secondary,
+          current,
+        ),
+      );
+    }
+  }
   if (navigation.length) components.push(row(...navigation));
   components.push(row(dashboardButton(true)));
   return payload(confirm ? XP_KO.confirmPurchase : '', components, [
@@ -483,18 +474,6 @@ export async function economyReply(economy, interaction) {
         : `추첨을 시작했습니다. ${result.payout_xp} xp를 획득할 1명을 추첨합니다.\nhttps://discord.com/channels/${economy.guildId}/${result.channel_id}/${result.message_id}`,
     );
   }
-  if (name === XP_KO.reviewCommand)
-    return payload(
-      XP_KO.orderResult(
-        (
-          await economy.execute('order.review', userId, {
-            id: options.getInteger(XP_KO.orderOption),
-            action: options.getString(XP_KO.actionOption),
-            key,
-          })
-        ).order,
-      ),
-    );
   const game = XP_GAMES.find((value) => XP_KO.games[value].command === name);
   if (game)
     return payload(

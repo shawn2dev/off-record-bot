@@ -236,7 +236,12 @@ The bot-only `shop.menu` read orders all eligible products by current Discord
 role hierarchy (highest first, lower snowflake first for position ties), then
 paginates 25 choices. Role-based cursors keep pages navigable when an earlier
 product becomes owned or pending; existing sort-order cursors are accepted for
-old bot components. Empty/closed menus show an explicit explanation.
+old bot components. New menus use **페이지 1**, **페이지 2**, etc. buttons with the
+current page highlighted and disabled. Up to five numbered buttons appear in a
+moving window for larger catalogs, keeping Discord row/component limits valid.
+Selection, purchase confirmation and cancellation preserve the selected page.
+If filtering removes the last page, stale numbered buttons open the last
+remaining page. Empty/closed menus show an explicit explanation.
 The web/API `shop.list` keeps the configured category-local product order and
 its existing purchase-state display. Detailed bot embeds and final purchase
 confirmation remain unchanged. Web and bot purchases use
@@ -410,7 +415,7 @@ npm run xp:start
 
 Commands: `/랭크 [대상]`, `/순위`, `/통계 [기간] [대상]`, `/출석`,
 `/대시보드`, `/상점`, `/내구매`, `/경험치선물`, `/경험치추가`, `/경험치제거`,
-`/경험치추첨`, `/구매관리`, `/슬롯`, `/돌림판`, `/홀짝`,
+`/경험치추첨`, `/슬롯`, `/돌림판`, `/홀짝`,
 `/주사위`. Administrative commands require their current application
 capabilities. Stats accepts 1-30 Korean calendar days including today; its
 default is 7 days for the server. `/상점` opens an ephemeral message visible only
@@ -428,7 +433,7 @@ the browser without creating another Discord interaction. Both use the same
 validated `XP_DASHBOARD_URL` as dashboard login, defaulting to the production
 AEM dashboard when unset. Website login and page permissions still apply.
 
-`/경험치추가`, `/경험치제거` and `/구매관리` include `(Admin)` in their
+`/경험치추가` and `/경험치제거` include `(Admin)` in their
 descriptions; authorization still uses the configured application capabilities,
 not Discord's Administrator permission. Adjustment commands require a target
 and experience amount but accept an optional reason. If omitted, the audit
@@ -437,13 +442,18 @@ validation. Dashboard adjustment reasons remain required. `/경험치추첨` is 
 admin-only; only disabling the initiator's experience deduction requires raffle
 administrator access.
 
+Purchase review (delivery retry, completion and experience return) remains
+available through the dashboard only; `/내구매` still shows members their own
+purchase history.
+
 Command names, descriptions, options and visible responses are Korean for every
 client locale, with the requested `(Admin)` marker on restricted command
 descriptions. Display text is maintained in `src/xp-locale-ko.js`; identifiers,
 operational logs and test descriptions remain English. New Off Record bot and
 dashboard features must follow the language rules in [AGENTS.md](AGENTS.md).
-Run `npm run xp:register` to replace previously registered English guild commands
-with the Korean command list for this application and guild.
+Run `npm run xp:register` after deployment to replace guild commands with the
+current Korean command list for this application, removing retired commands
+such as `/구매관리`.
 
 ### Dashboard API and Discord Login
 
