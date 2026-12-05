@@ -7,6 +7,7 @@ import { XpApiGate, XpApiLimits, xpRequestIp } from './xp-api-limits.js';
 import {
   canManageXpSettings,
   XP_OWNER_ID,
+  XP_OWNER_PERMISSIONS,
   XP_PERMISSIONS,
 } from './xp-settings.js';
 import { readXpApiConfig } from './xp-api-config.js';
@@ -156,7 +157,7 @@ function permissionsFor(userId, roleIds, access) {
   if (userId === XP_OWNER_ID) return [...XP_PERMISSIONS];
   return XP_PERMISSIONS.filter(
     (permission) =>
-      permission !== 'access.manage' &&
+      !XP_OWNER_PERMISSIONS.includes(permission) &&
       roleIds.some(
         (id) =>
           Object.hasOwn(access.adminRoles, id) &&
@@ -507,7 +508,11 @@ export class XpApi {
   ) {
     const { guildId } = this.config;
     const requirePermission = (permission) => {
-      if (actor.userId !== XP_OWNER_ID && !permissions.includes(permission)) {
+      if (
+        actor.userId !== XP_OWNER_ID &&
+        (XP_OWNER_PERMISSIONS.includes(permission) ||
+          !permissions.includes(permission))
+      ) {
         throw new XpApiError('FORBIDDEN', 403);
       }
     };

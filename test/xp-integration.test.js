@@ -573,6 +573,44 @@ describe('Dashboard and bot shared-service integration', () => {
     );
   });
 
+  it('rejects owner-policy access even when a stored access record has forged owner-only grants', async () => {
+    members.get(USER).roleIds = [ADMIN_ROLE];
+    store.database
+      .prepare(
+        'INSERT INTO xp_settings (guild_id, section, version, value_json, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        GUILD,
+        'access',
+        1,
+        JSON.stringify({
+          adminRoles: {
+            [ADMIN_ROLE]: ['access.manage', 'rolepolicy.manage', 'shop.manage'],
+          },
+        }),
+        now,
+        XP_OWNER_ID,
+      );
+    await issue(USER);
+    const permissions = (await call(USER, '/api/me')).permissions;
+    expect(permissions).to.include('shop.manage');
+    expect(permissions).not.to.include('access.manage');
+    expect(permissions).not.to.include('rolepolicy.manage');
+    await call(USER, '/api/owner/role-policy', null, 403);
+    await call(USER, '/api/settings/rolepolicy', null, 403);
+    await call(
+      USER,
+      '/api/settings/rolepolicy',
+      {
+        version: 0,
+        patch: { blockedPermissions: [] },
+      },
+      403,
+      'PUT',
+    );
+    expect(store.settings(GUILD, 'rolepolicy').version).to.equal(0);
+  });
+
   it('uses current role ownership for API purchase completion and allows a new keyed purchase after role loss', async () => {
     await economy.execute('xp.adjust', XP_OWNER_ID, {
       userId: USER,
