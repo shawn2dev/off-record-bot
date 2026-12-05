@@ -404,6 +404,107 @@ describe('Dashboard and bot shared-service integration', () => {
     expect(store.profile(GUILD, USER).xp).to.equal(25);
   });
 
+  it('round-trips editable shop copy and categories and validates category-aware listing, saves and drops through the API', async () => {
+    const categories = [
+      { id: 'default', name: '첫 카테고리' },
+      { id: 'special', name: '특별한 역할' },
+    ];
+    const settings = {
+      version: 0,
+      patch: { intro: '상점 안내 변경', categories },
+    };
+    await call(USER, '/api/settings/shop', settings, 403, 'PUT');
+    await call(XP_OWNER_ID, '/api/settings/shop', settings, 200, 'PUT');
+    const editable = {
+      title: '카테고리 상품',
+      description: '상품 설명',
+      roleId: PRODUCT_ROLE,
+      priceXp: 100,
+      enabled: true,
+      sortOrder: 0,
+      categoryId: 'default',
+    };
+    await call(
+      XP_OWNER_ID,
+      '/api/products',
+      {
+        product: { ...editable, categoryId: '' },
+        version: 0,
+        key: randomUUID(),
+      },
+      400,
+    );
+    await call(
+      XP_OWNER_ID,
+      '/api/products',
+      {
+        product: { ...editable, categoryId: 'missing' },
+        version: 0,
+        key: randomUUID(),
+      },
+      400,
+    );
+    const created = (
+      await call(XP_OWNER_ID, '/api/products', {
+        product: editable,
+        version: 0,
+        key: randomUUID(),
+      })
+    ).product;
+    const listing = await call(USER, '/api/shop');
+    expect(listing.intro).to.equal(settings.patch.intro);
+    expect(listing.categories).to.deep.equal(categories);
+    expect(listing.items[0]).to.include({
+      categoryId: 'default',
+      categoryName: categories[0].name,
+    });
+    expect(
+      (await call(USER, '/api/shop?categoryId=special')).items,
+    ).to.deep.equal([]);
+    await call(USER, '/api/shop?categoryId=missing', null, 400);
+    await call(
+      USER,
+      '/api/shop?categoryId=default&categoryId=special',
+      null,
+      400,
+    );
+    await call(USER, '/api/shop?manage=true&categoryId=default', null, 403);
+    const drop = {
+      items: [
+        { id: created.id, version: created.version, categoryId: 'special' },
+      ],
+      key: 'category-drop-api',
+    };
+    await call(USER, '/api/products/reorder', drop, 403);
+    const moved = await call(XP_OWNER_ID, '/api/products/reorder', drop);
+    expect(moved.items[0]).to.include({
+      categoryId: 'special',
+      version: created.version + 1,
+    });
+    expect(
+      await call(XP_OWNER_ID, '/api/products/reorder', drop),
+    ).to.deep.equal(moved);
+    const filtered = await call(USER, '/api/shop?categoryId=special');
+    expect(filtered.items[0]).to.include({
+      categoryId: 'special',
+      categoryName: categories[1].name,
+    });
+    const update = {
+      product: { ...editable, categoryId: 'default', sortOrder: 3 },
+      version: moved.items[0].version,
+      key: randomUUID(),
+    };
+    await call(XP_OWNER_ID, `/api/products/${created.id}`, update, 200, 'PUT');
+    expect(
+      (await call(USER, '/api/shop?categoryId=default')).items[0],
+    ).to.include({
+      categoryId: 'default',
+      sortOrder: 3,
+    });
+    expect(roleCalls).to.equal(0);
+    expect(store.profile(GUILD, USER).xp).to.equal(0);
+  });
+
   it('uses current role ownership for API purchase completion and allows a new keyed purchase after role loss', async () => {
     await economy.execute('xp.adjust', XP_OWNER_ID, {
       userId: USER,
@@ -422,6 +523,7 @@ describe('Dashboard and bot shared-service integration', () => {
         priceXp: 100,
         enabled: true,
         sortOrder: 0,
+        categoryId: 'default',
       },
     });
     const first = {
@@ -480,6 +582,7 @@ describe('Dashboard and bot shared-service integration', () => {
         priceXp: 100,
         enabled: true,
         sortOrder: 0,
+        categoryId: 'default',
       },
     });
     const purchase = {
@@ -644,6 +747,7 @@ describe('Dashboard and bot shared-service integration', () => {
           priceXp: 100,
           enabled: true,
           sortOrder: 0,
+          categoryId: 'default',
         },
         key: `create-${roleId}`,
       });
@@ -701,6 +805,7 @@ describe('Dashboard and bot shared-service integration', () => {
       priceXp: 100,
       enabled: false,
       sortOrder: 0,
+      categoryId: 'default',
     };
     const saved = await call(XP_OWNER_ID, '/api/products', {
       version: 0,
@@ -763,6 +868,7 @@ describe('Dashboard and bot shared-service integration', () => {
         priceXp: 1,
         enabled: true,
         sortOrder: 0,
+        categoryId: 'default',
       },
     });
     const blocked = await call(
@@ -838,6 +944,7 @@ describe('Dashboard and bot shared-service integration', () => {
       priceXp: 100,
       enabled: true,
       sortOrder: 0,
+      categoryId: 'default',
     };
     const created = (
       await call(XP_OWNER_ID, '/api/products', {
@@ -1031,6 +1138,7 @@ describe('Dashboard and bot shared-service integration', () => {
           priceXp: 100,
           enabled: true,
           sortOrder: 0,
+          categoryId: 'default',
         },
       },
       400,

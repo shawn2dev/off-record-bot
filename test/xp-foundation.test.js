@@ -686,6 +686,64 @@ describe('Attendance counters and ranking interactions', () => {
 });
 
 describe('XP schema upgrades and persistence', () => {
+  it('upgrades v6 products into the first category once and rolls back a late settings migration failure', () => {
+    const store = new XpStore(':memory:');
+    try {
+      store.activate('guild', 'user', 0, 1);
+      store.message('guild', 'user', 'before-category', 1);
+      const profile = store.profile('guild', 'user');
+      store.database.exec(`
+        DROP INDEX xp_products_category;
+        ALTER TABLE xp_products DROP COLUMN category_id;
+        PRAGMA user_version = 6;
+        INSERT INTO xp_products (guild_id, version, title, description, role_id, price_xp, enabled, sort_order, updated_at)
+          VALUES ('guild', 3, '상품', '설명', 'role', 100, 0, 7, 1),
+                 ('other', 2, '다른 상품', '', 'role', 50, 1, 0, 1);
+        INSERT INTO xp_settings (guild_id, section, version, value_json, updated_at, updated_by)
+          VALUES ('guild', 'shop', 3, '{"enabled":false}', 5, 'owner');
+        CREATE TRIGGER reject_category_migration BEFORE UPDATE ON xp_settings
+          BEGIN SELECT RAISE(ABORT, 'migration failure'); END;
+      `);
+      const products = store.database
+        .prepare('SELECT * FROM xp_products ORDER BY id')
+        .all();
+      expect(() => migrateXpDatabase(store.database)).to.throw(
+        'migration failure',
+      );
+      expect(
+        store.database.prepare('PRAGMA user_version').get().user_version,
+      ).to.equal(6);
+      expect(
+        store.database.prepare('SELECT * FROM xp_products ORDER BY id').all(),
+      ).to.deep.equal(products);
+      store.database.exec('DROP TRIGGER reject_category_migration');
+      migrateXpDatabase(store.database);
+      const settings = store.settings('guild', 'shop');
+      expect(settings.version).to.equal(4);
+      expect(settings.value.enabled).to.equal(false);
+      expect(settings.value.categories[0].id).to.equal('default');
+      expect(settings.value.categories[0].name).to.equal('열람권');
+      expect(settings.value.intro).to.be.a('string');
+      const saved = store.database
+        .prepare('SELECT * FROM xp_products ORDER BY id')
+        .all();
+      expect(
+        saved.map(({ category_id, ...item }) => {
+          expect(category_id).to.equal(settings.value.categories[0].id);
+          return item;
+        }),
+      ).to.deep.equal(products);
+      migrateXpDatabase(store.database);
+      expect(store.settings('guild', 'shop')).to.deep.equal(settings);
+      expect(store.profile('guild', 'user')).to.deep.equal(profile);
+      expect(
+        store.database.prepare('PRAGMA integrity_check').get().integrity_check,
+      ).to.equal('ok');
+    } finally {
+      store.close();
+    }
+  });
+
   it('rolls back a migration with unsafe or fractional legacy balances', () => {
     for (const balance of ['9007199254740992', '1.5']) {
       const database = new DatabaseSync(':memory:');

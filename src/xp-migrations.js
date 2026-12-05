@@ -1,4 +1,6 @@
-const SCHEMA_VERSION = 6;
+import { defaultXpSettings } from './xp-settings.js';
+
+const SCHEMA_VERSION = 7;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -284,6 +286,29 @@ export function migrateXpDatabase(database) {
           error_code TEXT
         );
       `);
+    }
+    if (version < 7) {
+      database.exec(`
+        ALTER TABLE xp_products ADD COLUMN category_id TEXT NOT NULL DEFAULT 'default'
+          CHECK (length(category_id) BETWEEN 1 AND 80);
+        CREATE INDEX xp_products_category ON xp_products (guild_id, category_id, sort_order, id);
+      `);
+      const update = database.prepare(
+        "UPDATE xp_settings SET value_json = ?, version = version + 1 WHERE guild_id = ? AND section = 'shop'",
+      );
+      for (const row of database
+        .prepare(
+          "SELECT guild_id, value_json FROM xp_settings WHERE section = 'shop'",
+        )
+        .all()) {
+        update.run(
+          JSON.stringify({
+            ...defaultXpSettings('shop'),
+            ...JSON.parse(row.value_json),
+          }),
+          row.guild_id,
+        );
+      }
     }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {

@@ -129,6 +129,7 @@ describe('XP economy transactions and durable recovery', () => {
         priceXp: 100,
         enabled: true,
         sortOrder: 0,
+        categoryId: 'default',
         ...patch,
       },
       ...extra,
@@ -155,6 +156,230 @@ describe('XP economy transactions and durable recovery', () => {
   };
   const orderingSnapshot = (rows) =>
     rows.map((row) => ({ id: String(row.id), version: row.version }));
+
+  it('persists shop copy and categories with permission, version and immutable category identity checks', async () => {
+    const categories = [
+      { id: 'default', name: '첫 카테고리' },
+      { id: 'special', name: '특별한 역할' },
+    ];
+    const input = {
+      section: 'shop',
+      version: 0,
+      patch: { intro: '새로운 안내\n경험치 상점', categories },
+    };
+    await rejects(
+      economy.execute('settings.update', alice, input),
+      'FORBIDDEN',
+    );
+    const saved = await economy.execute('settings.update', owner, input);
+    expect(saved.value).to.include({ intro: input.patch.intro, enabled: true });
+    const page = await economy.execute('shop.list', alice);
+    expect(page.intro).to.equal(input.patch.intro);
+    expect(page.categories).to.deep.equal(categories);
+    await rejects(
+      economy.execute('settings.update', owner, input),
+      'SETTINGS_CONFLICT',
+    );
+    for (const patch of [
+      { intro: 0 },
+      { intro: '가'.repeat(4097) },
+      { categories: [] },
+      { categories: [categories[1]] },
+      { categories: [categories[0], categories[0]] },
+      {
+        categories: [categories[0], { ...categories[1], name: '첫 카테고리 ' }],
+      },
+      { categories: [categories[0], { ...categories[1], name: '' }] },
+      { categories: [categories[0], { ...categories[1], id: 'invalid.id' }] },
+    ]) {
+      await rejects(
+        economy.execute('settings.update', owner, {
+          section: 'shop',
+          version: 1,
+          patch,
+        }),
+        'INVALID_SETTINGS',
+      );
+    }
+    expect(store.settings(guildId, 'shop')).to.deep.equal(saved);
+    await economy.execute('settings.update', owner, {
+      section: 'shop',
+      version: 1,
+      patch: {
+        categories: categories.map((item) => ({
+          ...item,
+          name: `${item.name} 편집`,
+        })),
+      },
+    });
+    expect(
+      (await economy.execute('shop.list', alice)).categories[0].name,
+    ).to.equal('첫 카테고리 편집');
+  });
+
+  it('requires a saved guild category for every new or edited product and preserves its role reservation', async () => {
+    await rejects(product({ categoryId: undefined }), 'INVALID_PRODUCT');
+    await rejects(product({ categoryId: '' }), 'INVALID_PRODUCT');
+    await rejects(product({ categoryId: 'missing' }), 'INVALID_CATEGORY');
+    await economy.execute('settings.update', owner, {
+      section: 'shop',
+      version: 0,
+      patch: {
+        categories: [
+          ...defaultXpSettings('shop').categories,
+          { id: 'special', name: '특별한 역할' },
+        ],
+      },
+    });
+    const saved = await product({ categoryId: 'special' });
+    expect(saved.product.categoryId).to.equal('special');
+    const page = await economy.execute('shop.list', alice, {
+      categoryId: 'special',
+    });
+    expect(page.items[0]).to.include({
+      categoryId: 'special',
+      categoryName: '특별한 역할',
+    });
+    expect(
+      (await economy.execute('shop.list', alice, { categoryId: 'default' }))
+        .items,
+    ).to.deep.equal([]);
+    await rejects(
+      economy.execute('shop.list', alice, { categoryId: 'missing' }),
+      'INVALID_CATEGORY',
+    );
+    await rejects(product({ categoryId: 'default' }), 'DUPLICATE_ROLE');
+    const edited = await product(
+      { categoryId: 'default' },
+      { id: saved.product.id, version: saved.product.version },
+    );
+    expect(edited.product.categoryId).to.equal('default');
+    expect(
+      (await economy.execute('shop.list', alice)).items[0].categoryName,
+    ).to.equal(defaultXpSettings('shop').categories[0].name);
+  });
+
+  it('atomically moves products between categories with ordering and rolls back invalid moves before any changes', async () => {
+    const rows = seedOrdering();
+    await economy.execute('settings.update', owner, {
+      section: 'shop',
+      version: 0,
+      patch: {
+        categories: [
+          ...defaultXpSettings('shop').categories,
+          { id: 'special', name: '특별한 역할' },
+        ],
+      },
+    });
+    const items = orderingSnapshot(rows).map((item, index) => ({
+      ...item,
+      categoryId: index ? 'default' : 'special',
+    }));
+    const invalid = items.map((item, index) =>
+      index === 2 ? { ...item, categoryId: 'missing' } : item,
+    );
+    await rejects(
+      economy.execute('products.reorder', owner, {
+        items: invalid,
+        key: 'invalid-category',
+      }),
+      'INVALID_CATEGORY',
+    );
+    expect(
+      store.database
+        .prepare('SELECT * FROM xp_products ORDER BY sort_order,id')
+        .all(),
+    ).to.deep.equal(rows);
+    const input = { items, key: 'move-category' };
+    const result = await economy.execute('products.reorder', owner, input);
+    expect(result.items[0]).to.include({
+      categoryId: 'special',
+      version: 2,
+      sortOrder: 0,
+    });
+    expect(
+      await economy.execute('products.reorder', owner, input),
+    ).to.deep.equal(result);
+    await rejects(
+      economy.execute('products.reorder', owner, {
+        ...input,
+        key: 'stale-category',
+      }),
+      'PRODUCT_CONFLICT',
+    );
+    const listing = await economy.execute('shop.list', owner, {
+      manage: true,
+      categoryId: 'special',
+    });
+    expect(listing.items.map((item) => item.id)).to.deep.equal([
+      String(rows[0].id),
+    ]);
+    expect(listing.items[0]).to.include({
+      roleId,
+      priceXp: 100,
+      roleLocked: true,
+    });
+    expect(roleCalls).to.deep.equal([]);
+    expect(store.profile(guildId, alice).xp).to.equal(0);
+  });
+
+  it('paginates category filters independently without losing matching products beyond the first full-shop page', async () => {
+    await economy.execute('settings.update', owner, {
+      section: 'shop',
+      version: 0,
+      patch: {
+        categories: [
+          ...defaultXpSettings('shop').categories,
+          { id: 'special', name: '특별한 역할' },
+        ],
+      },
+    });
+    const insert = store.database.prepare(
+      'INSERT INTO xp_products (guild_id, version, title, description, role_id, price_xp, enabled, sort_order, category_id, updated_at) VALUES (?, 1, ?, ?, ?, 100, 0, ?, ?, ?)',
+    );
+    for (let index = 0; index < 100; index += 1) {
+      insert.run(
+        guildId,
+        `상품 ${index}`,
+        '',
+        roleId,
+        index,
+        index < 25 ? 'default' : 'special',
+        now,
+      );
+    }
+    const first = await economy.execute('shop.list', owner, {
+      manage: true,
+      categoryId: 'special',
+    });
+    const second = await economy.execute('shop.list', owner, {
+      manage: true,
+      categoryId: 'special',
+      after: first.nextCursor,
+    });
+    expect(first.items).to.have.length(50);
+    expect(second.items).to.have.length(25);
+    expect(second.nextCursor).to.equal(null);
+    expect(
+      new Set([...first.items, ...second.items].map((item) => item.id)).size,
+    ).to.equal(75);
+    expect(
+      [...first.items, ...second.items].every(
+        (item) => item.categoryId === 'special',
+      ),
+    ).to.equal(true);
+    expect(
+      (await economy.execute('shop.list', alice, { categoryId: 'special' }))
+        .items,
+    ).to.deep.equal([]);
+    await rejects(
+      economy.execute('shop.list', alice, {
+        manage: true,
+        categoryId: 'special',
+      }),
+      'FORBIDDEN',
+    );
+  });
 
   it('atomically reorders all guild products without changing roles, prices, locks or XP and safely replays', async () => {
     const rows = seedOrdering();
@@ -1259,6 +1484,7 @@ describe('XP economy transactions and durable recovery', () => {
           priceXp: saved.priceXp,
           enabled: false,
           sortOrder: saved.sortOrder,
+          categoryId: saved.categoryId,
         },
       });
       expect(result.product.roleId).to.equal(roleId);
@@ -1900,6 +2126,7 @@ describe('XP economy transactions and durable recovery', () => {
           priceXp: 1,
           enabled: true,
           sortOrder: 0,
+          categoryId: 'default',
         },
       }),
       'FORBIDDEN',
@@ -2945,6 +3172,7 @@ describe('Exact integer-milli game mathematics and persistence', () => {
           priceXp: 10,
           enabled: true,
           sortOrder: 0,
+          categoryId: 'default',
         },
       });
       await economy.execute('purchase', alice, {

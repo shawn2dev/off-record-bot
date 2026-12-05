@@ -5,6 +5,9 @@ const memberName = (member) =>
   escapeMarkdown(member.displayName ?? XP_KO.departedMember);
 
 export const XP_KO = Object.freeze({
+  defaultShopCategory: '열람권',
+  shopHelp:
+    '활동으로 모은 경험치로 나만의 영구 역할을 만나 보세요. 경험치를 사용하면 레벨도 내려갈 수 있어요.',
   departedMember: '탈퇴한 사용자',
   rankCommand: '랭크',
   rankDescription: '경험치, 레벨, 순위와 누적 활동을 확인합니다.',

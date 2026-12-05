@@ -1,5 +1,6 @@
 import { XpError } from './xp-errors.js';
 import { XP_SETTINGS } from './xp.js';
+import { XP_KO } from './xp-locale-ko.js';
 import {
   defaultGameSettings,
   validateGameSettings,
@@ -36,7 +37,11 @@ const defaults = {
     feeEnabled: true,
     feePercent: 15,
   },
-  shop: { enabled: true },
+  shop: {
+    enabled: true,
+    intro: XP_KO.shopHelp,
+    categories: [{ id: 'default', name: XP_KO.defaultShopCategory }],
+  },
   games: Object.fromEntries(
     XP_GAMES.map((game) => [game, defaultGameSettings(game)]),
   ),
@@ -88,8 +93,38 @@ export function validateXpSettings(section, patch, current) {
         1e-8)
   )
     throw new XpError('INVALID_SETTINGS');
-  if (section === 'shop' && typeof value.enabled !== 'boolean')
-    throw new XpError('INVALID_SETTINGS');
+  if (section === 'shop') {
+    if (
+      typeof value.enabled !== 'boolean' ||
+      typeof value.intro !== 'string' ||
+      value.intro.length > 4096 ||
+      !Array.isArray(value.categories) ||
+      value.categories.length < 1 ||
+      value.categories.length > 100 ||
+      value.categories.some(
+        (category) =>
+          !isObject(category) ||
+          Object.keys(category).some((key) => !['id', 'name'].includes(key)) ||
+          typeof category.id !== 'string' ||
+          !/^[A-Za-z0-9_-]{1,80}$/.test(category.id) ||
+          typeof category.name !== 'string' ||
+          !category.name.trim() ||
+          category.name.length > 100,
+      ) ||
+      new Set(value.categories.map((category) => category.id)).size !==
+        value.categories.length ||
+      new Set(value.categories.map((category) => category.name.trim())).size !==
+        value.categories.length ||
+      current.categories.some(
+        (category) => !value.categories.some((next) => next.id === category.id),
+      )
+    )
+      throw new XpError('INVALID_SETTINGS');
+    value.categories = value.categories.map((category) => ({
+      id: category.id,
+      name: category.name.trim(),
+    }));
+  }
   if (
     section === 'nickname' &&
     (typeof value.enabled !== 'boolean' ||

@@ -249,11 +249,27 @@ their existing role remains editable, but two products cannot be active for it.
 from all guild products rather than only the visible shop page.
 Product cards show role names, not IDs or versions. Dashboard drag-and-drop
 ordering saves immediately through `POST /api/products/reorder` with the full
-guild product ID/version snapshot, including disabled products. The transaction
+guild product ID/version/category snapshot, including disabled products. The transaction
 rejects missing, added or stale products before updating anything, normalizes
 sort positions, increments changed product versions and records one audit entry.
 An idempotency key makes retries safe. Sorting does not change product roles,
-prices, purchase snapshots or XP balances.
+prices, purchase snapshots or XP balances. Dropping into another category
+changes membership in that same audited/idempotent transaction. Legacy ordering
+requests without category IDs retain each product's current category.
+
+Schema v7 adds a required product category ID and backfills existing products to
+the editable first/default category **열람권**. Shop settings include an editable plain-text
+`intro` (up to 4,096 characters) and `categories` (`{id,name}` records). Names
+are unique and 1–100 characters, and 1–100 categories may be configured.
+Existing category IDs are retained when editing; category deletion is not
+implemented. Settings updates use the existing `shop.manage` permission,
+optimistic version checks and audit transaction. Product saves and moves
+independently verify category membership inside their write transaction.
+`GET /api/shop` includes `intro`, all configured `categories`, and category
+IDs/names on products. Its optional `categoryId` filter is guild-scoped and
+applied before cursor pagination. New dashboard products default to the highest
+existing sort order plus one (zero when empty), not a fixed zero.
+Back up the database before migration; schema-v6 code cannot open a v7 database.
 Role delivery is attempted immediately after the charge commits, with bounded
 transient retries and explicit review for ambiguous outcomes. There is no
 one-second delivery guarantee and no blind refund. Administrators can retry,

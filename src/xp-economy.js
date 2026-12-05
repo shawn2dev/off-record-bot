@@ -66,6 +66,7 @@ const productShape = (row) => ({
   priceXp: row.price_xp,
   enabled: Boolean(row.enabled),
   sortOrder: row.sort_order,
+  categoryId: row.category_id,
   roleLocked: Boolean(row.role_locked),
 });
 const orderShape = (row) => ({
@@ -295,6 +296,13 @@ export class XpEconomy {
 
   async shop(actor, input) {
     if (input.manage) this.allowed(actor, 'shop.manage');
+    const settings = this.store.settings(this.guildId, 'shop').value;
+    const categoryId = input.categoryId ?? null;
+    if (
+      categoryId !== null &&
+      !settings.categories.some((category) => category.id === categoryId)
+    )
+      fail('INVALID_CATEGORY');
     let afterSort = -1000001;
     let afterId = 0;
     if (input.after) {
@@ -313,6 +321,7 @@ export class XpEconomy {
       .prepare(
         `SELECT * FROM xp_products WHERE guild_id = ?
       AND (? = 1 OR enabled = 1) AND (? IS NULL OR id = ?)
+      AND (? IS NULL OR category_id = ?)
       AND (sort_order > ? OR (sort_order = ? AND id > ?))
       ORDER BY sort_order, id LIMIT 50`,
       )
@@ -321,6 +330,8 @@ export class XpEconomy {
         Number(Boolean(input.manage)),
         productId,
         productId,
+        categoryId,
+        categoryId,
         afterSort,
         afterSort,
         afterId,
@@ -329,6 +340,7 @@ export class XpEconomy {
     this.assertAvailable();
     const roleNames = new Map(roles.map((role) => [role.id, role.name]));
     const items = rows.map((row) => {
+      this.assertCategory(row.category_id);
       const owned = actor.roleIds.includes(row.role_id);
       const pending = this.db
         .prepare(
@@ -337,6 +349,9 @@ export class XpEconomy {
         .get(this.guildId, actor.userId, row.role_id);
       return {
         ...productShape(row),
+        categoryName: settings.categories.find(
+          (category) => category.id === row.category_id,
+        )?.name,
         roleName: roleNames.get(row.role_id) ?? null,
         purchased: owned,
         owned,
@@ -353,7 +368,9 @@ export class XpEconomy {
           ? `${rows.at(-1).sort_order}.${rows.at(-1).id}`
           : null,
       profile: this.store.profile(this.guildId, actor.userId),
-      enabled: this.store.settings(this.guildId, 'shop').value.enabled,
+      enabled: settings.enabled,
+      intro: settings.intro,
+      categories: settings.categories,
     };
   }
 
@@ -412,6 +429,7 @@ export class XpEconomy {
             'priceXp',
             'enabled',
             'sortOrder',
+            'categoryId',
           ].includes(key),
       ) ||
       typeof product.title !== 'string' ||
@@ -423,6 +441,8 @@ export class XpEconomy {
       !integer(product.priceXp, 1, 1000000000) ||
       typeof product.enabled !== 'boolean' ||
       !integer(product.sortOrder, -1000000, 1000000) ||
+      typeof product.categoryId !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,80}$/.test(product.categoryId) ||
       !integer(input.version, 0)
     )
       fail('INVALID_PRODUCT');
@@ -431,6 +451,7 @@ export class XpEconomy {
     actor = await this.trusted(actor.userId);
     const save = () => {
       this.allowed(actor, 'shop.manage');
+      this.assertCategory(product.categoryId);
       const previous = id
         ? this.db
             .prepare('SELECT * FROM xp_products WHERE guild_id = ? AND id = ?')
@@ -457,7 +478,7 @@ export class XpEconomy {
       if (id) {
         this.db
           .prepare(
-            'UPDATE xp_products SET version = ?, title = ?, description = ?, role_id = ?, price_xp = ?, enabled = ?, sort_order = ?, updated_at = ? WHERE id = ? AND guild_id = ?',
+            'UPDATE xp_products SET version = ?, title = ?, description = ?, role_id = ?, price_xp = ?, enabled = ?, sort_order = ?, category_id = ?, updated_at = ? WHERE id = ? AND guild_id = ?',
           )
           .run(
             version,
@@ -467,6 +488,7 @@ export class XpEconomy {
             product.priceXp,
             Number(product.enabled),
             product.sortOrder,
+            product.categoryId,
             this.clock(),
             id,
             this.guildId,
@@ -475,7 +497,7 @@ export class XpEconomy {
         productId = Number(
           this.db
             .prepare(
-              'INSERT INTO xp_products (guild_id, version, title, description, role_id, price_xp, enabled, sort_order, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+              'INSERT INTO xp_products (guild_id, version, title, description, role_id, price_xp, enabled, sort_order, category_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             )
             .run(
               this.guildId,
@@ -486,6 +508,7 @@ export class XpEconomy {
               product.priceXp,
               Number(product.enabled),
               product.sortOrder,
+              product.categoryId,
               this.clock(),
             ).lastInsertRowid,
         );
@@ -509,6 +532,15 @@ export class XpEconomy {
         });
   }
 
+  assertCategory(categoryId) {
+    if (
+      !this.store
+        .settings(this.guildId, 'shop')
+        .value.categories.some((category) => category.id === categoryId)
+    )
+      fail('INVALID_CATEGORY');
+  }
+
   async reorderProducts(actor, input) {
     this.allowed(actor, 'shop.manage');
     if (
@@ -517,11 +549,16 @@ export class XpEconomy {
       input.items.some(
         (item) =>
           !object(item) ||
-          Object.keys(item).some((key) => !['id', 'version'].includes(key)) ||
+          Object.keys(item).some(
+            (key) => !['id', 'version', 'categoryId'].includes(key),
+          ) ||
           typeof item.id !== 'string' ||
           !/^[1-9]\d*$/.test(item.id) ||
           !integer(Number(item.id)) ||
-          !integer(item.version),
+          !integer(item.version) ||
+          (item.categoryId !== undefined &&
+            (typeof item.categoryId !== 'string' ||
+              !/^[A-Za-z0-9_-]{1,80}$/.test(item.categoryId))),
       ) ||
       new Set(input.items.map((item) => item.id)).size !== input.items.length
     )
@@ -530,7 +567,7 @@ export class XpEconomy {
     return this.request('products.reorder', actor, input, () => {
       const rows = this.db
         .prepare(
-          'SELECT id, version, sort_order FROM xp_products WHERE guild_id = ? ORDER BY sort_order, id',
+          'SELECT id, version, sort_order, category_id FROM xp_products WHERE guild_id = ? ORDER BY sort_order, id',
         )
         .all(this.guildId);
       const byId = new Map(rows.map((row) => [String(row.id), row]));
@@ -539,22 +576,43 @@ export class XpEconomy {
         input.items.some((item) => byId.get(item.id)?.version !== item.version)
       )
         fail('PRODUCT_CONFLICT');
+      const categories = new Set(
+        this.store
+          .settings(this.guildId, 'shop')
+          .value.categories.map((category) => category.id),
+      );
+      input.items.forEach((item) =>
+        categories.has(item.categoryId ?? byId.get(item.id).category_id)
+          ? undefined
+          : fail('INVALID_CATEGORY'),
+      );
       const update = this.db.prepare(
-        'UPDATE xp_products SET sort_order = ?, version = ?, updated_at = ? WHERE guild_id = ? AND id = ?',
+        'UPDATE xp_products SET sort_order = ?, category_id = ?, version = ?, updated_at = ? WHERE guild_id = ? AND id = ?',
       );
       const items = input.items.map((item, sortOrder) => {
         if (!integer(sortOrder, 0, 1000000)) fail('INVALID_PRODUCT');
         const row = byId.get(item.id);
-        const version = row.version + Number(row.sort_order !== sortOrder);
-        if (row.sort_order !== sortOrder)
-          update.run(sortOrder, version, this.clock(), this.guildId, row.id);
-        return { id: item.id, version, sortOrder };
+        const categoryId = item.categoryId ?? row.category_id;
+        const changed =
+          row.sort_order !== sortOrder || row.category_id !== categoryId;
+        const version = row.version + Number(changed);
+        if (changed)
+          update.run(
+            sortOrder,
+            categoryId,
+            version,
+            this.clock(),
+            this.guildId,
+            row.id,
+          );
+        return { id: item.id, version, sortOrder, categoryId };
       });
       this.audit(actor.userId, 'products.reorder', {
         before: rows.map((row) => ({
           id: String(row.id),
           version: row.version,
           sortOrder: row.sort_order,
+          categoryId: row.category_id,
         })),
         after: items,
       });

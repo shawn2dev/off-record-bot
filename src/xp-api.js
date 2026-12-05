@@ -650,13 +650,14 @@ export class XpApi {
         };
       }
       if (path === '/api/shop') {
-        assertQuery(url, ['manage', 'after', 'productId']);
+        assertQuery(url, ['manage', 'after', 'productId', 'categoryId']);
         const manage = manageFlag(url);
         if (manage) requirePermission('shop.manage');
         return execute('shop.list', {
           manage,
           after: url.searchParams.get('after'),
           productId: url.searchParams.get('productId'),
+          categoryId: url.searchParams.get('categoryId'),
         });
       }
       if (path === '/api/orders') {

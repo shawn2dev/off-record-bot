@@ -382,7 +382,7 @@ describe('Owner-only persisted guild selection', () => {
 
   it('upgrades v5 without changing existing guild tables and is repeatable', () => {
     store.database.exec(
-      'DROP TABLE xp_runtime; DROP TABLE xp_guild_cleanup; PRAGMA user_version=5;',
+      'DROP TABLE xp_runtime; DROP TABLE xp_guild_cleanup; DROP INDEX xp_products_category; ALTER TABLE xp_products DROP COLUMN category_id; PRAGMA user_version=5;',
     );
     const members = store.database
       .prepare('SELECT * FROM xp_members ORDER BY guild_id,user_id')
@@ -391,7 +391,7 @@ describe('Owner-only persisted guild selection', () => {
     migrateXpDatabase(store.database);
     expect(
       store.database.prepare('PRAGMA user_version').get().user_version,
-    ).to.equal(6);
+    ).to.equal(7);
     expect(
       store.database
         .prepare('SELECT * FROM xp_members ORDER BY guild_id,user_id')
