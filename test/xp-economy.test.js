@@ -3478,6 +3478,157 @@ describe('XP economy transactions and durable recovery', () => {
     ).to.equal(false);
   });
 
+  it('persists real slot reels and immutable wheel names and replays the same wager after settings change', async () => {
+    await credit(alice);
+    for (const game of ['slots', 'wheel']) {
+      const input = { game, amount: 10, key: `snapshot-${game}` };
+      const result = await economy.execute('game.play', alice, input);
+      const row = store.database
+        .prepare('SELECT * FROM xp_game_rounds WHERE id = ?')
+        .get(result.id);
+      const snapshot = JSON.parse(row.snapshot_json);
+      if (game === 'slots') expect(snapshot.reels).to.deep.equal(result.reels);
+      else
+        expect(snapshot.outcomes[0].name).to.equal(
+          result.display.items[0].name,
+        );
+      const settings = store.settings(guildId, 'games');
+      const next = settings.value[game];
+      if (game === 'slots') {
+        next.outcomes[0].weight -= 1000;
+        next.outcomes[1].weight += 1000;
+      } else next.outcomes[0].name = '변경된 이름';
+      await economy.execute('settings.update', owner, {
+        section: 'games',
+        version: settings.version,
+        patch: { [game]: next },
+      });
+      const balance = store.profile(guildId, alice).xp;
+      expect(await economy.execute('game.play', alice, input)).to.deep.equal(
+        result,
+      );
+      expect(store.profile(guildId, alice).xp).to.equal(balance);
+      expect(
+        store.database
+          .prepare('SELECT COUNT(*) AS n FROM xp_game_rounds WHERE game = ?')
+          .get(game).n,
+      ).to.equal(1);
+    }
+    expect(roleCalls).to.deep.equal([]);
+  });
+
+  it('settles the slot wager once before animation and edits six frames and the final result in the same reply', async () => {
+    await credit(alice);
+    const interaction = shopInteraction();
+    interaction.commandName = XP_KO.games.slots.command;
+    interaction.options = { getInteger: () => 10, getString: () => null };
+    const original = interaction.editReply.bind(interaction);
+    interaction.editReply = async (reply) => {
+      expect(store.profile(guildId, alice).xp).to.equal(10030);
+      expect(
+        store.database.prepare('SELECT COUNT(*) AS n FROM xp_game_rounds').get()
+          .n,
+      ).to.equal(1);
+      return original(reply);
+    };
+    await handleXpInteraction(
+      interaction,
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(interaction.responses.edited).to.have.length(7);
+    expect(interaction.responses.edited[0].embeds[0].title).to.include(
+      XP_KO.gameSpinning,
+    );
+    expect(interaction.responses.edited.at(-1).embeds[0].title).to.include(
+      '×4',
+    );
+    expect(
+      interaction.responses.edited.every(
+        (reply) => reply.allowedMentions.parse.length === 0,
+      ),
+    ).to.equal(true);
+  }).timeout(10000);
+
+  it('surfaces interrupted wheel animation without rerolling, reversing or duplicating the settled wager', async () => {
+    await credit(alice);
+    const interaction = shopInteraction();
+    interaction.commandName = XP_KO.games.wheel.command;
+    interaction.options = { getInteger: () => 10, getString: () => null };
+    let attempts = 0;
+    const original = interaction.editReply.bind(interaction);
+    interaction.editReply = async (reply) => {
+      attempts += 1;
+      if (attempts === 1)
+        throw Object.assign(new Error('Discord unavailable'), { code: 50013 });
+      return original(reply);
+    };
+    await handleXpInteraction(
+      interaction,
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(attempts).to.equal(2);
+    expect(interaction.responses.edited[0].embeds[0].footer.text).to.equal(
+      XP_KO.gameAnimationInterrupted,
+    );
+    expect(store.profile(guildId, alice).xp).to.equal(9990);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_game_rounds').get()
+        .n,
+    ).to.equal(1);
+  });
+
+  it('falls back to the actual named result after frame and final embed failures without replaying the wager', async () => {
+    await credit(alice);
+    const config = store.settings(guildId, 'games').value.wheel;
+    config.outcomes[0].name = '직접 설정한 꽝';
+    await economy.execute('settings.update', owner, {
+      section: 'games',
+      version: 0,
+      patch: { wheel: config },
+    });
+    const interaction = shopInteraction();
+    interaction.commandName = XP_KO.games.wheel.command;
+    interaction.options = { getInteger: () => 10, getString: () => null };
+    let attempts = 0;
+    const original = interaction.editReply.bind(interaction);
+    interaction.editReply = async (reply) => {
+      attempts += 1;
+      if (attempts <= 2)
+        throw Object.assign(new Error('Discord embed failure'), {
+          code: 50013,
+        });
+      return original(reply);
+    };
+    await handleXpInteraction(
+      interaction,
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(attempts).to.equal(3);
+    expect(interaction.responses.edited[0].content).to.include(
+      '직접 설정한 꽝',
+    );
+    expect(interaction.responses.edited[0].content).to.include(
+      XP_KO.gameAnimationInterrupted,
+    );
+    expect(interaction.responses.edited[0].content).not.to.include(
+      XP_KO.commandFailure,
+    );
+    expect(store.profile(guildId, alice).xp).to.equal(9990);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_game_rounds').get()
+        .n,
+    ).to.equal(1);
+  });
+
   it('opens empty shops privately and never updates a shop owned by someone else', async () => {
     const opening = shopInteraction();
     await handleXpInteraction(
@@ -3771,6 +3922,7 @@ describe('Renamed experience command options', () => {
             receivedXp: 86,
             feeXp: 15,
             outcome: 'lose',
+            display: { items: [{ id: 'lose', name: '꽝', emoji: '💀' }] },
             payoutXp: 0,
             netXp: -101,
             rtp: 94,
@@ -3801,7 +3953,7 @@ describe('Renamed experience command options', () => {
               name === XP_KO.reasonOption ? reason : (input.choice ?? null),
           },
         });
-        expect(result.content).to.include('101 xp');
+        expect(JSON.stringify(result)).to.include('101 xp');
       }
       expect(calls).to.deep.equal([
         { action, userId: alice, input },
@@ -3823,14 +3975,35 @@ describe('Exact integer-milli game mathematics and persistence', () => {
         for (const amount of [1, 7, 101, 1000]) {
           let payoutWeighted = 0n,
             total = 0n;
-          let ticket = 0;
-          for (const outcome of config.outcomes) {
-            const result = drawGame(game, config, amount, choice, () => ticket);
+          const sequences =
+            config.mode === 'reels'
+              ? config.outcomes.flatMap((first) =>
+                  config.outcomes.flatMap((second) =>
+                    config.outcomes.map((third) => [first, second, third]),
+                  ),
+                )
+              : config.outcomes.map((item) => [item]);
+          for (const sequence of sequences) {
+            let draw = 0;
+            const tickets = sequence.map((item) =>
+              config.outcomes
+                .slice(0, config.outcomes.indexOf(item))
+                .reduce((sum, previous) => sum + previous.weight, 0),
+            );
+            const result = drawGame(
+              game,
+              config,
+              amount,
+              choice,
+              () => tickets[draw++],
+            );
             expect(Number.isSafeInteger(result.payoutMilli)).to.equal(true);
-            payoutWeighted +=
-              BigInt(outcome.weight) * BigInt(result.payoutMilli);
-            total += BigInt(outcome.weight);
-            ticket += outcome.weight;
+            const weight = sequence.reduce(
+              (product, item) => product * BigInt(item.weight),
+              1n,
+            );
+            payoutWeighted += weight * BigInt(result.payoutMilli);
+            total += weight;
           }
           expect(payoutWeighted * 100n).to.equal(
             BigInt(amount * 1000) * total * 94n,

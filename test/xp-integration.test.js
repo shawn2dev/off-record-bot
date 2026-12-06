@@ -1208,8 +1208,12 @@ describe('Dashboard and bot shared-service integration', () => {
       };
       const result = await call(USER, `/api/games/${game}`, request);
       expect(result.rtp).to.equal(94);
+      if (game === 'slots') {
+        expect(result.reels).to.deep.equal(['cherry', 'cherry', 'cherry']);
+        expect(result.payoutXp).to.equal(40);
+      }
     }
-    expect(store.member(GUILD, USER).xp_milli).to.equal(834200);
+    expect(store.member(GUILD, USER).xp_milli).to.equal(874200);
     await call(
       XP_OWNER_ID,
       '/api/raffles/preview',

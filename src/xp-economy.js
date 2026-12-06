@@ -1,7 +1,7 @@
 import { randomInt, randomUUID, createHash } from 'node:crypto';
 import { XpError } from './xp-errors.js';
 import { canManage, validateXpSettings } from './xp-settings.js';
-import { drawGame, gameRtp, XP_GAMES } from './xp-games.js';
+import { drawGame, gameItems, gameRtp, XP_GAMES } from './xp-games.js';
 import { levelProgress } from './xp.js';
 import { XpRaffles } from './xp-raffles.js';
 import { assertSafeShopRole, isUnsafeShopRole } from './xp-role-policy.js';
@@ -1088,7 +1088,9 @@ export class XpEconomy {
             result.outcome,
             input.choice ?? null,
             settings.version,
-            JSON.stringify(config),
+            JSON.stringify(
+              result.reels ? { ...config, reels: result.reels } : config,
+            ),
             member.generation,
             this.clock(),
           ).lastInsertRowid,
@@ -1113,6 +1115,9 @@ export class XpEconomy {
         amountXp: input.amount,
         choice: input.choice ?? null,
         ...result,
+        ...(['slots', 'wheel'].includes(input.game)
+          ? { display: { items: gameItems(input.game, config) } }
+          : {}),
         payoutXp: result.payoutMilli / 1000,
         netXp: result.payoutMilli / 1000 - input.amount,
         rtp: gameRtp(input.game, config, input.choice),

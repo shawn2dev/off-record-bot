@@ -12,6 +12,7 @@ import { XP_KO } from './xp-locale-ko.js';
 import { XpError } from './xp-errors.js';
 import { levelProgress } from './xp.js';
 import { XP_GAMES } from './xp-games.js';
+import { gameReply } from './xp-game-ui.js';
 import { readXpDashboardUrl } from './xp-api-config.js';
 
 const mentions = { parse: [], repliedUser: false };
@@ -347,7 +348,7 @@ async function ordersReply(economy, userId, expires, before) {
   );
 }
 
-export async function economyReply(economy, interaction) {
+export async function economyReply(economy, interaction, { onGame } = {}) {
   const userId = interaction.user.id;
   const namedResult = async (action, input) =>
     economy.store.withMemberNames(
@@ -475,17 +476,22 @@ export async function economyReply(economy, interaction) {
     );
   }
   const game = XP_GAMES.find((value) => XP_KO.games[value].command === name);
-  if (game)
-    return payload(
-      XP_KO.gameResult(
-        await economy.execute('game.play', userId, {
-          game,
-          amount: readAmount(options),
-          choice: options.getString(XP_KO.choiceOption) ?? undefined,
-          key,
-          channelId: interaction.channelId,
-        }),
-      ),
-    );
+  if (game) {
+    const result = await economy.execute('game.play', userId, {
+      game,
+      amount: readAmount(options),
+      choice: options.getString(XP_KO.choiceOption) ?? undefined,
+      key,
+      channelId: interaction.channelId,
+    });
+    if (['slots', 'wheel'].includes(game)) {
+      const displayResult = { ...result, userId };
+      const interrupted = onGame
+        ? (await onGame(displayResult)) === false
+        : false;
+      return gameReply(displayResult, { interrupted });
+    }
+    return payload(XP_KO.gameResult(result));
+  }
   throw new XpError('INVALID_ACTION');
 }

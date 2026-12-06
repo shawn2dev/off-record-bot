@@ -335,6 +335,32 @@ or unrepresentable probability/payout configurations are rejected, not silently
 clipped. Raffles preview an expiring candidate snapshot, then revalidate
 membership and settle unique winners atomically on explicit confirmation.
 
+New slot configurations use `reels`: three independent draws from fixed cherry,
+lemon and seven symbols. Each symbol has a manually configured appearance
+percentage and gross payout multiplier; only three matching symbols pay.
+The default 60%/20%/20% appearances with 4/4.5/5 multipliers have exactly 94%
+gross RTP. Existing `basic`/`advanced` settings keep their original outcome
+rules until an administrator explicitly switches modes.
+Wheel `items` mode supports 2–25 named Unicode or Discord-emoji items.
+Manual probabilities use integer basis points (0.01%), must total 100%, and
+may be zero to disable an outcome. Payouts are not automatically rescaled;
+calculated RTP above 100% is rejected. Zero-probability items do not affect
+the maximum possible payout check.
+
+Discord slots and wheel commands edit one public embed through six animation
+frames and a final result. Slots stop each reel progressively; wheel lists
+move a highlight before stopping on the selected item. This is an emoji/list
+presentation, not a generated circular wheel image. Settlement happens once
+before animation, and visual frames use that immutable result and item
+snapshot rather than rerolling or rereading settings. Interrupted animation
+is logged and explicitly marked on the final result. Reel IDs are retained
+in the round snapshot and idempotent request response. No image-rendering
+service or extra production dependencies are required.
+Deploy the backend before the dashboard. Once `reels`/`items` settings have
+been saved, older game readers are not a safe source-only rollback target.
+Keep compatible code and configuration without restoring an old XP database
+over resumed activity.
+
 Level nickname prefixes are disabled by default and require an explicit opt-in
 in dashboard settings. When enabled, the one-second durable worker updates
 prefixes on both level increases and decreases, including spending.

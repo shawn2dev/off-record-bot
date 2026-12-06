@@ -191,6 +191,9 @@ export const XP_KO = Object.freeze({
   }),
   gameChoices: Object.freeze({ odd: '홀', even: '짝' }),
   gameOutcomes: Object.freeze({
+    cherry: '체리',
+    lemon: '레몬',
+    seven: '세븐',
     lose: '꽝',
     pair: '같은 그림 두 개',
     triple: '같은 그림 세 개',
@@ -201,6 +204,16 @@ export const XP_KO = Object.freeze({
     odd: '홀',
     even: '짝',
   }),
+  gameSpinning: '돌리는 중…',
+  gameWon: '당첨!',
+  gameLost: '꽝',
+  gameReels: ['첫 번째 칸', '두 번째 칸', '세 번째 칸'],
+  gameBetLabel: '참여 경험치',
+  gamePayoutLabel: '획득 경험치 (사용분 포함)',
+  gameNetLabel: '경험치 변동',
+  gameBalanceLabel: '보유 경험치',
+  gameAnimationInterrupted:
+    '연출이 중단되었지만 결과 확정과 경험치 처리는 완료되었습니다.',
   orderStates: Object.freeze({
     pending: '지급 대기',
     processing: '지급 중',
@@ -251,7 +264,7 @@ export const XP_KO = Object.freeze({
   adjustResult: (result) =>
     `${memberName(result)}님의 경험치를 ${result.operation === 'set' ? '지정' : result.operation === 'add' ? '추가' : '제거'}했습니다. ${XP_KO.xpValue(result.amountXp)} · 사유: ${result.reason}`,
   gameResult: (result) =>
-    `결과: ${XP_KO.gameOutcomes[result.outcome] ?? result.outcome}\n참여 경험치 ${XP_KO.xpValue(result.amountXp)} · 획득 경험치(사용분 포함) ${XP_KO.xpValue(result.payoutXp)} · 경험치 변동 ${XP_KO.xpValue(result.netXp)}\n적용 장기 기대 지급률 ${result.rtp}% · 보유 경험치 ${XP_KO.xpValue(result.profile.xp)}`,
+    `결과: ${result.outcomeLabel ?? XP_KO.gameOutcomes[result.outcome] ?? result.outcome}\n참여 경험치 ${XP_KO.xpValue(result.amountXp)} · 획득 경험치(사용분 포함) ${XP_KO.xpValue(result.payoutXp)} · 경험치 변동 ${XP_KO.xpValue(result.netXp)}\n적용 장기 기대 지급률 ${result.rtp}% · 보유 경험치 ${XP_KO.xpValue(result.profile.xp)}`,
   rafflePreview: (result) =>
     `현재 후보 ${result.candidateCount}명 중 ${result.winners}명\n1인당 ${XP_KO.xpValue(result.amountXp)} · 총 ${XP_KO.xpValue(result.totalXp)}\n확인 후 실행 시 현재 가입 상태와 역할을 다시 검증합니다.`,
   raffleResult: (result) =>

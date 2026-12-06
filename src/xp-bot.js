@@ -1,4 +1,5 @@
 import process from 'node:process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -7,6 +8,7 @@ import {
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
+  escapeMarkdown,
   Events,
   GatewayIntentBits,
   MessageFlags,
@@ -18,6 +20,7 @@ import {
 import { XpStore } from './xp-store.js';
 import { XpTracker } from './xp-tracker.js';
 import { XP_KO } from './xp-locale-ko.js';
+import { gameAnimationFrames } from './xp-game-ui.js';
 import { XpError } from './xp-errors.js';
 import { XpEconomy } from './xp-economy.js';
 import {
@@ -308,6 +311,7 @@ export async function handleXpInteraction(
     interaction.message?.flags?.has(MessageFlags.Ephemeral);
   if (isStopping() || (!isCommand && !isRankingButton && !isEconomyComponent))
     return;
+  let settledGame = null;
   try {
     if (updateShop) await interaction.deferUpdate();
     else
@@ -327,7 +331,26 @@ export async function handleXpInteraction(
       economy &&
       (isEconomyComponent || isEconomyCommand(interaction.commandName))
     ) {
-      await interaction.editReply(await economyReply(economy, interaction));
+      const response = await economyReply(economy, interaction, {
+        onGame: async (result) => {
+          settledGame = result;
+          try {
+            for (const frame of gameAnimationFrames(result)) {
+              if (isStopping()) return false;
+              await interaction.editReply(frame);
+              await delay(750);
+            }
+            return true;
+          } catch (error) {
+            console.error(
+              'XP game animation failed. Settlement retained.',
+              error.code ?? error.name,
+            );
+            return false;
+          }
+        },
+      });
+      if (!isStopping()) await interaction.editReply(response);
       return;
     }
     if (economy) await economy.trusted(interaction.user.id);
@@ -352,8 +375,18 @@ export async function handleXpInteraction(
     );
     if (!isStopping()) {
       const response = {
-        content:
-          error instanceof XpError
+        content: settledGame
+          ? `${XP_KO.gameAnimationInterrupted}\n${XP_KO.gameResult({
+              ...settledGame,
+              outcomeLabel: escapeMarkdown(
+                settledGame.display?.items.find(
+                  (item) => item.id === settledGame.outcome,
+                )?.name ??
+                  XP_KO.gameOutcomes[settledGame.outcome] ??
+                  settledGame.outcome,
+              ),
+            })}`
+          : error instanceof XpError
             ? (XP_KO.errors[error.code] ?? XP_KO.commandFailure)
             : XP_KO.commandFailure,
       };
