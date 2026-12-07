@@ -89,6 +89,16 @@ export function cancelMemberPvp(store, guildId, userId, timestamp, reason) {
   for (const row of rows) cancelMatch(store, row, timestamp, reason);
 }
 
+export function cancelGuildPvp(store, guildId, timestamp, reason) {
+  const rows = store.database
+    .prepare(
+      "SELECT * FROM xp_pvp_matches WHERE guild_id = ? AND state IN ('selection', 'waiting', 'draw')",
+    )
+    .all(guildId);
+  for (const row of rows) cancelMatch(store, row, timestamp, reason);
+  return rows.length;
+}
+
 export class XpPvp {
   constructor(economy) {
     this.e = economy;

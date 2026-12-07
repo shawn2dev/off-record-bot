@@ -3,6 +3,7 @@ import { XpApiError } from './xp-api-errors.js';
 const normalCountries = new Set(['KR', 'US']);
 const resources = new Set([
   'me',
+  'bot',
   'members',
   'rankings',
   'ledger',

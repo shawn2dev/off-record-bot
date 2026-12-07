@@ -14,6 +14,7 @@ import { XpRaffles } from './xp-raffles.js';
 import { assertSafeShopRole, isUnsafeShopRole } from './xp-role-policy.js';
 import { XpLogs } from './xp-logs.js';
 import { XpPvp } from './xp-pvp.js';
+import { XpBotControl } from './xp-bot-control.js';
 
 const fail = (code) => {
   throw new XpError(code);
@@ -32,6 +33,23 @@ const readActions = new Set([
   'admin.summary',
   'game.odds',
   'game.records',
+]);
+const xpActions = new Set([
+  'purchase',
+  'order.review',
+  'xp.adjust',
+  'xp.adjustRole.preview',
+  'xp.adjustRole',
+  'gift.send',
+  'game.play',
+  'pvp.create',
+  'pvp.select',
+  'pvp.join',
+  'pvp.decide',
+  'pvp.cancel',
+  'raffle.start',
+  'raffle.join',
+  'raffle.finish',
 ]);
 const isAppliedName = (saved, nickname) =>
   Boolean(
@@ -126,6 +144,8 @@ export class XpEconomy {
     this.running = null;
     this.activeOrders = new Map();
     this.activeGames = new Map();
+    this.operations = new Set();
+    this.botControl = new XpBotControl(this);
     this.raffles = new XpRaffles(this);
     this.pvp = new XpPvp(this);
     this.logs = new XpLogs(store, {
@@ -239,6 +259,8 @@ export class XpEconomy {
   request(action, actor, input, work) {
     return this.store.transaction(() => {
       this.assertAvailable();
+      if (xpActions.has(action))
+        this.store.assertXpActive(this.guildId, actor.userId);
       this.assertGeneration(actor);
       const permission = {
         'products.save': 'shop.manage',
@@ -272,7 +294,7 @@ export class XpEconomy {
           this.clock(),
         );
       return result;
-    });
+    }, actor.userId);
   }
 
   change(userId, deltaMilli, kind, key, expected = null) {
@@ -286,6 +308,19 @@ export class XpEconomy {
   }
 
   async execute(action, userId, input = {}, presentGame = null) {
+    if (this.botControl.changing && !readActions.has(action))
+      fail('BOT_PAUSE_BUSY');
+    if (xpActions.has(action)) this.store.assertXpActive(this.guildId, userId);
+    const operation = this.executeAction(action, userId, input, presentGame);
+    this.operations.add(operation);
+    try {
+      return await operation;
+    } finally {
+      this.operations.delete(operation);
+    }
+  }
+
+  async executeAction(action, userId, input, presentGame) {
     if (!object(input)) fail('INVALID_TRANSACTION');
     if (action === 'game.play')
       return this.playGame(userId, input, presentGame);
@@ -1795,7 +1830,8 @@ export class XpEconomy {
 
   tick() {
     if (this.running) return this.running;
-    if (this.closed || !this.isAvailable()) return Promise.resolve();
+    if (this.closed || this.botControl.changing || !this.isAvailable())
+      return Promise.resolve();
     this.running = this.runTick().finally(() => {
       this.running = null;
     });

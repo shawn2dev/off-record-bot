@@ -3,6 +3,10 @@ export const XP_ERRORS_KO = Object.freeze({
   INVALID_RANKING:
     '선택한 순위를 확인할 수 없습니다. 명령어를 다시 실행해 주세요.',
   FORBIDDEN: '이 작업을 실행할 권한이 없습니다.',
+  BOT_PAUSED:
+    '현재 봇 기능이 일시정지되어 경험치를 획득하거나 사용할 수 없습니다. 오너가 직접 실행한 작업은 예외입니다.',
+  BOT_PAUSE_BUSY:
+    '봇의 일시정지 상태를 변경하고 있습니다. 잠시 후 다시 확인해 주세요.',
   INVALID_GUILD: '올바른 Discord 서버 ID를 입력해 주세요.',
   GUILD_UNAVAILABLE:
     '봇이 해당 서버에 가입되어 있는지와 서버 접근 권한을 확인해 주세요.',

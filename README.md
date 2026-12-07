@@ -88,6 +88,38 @@ npx --no-install wrangler deploy --dry-run --config deploy/dashboard/wrangler.to
 
 ## XP Gateway Bot
 
+### Owner bot settings and XP pause
+
+The owner-only **봇 설정** dashboard page (`#/owner/guild`) includes confirmed
+pause/resume controls and the existing target-server form. Pause state is stored
+in SQLite per guild and survives runtime restarts. Only the privately configured
+owner can change it; it cannot be delegated through administrator roles.
+Resume before switching the target server.
+
+Pause first drains admitted economy operations, resolves outstanding role orders
+against Discord (completed if already delivered, refunded otherwise), cancels
+pending PVP matches and timed raffles, and refunds their reservations using the
+existing reset-version/forfeiture rules. If Discord verification fails, the pause
+does not commit. The resulting cancellations, refunds and pause audit entry
+commit together. Retry an uncertain request with its original expected version;
+a stale retry never overwrites a newer state change.
+
+While paused, non-owners cannot earn message/voice/attendance XP, purchase, play,
+gift, enter/start/finish raffles or perform administrator XP adjustments. The
+ledger also enforces the restriction. Owner activity and owner-initiated actions,
+including adjustments/gifts/raffle payouts to other members, remain allowed.
+Read-only records/rankings/catalogues and authorized configuration remain
+available. Automatic leave/rejoin balance resets are skipped during the pause,
+not replayed on resume. Voice fractions and elapsed paused time are discarded;
+delayed messages from before the latest transition cannot earn XP after resume.
+Cancelled transactions do not restart on resume.
+
+Authenticated `GET /api/bot` and `/api/me` expose the status for the dashboard
+warning. `GET/POST /api/owner/bot` provide owner controls with optimistic versions.
+The dashboard refreshes the warning every 30 seconds while visible and on focus;
+backend enforcement is immediate. Deploy the matching runtime/API before the UI.
+Implementing or deploying these controls does not itself pause the bot.
+
 The XP bot uses a persistent Node.js 24 Gateway process. Only the Gateway,
 optional loopback JSON API and durable background jobs run on the XP VM.
 No browser, Chromium or crawler runs there. The minimal deployment manifest

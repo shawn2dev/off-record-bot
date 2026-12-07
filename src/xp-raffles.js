@@ -323,7 +323,7 @@ export class XpRaffles {
         )
         .run(JSON.stringify(result), id);
       this.e.audit(row.actor_id, 'raffle.finish', { id, ...result });
-    });
+    }, row.actor_id);
     await this.publish(id);
     return this.get(id);
   }

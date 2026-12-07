@@ -10,6 +10,7 @@ import {
   canManageXpSettings,
   defaultXpSettings,
   validateXpSettings,
+  XP_OWNER_ID,
 } from './xp-settings.js';
 import {
   ATTENDANCE_RANKING_SQL,
@@ -68,11 +69,13 @@ export class XpStore {
     }
   }
 
-  transaction(action) {
+  transaction(action, actorId = this.xpActor) {
     const depth = this.transactionDepth;
+    const previousActor = this.xpActor;
     const savepoint = `xp_transaction_${depth}`;
     this.database.exec(depth ? `SAVEPOINT ${savepoint}` : 'BEGIN IMMEDIATE');
     this.transactionDepth += 1;
+    this.xpActor = actorId;
     try {
       const result = action();
       if (result && typeof result.then === 'function') {
@@ -88,6 +91,7 @@ export class XpStore {
       throw error;
     } finally {
       this.transactionDepth = depth;
+      this.xpActor = previousActor;
     }
   }
 
@@ -320,6 +324,20 @@ export class XpStore {
       .get(guildId, userId);
   }
 
+  botStatus(guildId) {
+    const { version, value } = this.settings(guildId, 'bot');
+    return { version, ...value };
+  }
+
+  canUseXp(guildId, userId) {
+    return userId === XP_OWNER_ID || !this.botStatus(guildId).paused;
+  }
+
+  assertXpActive(guildId, userId) {
+    if (!this.canUseXp(guildId, this.xpActor ?? userId))
+      throw new XpError('BOT_PAUSED');
+  }
+
   ensureMember(guildId, userId) {
     const inserted = this.database
       .prepare(
@@ -359,6 +377,7 @@ export class XpStore {
       if (
         member &&
         !member.active &&
+        this.canUseXp(guildId, userId) &&
         this.settings(guildId, 'lifecycle').value.resetOnLeave
       ) {
         this.resetBalance(guildId, userId, timestamp, 'join');
@@ -395,6 +414,7 @@ export class XpStore {
   ) {
     if (!this.transactionDepth)
       throw new Error('XP changes require a transaction.');
+    this.assertXpActive(guildId, userId);
     if (
       !Number.isSafeInteger(deltaMilli) ||
       !Number.isSafeInteger(timestamp) ||
@@ -710,6 +730,12 @@ export class XpStore {
         )
         .run(messageId, guildId, userId);
       if (!receipt.changes) return 0;
+      const bot = this.botStatus(guildId);
+      if (
+        userId !== XP_OWNER_ID &&
+        (bot.paused || (bot.version > 0 && timestamp <= bot.changedAt))
+      )
+        return 0;
       const inserted = this.database
         .prepare(
           'INSERT OR IGNORE INTO xp_messages (message_id, timestamp) VALUES (?, ?)',
@@ -758,6 +784,7 @@ export class XpStore {
   }
 
   awardAttendance(guildId, userId, timestamp) {
+    this.assertXpActive(guildId, userId);
     const day = dayKey(timestamp);
     const inserted = this.database
       .prepare(
@@ -892,6 +919,8 @@ export class XpStore {
   }
 
   settle(session, timestamp) {
+    if (!this.canUseXp(session.guildId, session.userId))
+      return { ...session, updatedAt: timestamp, elapsedMs: 0, weightedMs: 0 };
     const result = advanceVoice(
       session,
       timestamp,
@@ -1019,7 +1048,10 @@ export class XpStore {
       this.attendanceCache = null;
       const session = this.session(guildId, userId);
       if (session) this.settle(session, timestamp);
-      if (this.settings(guildId, 'lifecycle').value.resetOnLeave) {
+      if (
+        this.canUseXp(guildId, userId) &&
+        this.settings(guildId, 'lifecycle').value.resetOnLeave
+      ) {
         this.resetBalance(guildId, userId, timestamp, 'leave');
       } else cancelMemberPvp(this, guildId, userId, timestamp, 'leave');
       this.database

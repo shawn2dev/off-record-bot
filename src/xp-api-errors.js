@@ -69,7 +69,7 @@ export function xpApiError(error) {
             ? 404
             : code === 'GAME_TIMEOUT'
               ? 504
-              : /CONFLICT|STALE|BALANCE|ALREADY|PURCHASED|OWNED|PENDING|IN_PROGRESS|LOCKED/.test(
+              : /CONFLICT|STALE|BALANCE|ALREADY|PURCHASED|OWNED|PENDING|IN_PROGRESS|LOCKED|^BOT_PAUSE/.test(
                     code,
                   )
                 ? 409

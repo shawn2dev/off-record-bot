@@ -642,7 +642,11 @@ export class XpApi {
           ['id', 'proof', 'confirmation'],
           ['id', 'proof', 'confirmation'],
         );
-        if (this.guildControl?.changing || !operation)
+        if (
+          this.guildControl?.changing ||
+          this.economy.botControl?.changing ||
+          !operation
+        )
           throw new XpApiError('HOST_BUSY', 409);
         if (typeof this.onDatabaseRestore !== 'function')
           throw new XpApiError('TRACKING_UNAVAILABLE', 503, 5);
@@ -650,6 +654,18 @@ export class XpApi {
         return { accepted: true, loginRequired: true };
       }
       throw new XpApiError('NOT_FOUND', 404);
+    }
+    if (path === '/api/owner/bot') {
+      if (actor.userId !== XP_OWNER_ID) throw new XpApiError('FORBIDDEN', 403);
+      assertQuery(url, []);
+      if (method === 'GET') return this.economy.botControl.status();
+      if (method === 'POST') {
+        if (this.hosting?.busy || this.guildControl?.changing)
+          throw new XpApiError('HOST_BUSY', 409);
+        assertBody(body, ['paused', 'version'], ['paused', 'version']);
+        return this.economy.botControl.change(actor.userId, body);
+      }
+      throw new XpApiError('METHOD_NOT_ALLOWED', 405);
     }
     if (path === '/api/owner/guild' || path === '/api/owner/guild/preview') {
       if (actor.userId !== XP_OWNER_ID) throw new XpApiError('FORBIDDEN', 403);
@@ -664,6 +680,9 @@ export class XpApi {
       }
       if (method === 'POST' && path === '/api/owner/guild') {
         if (this.hosting?.busy) throw new XpApiError('HOST_BUSY', 409);
+        if (this.economy.botControl?.changing)
+          throw new XpApiError('BOT_PAUSE_BUSY', 409);
+        this.store.assertXpActive(guildId, '');
         assertBody(body, ['guildId', 'version'], ['guildId', 'version']);
         const result = await this.guildControl.change(actor.userId, body, () =>
           Promise.allSettled(
@@ -676,6 +695,10 @@ export class XpApi {
       throw new XpApiError('METHOD_NOT_ALLOWED', 405);
     }
     if (method === 'GET') {
+      if (path === '/api/bot') {
+        assertQuery(url, []);
+        return this.economy.botControl.status();
+      }
       if (path === '/api/owner/role-policy') {
         assertQuery(url, []);
         requirePermission('rolepolicy.manage');
@@ -693,6 +716,7 @@ export class XpApi {
             displayName: member.displayName ?? session.user.displayName,
           },
           owner: actor.userId === XP_OWNER_ID,
+          bot: this.store.botStatus(guildId),
           permissions,
           permissionCatalog: XP_PERMISSIONS.filter(
             (permission) => permission !== 'raffle.execute',

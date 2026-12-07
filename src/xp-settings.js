@@ -44,6 +44,7 @@ export const XP_PERMISSIONS = Object.freeze([
 ]);
 
 const defaults = {
+  bot: { paused: false, changedAt: 0 },
   activity: {
     messageXp: XP_SETTINGS.messageXp,
     messageCooldownMs: XP_SETTINGS.messageCooldownMs,
@@ -99,6 +100,13 @@ export function validateXpSettings(section, patch, current) {
     throw new XpError('INVALID_SETTINGS');
   }
   const value = { ...current, ...patch };
+  if (
+    section === 'bot' &&
+    (typeof value.paused !== 'boolean' ||
+      !Number.isSafeInteger(value.changedAt) ||
+      value.changedAt < 0)
+  )
+    throw new XpError('INVALID_SETTINGS');
   if (section === 'activity') {
     if (
       !Number.isSafeInteger(value.messageXp) ||
