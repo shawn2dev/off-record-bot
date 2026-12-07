@@ -1,32 +1,20 @@
-# Shawny Bot
+# Off Record Bot
 
-Shawny Bot is a Discord bot hosted on Cloudflare Workers, with slash commands and an owner-managed user approval list stored in Cloudflare KV.
+Off Record is a single-server Discord XP bot with attendance, rankings, gifts,
+a role shop, games, owner-delegated administration and a dashboard API.
+The bot runs as a persistent Node.js 24 Gateway process with SQLite.
+Cloudflare Workers provide the public API gateway and standalone dashboard
+asset hosting. The shared dashboard UI lives in the sibling site repository.
 
-## Resources used
+The old webhook application, client-header collection endpoints, crawler and
+user-approval commands have been removed from this repository. Local source
+removal does not delete independently deployed applications, remote secrets/KV
+data, historic Discord attachments or existing private local credential files.
 
-- [Discord Interactions API](https://discord.com/developers/docs/interactions/receiving-and-responding)
-- [Cloudflare Workers](https://workers.cloudflare.com/) for hosting
+## Dependency safety
 
-## Legacy request-log safety
-
-The legacy logging Worker only retains allowlisted, bounded request metadata:
-Accept, Accept-Encoding, Accept-Language, Content-Length, Content-Type and
-X-Discord-Locale. Authorization, cookies, signatures, IP addresses, proxy
-credentials and arbitrary custom headers are not retained. Sanitization runs
-before both plaintext/encrypted KV persistence, on legacy-record reads and
-again before sending either Discord attachment. Attachments cannot trigger
-mentions. Configure `LOG_WEBHOOK_URL` or a private `LOG_CHANNEL_ID` and bot
-token; there is no built-in logging channel or guild. Configure the
-`DISCORD_APPLICATION_ID` privately for client-log ingestion.
-Deploy this Worker separately from the XP runtime. Existing KV records expire
-after 60 seconds, but already-posted Discord attachments are not retroactively
-redacted: restrict access, remove any sensitive historic logs and revoke
-affected credentials if actual exposure is confirmed. Never submit user
-Discord credentials to the logging integration.
-
-The security update removes the unused `crawlee` dependency and the legacy npm
-ngrok downloader. Required development tools are upgraded to Mocha 12, c8 12
-and Sinon 22. Scoped overrides select patched `glob` 15 and `minimatch` 11
+Required development tools use Mocha 12, c8 12 and Sinon 22.
+Scoped overrides select patched `glob` 15 and `minimatch` 11
 only for Mocha and test-exclude: their upstream ranges still include vulnerable
 major versions. The existing glob discovery, include/exclude and coverage
 workflows are regression-tested with these overrides. Revisit them when the
@@ -40,141 +28,70 @@ lifecycle scripts when restoring development dependencies.
 
 ## Project structure
 
-Below is a basic overview of the project structure:
-
-```
-├── .github/workflows/ci.yaml -> Github Action configuration
-├── src
-│   ├── commands.js           -> JSON payloads for commands
-│   ├── register.js           -> Sets up commands with the Discord API
-│   ├── server.js             -> Discord app logic and routing
-├── test
-|   ├── test.js               -> Tests for app
-├── wrangler.toml             -> Configuration for Cloudflare workers
-├── package.json
-├── README.md
-├── .eslintrc.json
-├── .prettierignore
-├── .prettierrc.json
-└── .gitignore
+```text
+src/xp-bot.js                 Discord Gateway and guild command registration
+src/xp-api.js                 Authenticated loopback dashboard API
+src/xp-worker.js              Public API Worker and edge protection
+src/xp-dashboard-worker.js    Standalone dashboard asset Worker
+src/xp*.js                   XP, economy, games, persistence and UI modules
+deploy/xp/                   Oracle services, runtime packages and API Worker
+deploy/dashboard/            Standalone dashboard Worker configuration
+scripts/                     Installation, backup and dashboard asset packaging
+test/xp*.test.js             Off Record regression tests
 ```
 
-## Configuring project
+## Local setup
 
-Before starting, you'll need a [Discord app](https://discord.com/developers/applications) with the following permissions:
+Development tooling requires Node.js 22.12 or newer; use Node.js 24 for the
+Gateway runtime. Install dependencies without lifecycle scripts:
 
-- `bot` with the `Send Messages` and `Use Slash Command` permissions
-- `applications.commands` scope
-
-> ⚙️ Permissions can be configured by clicking on the `OAuth2` tab and using the `URL Generator`. After a URL is generated, you can install the app by pasting that URL into your browser and following the installation flow.
-
-## Creating your Cloudflare worker
-
-Next, you'll need to create a Cloudflare Worker.
-
-- Visit the [Cloudflare dashboard](https://dash.cloudflare.com/)
-- Click on the `Workers` tab, and create a new service using the same name as your Discord bot
-
-## Running locally
-
-First clone the project:
-
-```
-git clone https://github.com/discord/cloudflare-sample-app.git
+```sh
+npm ci --ignore-scripts
+cp .env.example .env
 ```
 
-Then navigate to its directory and install dependencies:
+Configure `XP_DISCORD_TOKEN`, `XP_APPLICATION_ID`, `XP_GUILD_ID` and
+`XP_OWNER_ID` privately in `.env`, following [Discord Setup](#discord-setup).
+For local development set `XP_DATABASE_PATH=storage/xp.sqlite`.
+Missing or invalid owner configuration deliberately prevents startup.
+Never commit private environment files, credentials or databases.
 
-```
-cd cloudflare-sample-app
-npm install
-```
-
-> ⚙️ Development dependencies require [Node.js](https://nodejs.org/en/) 22.12 or newer. The XP production runtime continues to use Node.js 24.
-
-### Local configuration
-
-> 💡 More information about generating and fetching credentials can be found [in the tutorial](https://discord.com/developers/docs/tutorials/hosting-on-cloudflare-workers#storing-secrets)
-
-Rename `example.dev.vars` to `.dev.vars`, and make sure to set each variable.
-
-**`.dev.vars` contains sensitive data so make sure it does not get checked into git**.
-
-### Register commands
-
-The following command only needs to be run once:
-
-```
-$ npm run register
+```sh
+npm run xp:check
+npm run register
+npm start
 ```
 
-### Run app
+`npm start` and `npm run register` are equivalent to `npm run xp:start` and
+`npm run xp:register`. Registration replaces commands only for the configured
+XP application and its active guild. It makes a real Discord API change.
+Do not run a second Gateway against the production bot/database while the
+production service is active.
 
-Now you should be ready to start your server:
+## Deployment and validation
 
-```
-$ npm start
-```
+`npm run publish` deploys only the API Worker using
+`deploy/xp/wrangler.toml`. It does not install or restart the Oracle bot.
+Review the live allowed frontend origins before publishing; preserve them
+with an explicit variable override until a dashboard migration is ready.
+Use [the gateway deployment instructions](#workersdev-gateway-current-deployment)
+and [Ubuntu Service](#ubuntu-service) for production changes.
+Build the standalone frontend with `npm run dashboard:build` and deploy it
+separately using `deploy/dashboard/wrangler.toml`.
 
-### Optional local webhook tunnel
-
-Only legacy webhook development needs a public HTTPS tunnel to the local
-Worker. The Gateway-based XP bot and the production private Tunnel do not use
-ngrok. The outdated npm ngrok package and `npm run ngrok` script are removed;
-if local webhook testing is needed, install a current standalone ngrok CLI
-from its official distribution, then run:
-
-```
-$ ngrok http 8787
-```
-
-![forwarding](https://user-images.githubusercontent.com/534619/157511497-19c8cef7-c349-40ec-a9d3-4bc0147909b0.png)
-
-This is going to bounce requests off of an external endpoint, and forward them to your machine. Copy the HTTPS link provided by the tool. It should look something like `https://8098-24-22-245-250.ngrok.io`. Now head back to the Discord Developer Dashboard, and update the "Interactions Endpoint URL" for your bot:
-
-![interactions-endpoint](https://user-images.githubusercontent.com/534619/157510959-6cf0327a-052a-432c-855b-c662824f15ce.png)
-
-This is the process we'll use for local testing and development. When you've published your bot to Cloudflare, you will _want to update this field to use your Cloudflare Worker URL._
-
-## Deploying app
-
-This repository is set up to automatically deploy to Cloudflare Workers when new changes land on the `main` branch. To deploy manually, run `npm run publish`, which uses the `wrangler publish` command under the hood. Publishing via a GitHub Action requires obtaining an [API Token and your Account ID from Cloudflare](https://developers.cloudflare.com/workers/wrangler/cli-wrangler/authentication/#generate-tokens). These are stored [as secrets in the GitHub repository](https://docs.github.com/en/actions/security-guides/encrypted-secrets#creating-encrypted-secrets-for-a-repository), making them available to GitHub Actions. The following configuration in `.github/workflows/ci.yaml` demonstrates how to tie it all together:
-
-```yaml
-release:
-  if: github.ref == 'refs/heads/main'
-  runs-on: ubuntu-latest
-  needs: [test, lint]
-  steps:
-    - uses: actions/checkout@v3
-    - uses: actions/setup-node@v3
-      with:
-        node-version: 18
-    - run: npm install
-    - run: npm run publish
-      env:
-        CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-        CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-```
-
-### Storing secrets
-
-The credentials in `.dev.vars` are only applied locally. The production service needs access to credentials from your app:
-
-```
-$ wrangler secret put DISCORD_TOKEN
-$ wrangler secret put DISCORD_PUBLIC_KEY
-$ wrangler secret put DISCORD_APPLICATION_ID
+```sh
+npm test
+npm run lint
+npm run publish -- --dry-run
+npx --no-install wrangler deploy --dry-run --config deploy/dashboard/wrangler.toml
 ```
 
 ## XP Gateway Bot
 
-The XP bot uses a separate Discord application and a persistent Node.js 24
-Gateway process. The existing Cloudflare Worker, its application and command
-registration remain unchanged. The static dashboard is served by AEM; only
-the Gateway, optional loopback JSON API and durable workers run on the XP VM.
-No browser, Chromium or crawler runs there. The minimal deployment manifest is
-in `deploy/xp`.
+The XP bot uses a persistent Node.js 24 Gateway process. Only the Gateway,
+optional loopback JSON API and durable background jobs run on the XP VM.
+No browser, Chromium or crawler runs there. The minimal deployment manifest
+is in `deploy/xp`.
 
 ### XP Rules
 
@@ -746,8 +663,9 @@ prevents renaming the guild owner or members above the bot; these become
 visible review/exclusion cases rather than repeated invisible failures.
 Administrator and permission to connect to voice channels are not required.
 
-Set `XP_DISCORD_TOKEN`, `XP_APPLICATION_ID` and `XP_GUILD_ID` in a private `.env`
-file for local use. Optional `XP_EXCLUDED_CHANNEL_IDS` is a comma-separated list.
+Set `XP_DISCORD_TOKEN`, `XP_APPLICATION_ID`, `XP_GUILD_ID` and `XP_OWNER_ID` in a
+private `.env` file for local use. Optional `XP_EXCLUDED_CHANNEL_IDS` is a
+comma-separated list.
 For local development, set `XP_DATABASE_PATH=storage/xp.sqlite`. Never send the
 token through chat or commit it. Commands are guild-scoped and replace only
 the command list for the specified XP application and guild.
@@ -984,6 +902,60 @@ and Korean structured errors. Configure Cloudflare cache bypass for the
 entire API hostname; never add a cache-everything rule to authenticated routes.
 Do not enable request-URL/query/body logging for OAuth routes.
 
+### API edge abuse limits
+
+The API Worker applies Cloudflare Rate Limiting bindings before contacting
+Oracle. Cloudflare's trusted `request.cf.country` selects the normal tier for
+`KR` and `US`; every other country, missing country and Tor/unknown marker
+receives an additional stricter budget. Country request headers are ignored.
+No country is categorically blocked, and no user or owner ID bypasses limits.
+
+| Scope | Normal tier / all traffic | Additional other-country budget |
+| --- | --- | --- |
+| Per IPv4 address or IPv6 /64, 10 seconds | 40 requests | 20 requests |
+| Per address/network, 60 seconds | 180 requests | 60 requests |
+| Similar request family across IPs, 10 seconds | 120 units | 40 units |
+| Request group across IPs, 60 seconds | 600 units | 180 units |
+
+Both tiers include CORS preflights. The normal counters also include stricter-tier
+traffic, so splitting requests across countries cannot reset the common budget.
+IPv4-mapped IPv6 addresses share their IPv4 address's counter. There is no
+permanent IP ban.
+
+The short shared window groups API reads/writes by the first resource segment;
+changing object IDs, query strings, tokens or bodies cannot reset that family's
+counter. Unrecognized resource names share an `other` family. All OAuth paths
+share one family. Preflights and health have their own short-window families.
+The minute window combines all reads/preflights/health, all writes, or all auth
+requests, preventing evasion by cycling through resource families.
+Short-window costs are 1 unit for reads/preflights/health, 2 for writes and
+3 for auth. Minute costs are 1 for reads/preflights, 5 for writes/health and
+10 for auth. Thus the shared minute budgets permit approximately 600/180
+ordinary reads, 120/36 writes, or 60/18 auth requests (normal/other-country);
+health and preflight traffic consume the same read budget.
+
+Limit responses are Korean structured `429 RATE_LIMITED` errors with
+`Retry-After: 10` or `60`, exposed only to allowed CORS origins.
+Missing or failed limiter bindings explicitly return `503` and log only the
+error type; they do not silently disable protection or forward to Oracle.
+Routine IPs, tokens, OAuth queries and request bodies are not logged or used
+as shared-pattern keys. Cloudflare holds the counters.
+
+These are threshold-based safeguards, not an attack classifier. Shared/NAT/VPN
+users and legitimate international bursts may receive temporary limits.
+Cloudflare counters are approximate, can temporarily overshoot and are scoped
+per Cloudflare location, not globally synchronized. Existing Oracle-side
+authentication, rate limits and concurrency/queue bounds remain in force.
+This does not prevent every distributed attack or eliminate Worker invocation
+costs.
+
+When deploying only edge protection before the separate dashboard migration,
+preserve the live API Worker's `XP_API_ALLOWED_SITE_ORIGINS` with an explicit
+deployment variable override. Do not switch live CORS to the new frontend
+until that frontend and the server allowlists are ready. Keep a previous
+Worker version available for rollback; this deployment needs no Oracle
+restart, environment change or database migration.
+
 | API group | Routes |
 | --- | --- |
 | Identity and rankings | `GET /api/me`, `/api/rankings?kind=xp`, `/api/ledger` |
@@ -1106,8 +1078,9 @@ The existing Workers are separate applications and must not be overwritten.
    npx --no-install wrangler deploy --config deploy/xp/wrangler.toml
    ```
 
-   Do not use `npm run publish` for this gateway: it deploys the separate
-   legacy `shawnybot` Worker.
+   `npm run publish` uses this same explicit API configuration. Preserve
+   existing live frontend origins with a variable override until the
+   dashboard migration is ready.
 5. Configure the Oracle API origin, OAuth secret, dashboard return URL and
    `XP_API_TRUST_TUNNEL=true`; enable the bot/API and the dedicated Tunnel
    service. Verify public `/health`, denied Origins, redirects/cookies and

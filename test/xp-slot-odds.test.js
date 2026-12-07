@@ -52,7 +52,7 @@ describe('Compact game results and current slot probability tables', () => {
     expect(result.files[0].name).to.equal('slots-odds-42-v7.png');
     expect(result.files[0]).not.to.have.property('description');
     expect(embed.image.url).to.equal('attachment://slots-odds-42-v7.png');
-    expect(result.content).to.equal(XP_KO.slotArtCredit);
+    expect(result.content).to.equal('');
     expect(result.attachments).to.deep.equal([]);
     expect(embed).not.to.have.property('fields');
     expect(embed).not.to.have.property('footer');

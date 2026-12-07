@@ -18,6 +18,18 @@ const environment = (fetch) => ({
   XP_API_ORIGIN: API,
   XP_API_ALLOWED_SITE_ORIGINS: SITE,
   PRIVATE_API: { fetch },
+  ...Object.fromEntries(
+    [
+      'EDGE_IP_BURST',
+      'EDGE_IP_MINUTE',
+      'EDGE_PATTERN_BURST',
+      'EDGE_PATTERN_MINUTE',
+      'EDGE_FOREIGN_IP_BURST',
+      'EDGE_FOREIGN_IP_MINUTE',
+      'EDGE_FOREIGN_PATTERN_BURST',
+      'EDGE_FOREIGN_PATTERN_MINUTE',
+    ].map((name) => [name, { limit: async () => ({ success: true }) }]),
+  ),
 });
 
 describe('Private XP Worker gateway', () => {

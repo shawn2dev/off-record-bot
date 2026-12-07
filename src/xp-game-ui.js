@@ -225,7 +225,7 @@ export function slotOddsReply({ id, settingsVersion, amountXp, config }) {
     )
     .setImage(`attachment://${name}`);
   return {
-    content: XP_KO.slotArtCredit,
+    content: '',
     embeds: [embed.toJSON()],
     files: [{ name, attachment: slotOddsImage(XP_KO.slotTableHeaders, rows) }],
     attachments: [],

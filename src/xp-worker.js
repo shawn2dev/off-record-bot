@@ -1,4 +1,5 @@
 import { XpApiError, xpApiError } from './xp-api-errors.js';
+import { enforceXpEdgeLimits } from './xp-edge-limits.js';
 
 const methods = new Set(['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS']);
 const forwardedHeaders = [
@@ -12,10 +13,14 @@ const forwardedHeaders = [
   'access-control-request-headers',
 ];
 
-function failure(request, env, code, status) {
-  const error = xpApiError(
-    new XpApiError(code, status, status === 503 ? 5 : null),
-  );
+function failure(
+  request,
+  env,
+  code,
+  status,
+  retryAfter = status === 503 ? 5 : null,
+) {
+  const error = xpApiError(new XpApiError(code, status, retryAfter));
   const headers = new Headers({
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -63,6 +68,23 @@ export default {
       return failure(request, env, 'BODY_TOO_LARGE', 413);
     if (request.method === 'GET' && request.body)
       return failure(request, env, 'INVALID_REQUEST', 400);
+
+    try {
+      await enforceXpEdgeLimits(request, env, url);
+    } catch (error) {
+      if (error instanceof XpApiError)
+        return failure(
+          request,
+          env,
+          error.code,
+          error.status,
+          error.retryAfter,
+        );
+      console.error('XP edge rate-limit service failed.', {
+        name: error.name,
+      });
+      return failure(request, env, 'UPSTREAM_UNAVAILABLE', 503);
+    }
 
     const headers = new Headers();
     for (const name of forwardedHeaders) {

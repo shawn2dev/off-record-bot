@@ -16,3 +16,43 @@ XP_API_ALLOWED_SITE_ORIGINS = "https://off-record-bot.cbycdy2.workers.dev"
 binding = "PRIVATE_API"
 service_id = "01a214d5-8803-7bd0-a0aa-4e2a864afcdf"
 remote = true
+
+[[ratelimits]]
+name = "EDGE_IP_BURST"
+namespace_id = "7301001"
+simple = { limit = 40, period = 10 }
+
+[[ratelimits]]
+name = "EDGE_IP_MINUTE"
+namespace_id = "7301002"
+simple = { limit = 180, period = 60 }
+
+[[ratelimits]]
+name = "EDGE_PATTERN_BURST"
+namespace_id = "7301003"
+simple = { limit = 120, period = 10 }
+
+[[ratelimits]]
+name = "EDGE_PATTERN_MINUTE"
+namespace_id = "7301004"
+simple = { limit = 600, period = 60 }
+
+[[ratelimits]]
+name = "EDGE_FOREIGN_IP_BURST"
+namespace_id = "7301005"
+simple = { limit = 20, period = 10 }
+
+[[ratelimits]]
+name = "EDGE_FOREIGN_IP_MINUTE"
+namespace_id = "7301006"
+simple = { limit = 60, period = 60 }
+
+[[ratelimits]]
+name = "EDGE_FOREIGN_PATTERN_BURST"
+namespace_id = "7301007"
+simple = { limit = 40, period = 10 }
+
+[[ratelimits]]
+name = "EDGE_FOREIGN_PATTERN_MINUTE"
+namespace_id = "7301008"
+simple = { limit = 180, period = 60 }
