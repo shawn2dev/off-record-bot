@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { afterEach, describe, it } from 'mocha';
 import sinon from 'sinon';
+import { readFileSync } from 'node:fs';
 import worker from '../src/xp-dashboard-worker.js';
 
 const origin = 'https://dashboard.off-record-bot.workers.dev';
@@ -9,19 +10,33 @@ const request = (path, init) => new Request(`${origin}${path}`, init);
 describe('Privacy-preserving dashboard Worker', () => {
   afterEach(() => sinon.restore());
 
-  it('keeps the existing Worker origin without redirecting visitors to another hostname', async () => {
-    const fetch = sinon
-      .stub()
-      .resolves(new Response('<html lang="ko"></html>'));
-    const response = await worker.fetch(
-      new Request('https://off-record-bot.cbycdy2.workers.dev/'),
-      { ASSETS: { fetch } },
+  it('keeps the retired Worker unpublished while the official Worker remains public', () => {
+    const retired = readFileSync(
+      new URL('../deploy/dashboard/wrangler.toml', import.meta.url),
+      'utf8',
     );
-    expect(response.status).to.equal(200);
-    expect(response.headers.has('Location')).to.equal(false);
-    expect(fetch.firstCall.args[0].url).to.equal(
-      'https://off-record-bot.cbycdy2.workers.dev/dashboard.html',
+    const official = readFileSync(
+      new URL('../deploy/dashboard-public/wrangler.toml', import.meta.url),
+      'utf8',
     );
+    expect(retired).to.match(/^workers_dev = false$/m);
+    expect(retired).to.match(/^preview_urls = false$/m);
+    expect(official).to.match(/^workers_dev = true$/m);
+  });
+
+  it('rejects the retired hostname over HTTP and HTTPS before reading assets or redirecting visitors', async () => {
+    const fetch = sinon.stub();
+    for (const protocol of ['http:', 'https:']) {
+      for (const path of ['/', '/scripts/off-record-config.js']) {
+        const response = await worker.fetch(
+          new Request(`${protocol}//off-record-bot.cbycdy2.workers.dev${path}`),
+          { ASSETS: { fetch } },
+        );
+        expect(response.status).to.equal(403);
+        expect(response.headers.has('Location')).to.equal(false);
+      }
+    }
+    expect(fetch.called).to.equal(false);
   });
 
   it('serves the app shell without passing OAuth codes, cookies or headers to asset storage', async () => {

@@ -1,7 +1,7 @@
 name = "off-record-bot"
 main = "../../src/xp-dashboard-worker.js"
 compatibility_date = "2026-11-25"
-workers_dev = true
+workers_dev = false
 preview_urls = false
 
 [observability]

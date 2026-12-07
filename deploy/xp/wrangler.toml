@@ -10,7 +10,7 @@ enabled = false
 
 [vars]
 XP_API_ORIGIN = "https://off-record-xp-api.cbycdy2.workers.dev"
-XP_API_ALLOWED_SITE_ORIGINS = "https://dashboard.off-record-bot.workers.dev,https://off-record-bot.cbycdy2.workers.dev"
+XP_API_ALLOWED_SITE_ORIGINS = "https://dashboard.off-record-bot.workers.dev"
 
 [[vpc_services]]
 binding = "PRIVATE_API"
