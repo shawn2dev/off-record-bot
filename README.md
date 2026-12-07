@@ -518,7 +518,7 @@ and historical round snapshots remain unchanged.
 The table reuses bundled slot symbols and a small raster glyph atlas generated
 from Noto Sans KR (SIL OFL 1.1, license included in `src/xp-slot-table-art.js`).
 It needs no production fonts, browser, runtime font downloads or new dependencies.
-Its compact artwork attribution links to the existing slot-image credits.
+The table shares the original slot illustrations and has no artwork credit link.
 
 The four 750 ms spin segments each contain a 450 ms sharp frame and two 150 ms
 vertical glyph-only motion-blur frames. Total time until the settled frame is
@@ -531,7 +531,7 @@ Discord may show its own low-resolution placeholder on the initial load;
 the bot cannot suppress that client UI, including a brief placeholder during
 the final PNG replacement. A non-looping GIF can restart when Discord redraws
 a message or the user switches windows, so settled results must not retain it.
-Existing GIF result messages are not retroactively changed. Slots show emoji in small rounded cells:
+Existing GIF result messages are not retroactively changed. Slots show custom symbols in small rounded cells:
 gray while waiting, green for paid matches and red for unmatched or unpaid
 cells. A paid legacy pair has two green cells and one red cell; nonpaying
 pairs in `reels` mode stay red. Slot headers have no ordinal cell labels.
@@ -591,26 +591,22 @@ saved rows; new settings writes no longer accept that retired field.
 
 Rendering uses the pure-JavaScript `pngjs` and `gifenc` dependencies in development and
 the minimal production runtime; no fonts, browser, rendering service or
-runtime image downloads are needed. Bundled cherry, lemon and keycap-seven
-artwork attribution is linked by a single Korean `[출처]` label in Discord's
-small native message subtext above the embed; the long footer credit is omitted.
-Discord footer text does not support clickable Markdown links or custom font
-sizes. The link targets the upstream Twemoji project's license section, not
-the bot repository, so slot messages do not disclose the bot's GitHub account
-or repository. The bundled attribution and modification details remain below.
+runtime image downloads are needed.
 
-### Slot image attribution
+### Original slot artwork
 
-Slot cherry, lemon and keycap-seven artwork is
-[Twemoji v15.1.0](https://github.com/jdecked/twemoji/tree/v15.1.0/assets/72x72)
-by Twitter, Inc. and contributors, licensed under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-These images are resized, vertically motion-blurred during spins, composited
-onto colored cells, and quantized into
-animated GIFs, with attribution
-through the compact bot credit link and bundled source; the artwork is not covered by this
-project's code license. Deploy the updated runtime manifest/lockfile and
-rendering modules together.
+The cherry, lemon and seven symbols are original geometric illustrations in
+`src/xp-slot-art.js`, not third-party emoji images. Their transparent 72×72 PNGs
+are generated deterministically once at module load and reused by spinning GIFs,
+settled PNGs and probability tables. The seven is drawn as geometry, not with
+a system font. No external icon files or image services are required.
+
+New slot messages and probability tables contain no source-credit text, links,
+attachment descriptions or attribution footers. Existing Discord messages are
+not retroactively edited. Wagering, payouts, symbol IDs, canvas sizes, match
+colors, motion blur, progressive stops and the exact three-second animation
+timeline are unchanged. The separate probability-table font atlas retains
+its bundled SIL OFL license.
 
 ### Compatible game deployment
 

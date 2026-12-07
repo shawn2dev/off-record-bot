@@ -168,7 +168,7 @@ export function gameReply(
       });
   }
   return {
-    content: result.game === 'slots' ? XP_KO.slotArtCredit : '',
+    content: '',
     embeds: [embed.toJSON()],
     files,
     components:

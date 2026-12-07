@@ -277,7 +277,6 @@ export const XP_KO = Object.freeze({
     two: ['두 번째 칸', '두 번째 구간'],
     eight: ['행운의 칸', '특별 구간'],
   },
-  slotArtCredit: '-# [출처](<https://github.com/jdecked/twemoji#license>)',
   gameBetLabel: '참여 경험치',
   gamePayoutLabel: '획득 경험치 (사용분 포함)',
   gameNetLabel: '경험치 변동',

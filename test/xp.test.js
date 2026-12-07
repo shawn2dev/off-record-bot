@@ -554,11 +554,7 @@ describe('XP commands and configuration', () => {
         }
         expect(value).to.match(/[가-힣]/u);
         const localized =
-          key === 'adjustDescription'
-            ? value.replace('(Admin)', '')
-            : key === 'slotArtCredit'
-              ? value.replace('https://github.com/jdecked/twemoji#license', '')
-              : value;
+          key === 'adjustDescription' ? value.replace('(Admin)', '') : value;
         expect(localized).not.to.match(/[A-Za-z]/);
       }
     } finally {

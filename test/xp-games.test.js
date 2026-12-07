@@ -454,12 +454,10 @@ describe('Manual game probabilities and immutable visual results', () => {
     }
     const final = gameReply(value);
     for (const reply of [...frames, final]) {
-      expect(reply.content).to.equal(
-        '-# [출처](<https://github.com/jdecked/twemoji#license>)',
-      );
+      expect(reply.content).to.equal('');
       expect(reply.embeds[0]).not.to.have.property('footer');
       expect(JSON.stringify(reply.embeds)).not.to.match(
-        /Twemoji|Twitter|CC BY/,
+        /출처|https?:\/\/|Twemoji|Twitter|CC BY/,
       );
     }
     expect(
