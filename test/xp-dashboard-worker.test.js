@@ -77,6 +77,23 @@ describe('Privacy-preserving dashboard Worker', () => {
     expect(fetch.callCount).to.equal(8);
   });
 
+  it('serves versioned app modules without forwarding version or callback parameters to asset storage', async () => {
+    const fetch = sinon
+      .stub()
+      .resolves(new Response('export const APP_PATH = "/";'));
+    const response = await worker.fetch(
+      request(
+        '/scripts/off-record-config.js?v=0123456789abcdef&offrecord_code=one-use',
+      ),
+      { ASSETS: { fetch } },
+    );
+    expect(response.status).to.equal(200);
+    expect(fetch.firstCall.args[0].url).to.equal(
+      `${origin}/scripts/off-record-config.js`,
+    );
+    expect(response.headers.get('Cache-Control')).to.equal('no-store');
+  });
+
   it('rejects source files, AEM bootstrap, unknown paths, methods and origins before reading assets', async () => {
     const fetch = sinon.stub();
     for (const path of [

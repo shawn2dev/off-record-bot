@@ -824,6 +824,11 @@ do not replace the default account used by the API/VPC Worker.
 `deploy/dashboard/wrangler.toml` still deploys the existing Worker in the
 original account. Build once and deploy both when shared frontend assets change.
 The asset packager copies only the standalone app shell, app modules and CSS.
+It adds the same content-derived version query to the shell's app/CSS URLs
+and every internal module import. Any packaged source change rotates the whole
+graph, so a browser cannot reuse an old proxy-cached login configuration with
+the current app. A previously cached HTML page may still require one hard reload.
+Source files and public configuration are not modified by packaging.
 The Worker rejects other paths, does not proxy AEM, and sets restrictive CSP,
 no-referrer, frame, MIME and cache headers.
 The API remains on its existing origin, so its OAuth callback does not change.
