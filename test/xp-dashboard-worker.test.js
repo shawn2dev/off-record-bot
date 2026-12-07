@@ -14,7 +14,7 @@ describe('Privacy-preserving dashboard Worker', () => {
       .stub()
       .resolves(new Response('<html lang="ko"></html>'));
     const response = await worker.fetch(
-      request('/dashboard?offrecord_code=one-use&offrecord_error=denied', {
+      request('/?offrecord_code=one-use&offrecord_error=denied', {
         headers: {
           Authorization: 'private-bearer',
           Cookie: 'private-cookie',
@@ -73,6 +73,8 @@ describe('Privacy-preserving dashboard Worker', () => {
       '/scripts/aem.js',
       '/scripts/scripts.js',
       '/dashboard.html',
+      '/dashboard',
+      '/dashboard/',
       '/api/me',
       '/auth/callback',
       '/%2fscripts/off-record-auth.js',
@@ -83,21 +85,21 @@ describe('Privacy-preserving dashboard Worker', () => {
     }
     expect(
       (
-        await worker.fetch(request('/dashboard', { method: 'POST' }), {
+        await worker.fetch(request('/', { method: 'POST' }), {
           ASSETS: { fetch },
         })
       ).status,
     ).to.equal(405);
     expect(
       (
-        await worker.fetch(new Request('https://other.example/dashboard'), {
+        await worker.fetch(new Request('https://other.example/'), {
           ASSETS: { fetch },
         })
       ).status,
     ).to.equal(403);
     expect(
       (
-        await worker.fetch(request(`/dashboard?${'x'.repeat(4096)}`), {
+        await worker.fetch(request(`/?${'x'.repeat(4096)}`), {
           ASSETS: { fetch },
         })
       ).status,
@@ -105,27 +107,25 @@ describe('Privacy-preserving dashboard Worker', () => {
     expect(fetch.called).to.equal(false);
   });
 
-  it('canonicalizes only the root and trailing slash without leaking callback parameters elsewhere', async () => {
-    for (const path of [
-      '/?offrecord_code=one-use',
-      '/dashboard/?offrecord_code=one-use',
-    ]) {
-      const response = await worker.fetch(request(path), {});
-      expect(response.status).to.equal(302);
-      expect(response.headers.get('Location')).to.equal(
-        `${origin}/dashboard?offrecord_code=one-use`,
+  it('rejects removed dashboard paths without redirecting OAuth parameters', async () => {
+    const fetch = sinon.stub();
+    for (const path of ['/dashboard', '/dashboard/']) {
+      const response = await worker.fetch(
+        request(`${path}?offrecord_code=one-use`),
+        { ASSETS: { fetch } },
       );
+      expect(response.status).to.equal(404);
+      expect(response.headers.get('Location')).to.equal(null);
       expect(response.headers.get('Referrer-Policy')).to.equal('no-referrer');
     }
+    expect(fetch.called).to.equal(false);
   });
 
   it('explicitly fails for missing bindings, asset redirects or missing files', async () => {
     sinon.stub(console, 'error');
-    expect((await worker.fetch(request('/dashboard'), {})).status).to.equal(
-      503,
-    );
+    expect((await worker.fetch(request('/'), {})).status).to.equal(503);
     for (const status of [301, 404, 500]) {
-      const response = await worker.fetch(request('/dashboard'), {
+      const response = await worker.fetch(request('/'), {
         ASSETS: {
           fetch: async () =>
             new Response(null, {
@@ -139,7 +139,7 @@ describe('Privacy-preserving dashboard Worker', () => {
     }
     expect(
       (
-        await worker.fetch(request('/dashboard'), {
+        await worker.fetch(request('/'), {
           ASSETS: {
             fetch: async () => {
               throw new Error('unavailable');

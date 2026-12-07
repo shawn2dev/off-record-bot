@@ -40,7 +40,7 @@ function webUrl(value, allowLocalHttp, name, originOnly = false) {
 
 export function readXpDashboardUrl(env = process.env) {
   return webUrl(
-    env.XP_DASHBOARD_URL || `${DEFAULT_SITE}/dashboard`,
+    env.XP_DASHBOARD_URL || `${DEFAULT_SITE}/`,
     flag(env.XP_API_ALLOW_HTTP_LOCAL, 'XP_API_ALLOW_HTTP_LOCAL'),
     'XP_DASHBOARD_URL',
   ).href;

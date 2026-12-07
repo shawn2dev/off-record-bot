@@ -20,7 +20,7 @@ import { xpApiError } from '../src/xp-api-errors.js';
 const USER = '123456789012345678';
 const GUILD = '234567890123456789';
 const APP = '345678901234567890';
-const LOCAL_DASHBOARD = 'http://localhost:3000/dashboard';
+const LOCAL_DASHBOARD = 'http://localhost:3000/';
 const owner = { userId: XP_OWNER_ID, roleIds: [] };
 describe('Guild switch response ordering', () => {
   it('starts database restoration only after its own response and not another finishing request', async () => {
@@ -92,7 +92,7 @@ const configForTest = () => ({
     {
       XP_API_ENABLED: 'true',
       XP_API_ORIGIN: 'https://api.off-record.test',
-      XP_DASHBOARD_URL: 'https://dashboard.off-record.test/dashboard',
+      XP_DASHBOARD_URL: 'https://dashboard.off-record.test/',
       XP_OAUTH_CLIENT_SECRET: 'private-test-client-secret',
     },
     { applicationId: APP, guildId: GUILD },
@@ -158,7 +158,7 @@ describe('Dashboard API configuration and admission limits', () => {
 
   it('resolves validated bot links without requiring API listener or OAuth credentials', () => {
     expect(readXpDashboardUrl({})).to.equal(
-      'https://off-record-bot.cbycdy2.workers.dev/dashboard',
+      'https://off-record-bot.cbycdy2.workers.dev/',
     );
     expect(
       readXpDashboardUrl({
@@ -371,6 +371,9 @@ describe('Dashboard OAuth and browser-bound sessions', () => {
     );
     config.dashboardUrls.push(LOCAL_DASHBOARD);
     for (const returnTo of [
+      `${config.dashboardUrl}dashboard`,
+      `${config.dashboardUrl}dashboard/`,
+      `${LOCAL_DASHBOARD}dashboard`,
       'http://localhost:3001/dashboard',
       'http://127.0.0.1:3000/dashboard',
       'http://localhost:3000/other',

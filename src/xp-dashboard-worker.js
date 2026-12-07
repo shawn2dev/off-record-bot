@@ -1,5 +1,5 @@
 const paths = new Set([
-  '/dashboard',
+  '/',
   '/widgets/off-record/off-record.css',
   '/scripts/off-record-auth.js',
   '/scripts/off-record-config.js',
@@ -48,19 +48,13 @@ export default {
       );
     if (url.href.length > 4096)
       return protect(new Response(null, { status: 414 }));
-    if (url.pathname === '/' || url.pathname === '/dashboard/') {
-      url.pathname = '/dashboard';
-      return protect(
-        new Response(null, { status: 302, headers: { Location: url.href } }),
-      );
-    }
     if (!paths.has(url.pathname))
       return protect(new Response(null, { status: 404 }));
     if (typeof env.ASSETS?.fetch !== 'function') {
       console.error('Dashboard Worker requires its static assets binding.');
       return protect(new Response(null, { status: 503 }));
     }
-    const dashboard = url.pathname === '/dashboard';
+    const dashboard = url.pathname === '/';
     if (dashboard) url.pathname = '/dashboard.html';
     url.search = '';
     try {

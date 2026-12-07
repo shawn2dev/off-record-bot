@@ -783,7 +783,9 @@ The optional dashboard API shares the Gateway process and SQLite store. It is
 disabled by default and binds only to `127.0.0.1` or `::1`. Do not expose its
 port through the Oracle firewall. The shared dashboard app is served as
 allowlisted static assets by the `off-record-bot` Worker at
-`https://off-record-bot.cbycdy2.workers.dev/dashboard`. The
+`https://off-record-bot.cbycdy2.workers.dev/`. The same frontend can be published
+as an AEM `index` page at `/`. The removed `/dashboard` path returns 404 on the
+Worker and must not remain in the login return allowlist. The
 dedicated `off-record-xp-api` Worker provides a fixed `workers.dev` HTTPS origin;
 a VPC Service connects it to Oracle through a private named Cloudflare Tunnel.
 
@@ -794,7 +796,7 @@ Configure these values privately in `/etc/off-record-xp.env`:
 | `XP_API_ENABLED=true` | Enable the local listener |
 | `XP_API_ORIGIN` | Your fixed public HTTPS API origin, with no path |
 | `XP_OWNER_ID` | Required private Discord owner ID; no source-code fallback |
-| `XP_DASHBOARD_URL` | Exact published Worker app URL, ending in `/dashboard` |
+| `XP_DASHBOARD_URL` | Exact canonical published root app URL, including its trailing `/` |
 | `XP_DASHBOARD_ALLOWED_URLS` | Optional exact comma-separated login return URLs; defaults to `XP_DASHBOARD_URL` and must include it |
 | `XP_API_ALLOWED_SITE_ORIGINS` | Exact comma-separated frontend origins, no wildcards |
 | `XP_OAUTH_CLIENT_ID` | Discord application ID; defaults to `XP_APPLICATION_ID` |
@@ -821,7 +823,10 @@ The API remains on its existing origin, so its OAuth callback does not change.
 Deploy and verify the frontend first, then update the server's private
 `XP_DASHBOARD_URL`, `XP_DASHBOARD_ALLOWED_URLS` and
 `XP_API_ALLOWED_SITE_ORIGINS` to the new URL/origin and update the API Worker's
-matching CORS setting. Remove the old AEM and local URLs from production.
+matching CORS setting. Preserve only explicitly trusted frontend origins and
+their exact root URLs; remove old `/dashboard` return URLs. AEM content is
+managed separately: unpublish an old `dashboard` page if it was previously
+published.
 
 Before deploying the owner-configuration change, add the current owner ID
 privately as `XP_OWNER_ID` to the service environment. Missing or invalid
@@ -835,7 +840,7 @@ if previously public identifying information must be restricted.
 
 For a local frontend using the existing HTTPS API, explicitly configure both
 `XP_DASHBOARD_ALLOWED_URLS` and `XP_API_ALLOWED_SITE_ORIGINS` with the production
-URL/origin and `http://localhost:3000/dashboard` / `http://localhost:3000`.
+URL/origin and `http://localhost:3000/` / `http://localhost:3000`.
 Set `XP_API_ALLOW_HTTP_LOCAL=true`; the API origin and its Secure cookies remain
 HTTPS. Do not use wildcards or replace the production `XP_DASHBOARD_URL`.
 Login, cancellation, failure, and restoration return to the validated starting
