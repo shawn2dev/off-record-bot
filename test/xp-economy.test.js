@@ -915,6 +915,48 @@ describe('XP economy transactions and durable recovery', () => {
     });
   });
 
+  for (const [commandName, operation, label] of [
+    [XP_KO.addCommand, 'add', '추가'],
+    [XP_KO.removeCommand, 'remove', '제거'],
+  ]) {
+    it(`renders ${operation} adjustment headings with target-only mentions independently of cached names`, async () => {
+      if (operation === 'remove') await credit(bob, 1000);
+      const before = store.profile(guildId, bob).xp;
+      const displayName = `[Lv.4] @everyone <@&${roleId}> <@${owner}>`;
+      for (const userId of [alice, bob]) {
+        members.get(userId).displayName = displayName;
+        store.rememberMemberNames(guildId, [members.get(userId)], now);
+      }
+      store.withMemberNames = () => {
+        throw new Error('Adjustments must not depend on cached display names.');
+      };
+      const reason = `시험 사유 @everyone <@&${roleId}> <@${alice}>`;
+      const interaction = {
+        commandName,
+        id: `adjust-message-${operation}`,
+        user: { id: owner },
+        options: {
+          getUser: () => ({ id: bob }),
+          getInteger: () => 100,
+          getString: () => reason,
+        },
+      };
+      const reply = await economyReply(economy, interaction);
+      expect(reply.content).to.equal(
+        `### <@${bob}>님의 경험치를 ${label}했습니다. 100 xp · 사유: ${reason}`,
+      );
+      expect(reply.allowedMentions).to.deep.equal({
+        parse: [],
+        repliedUser: false,
+        users: [bob],
+      });
+      expect(await economyReply(economy, interaction)).to.deep.equal(reply);
+      expect(store.profile(guildId, bob).xp).to.equal(
+        before + (operation === 'add' ? 100 : -100),
+      );
+    });
+  }
+
   it('captures fractional configured gift fees in immutable receipts rather than deriving a rounded effective rate', async () => {
     await credit(alice);
     await economy.execute('settings.update', owner, {
@@ -4876,6 +4918,52 @@ describe('XP economy transactions and durable recovery', () => {
     });
     expect(response.flags).to.equal(undefined);
   });
+
+  for (const [commandName, operation, label] of [
+    [XP_KO.addCommand, 'add', '추가'],
+    [XP_KO.removeCommand, 'remove', '제거'],
+  ]) {
+    it(`passes target-only mentions through public deferred ${operation} adjustment replies`, async () => {
+      if (operation === 'remove') await credit(bob);
+      let response,
+        deferred = false;
+      await handleXpInteraction(
+        {
+          guildId,
+          id: '888888888888888888',
+          commandName,
+          user: { id: owner },
+          isChatInputCommand: () => true,
+          options: {
+            getUser: () => ({ id: bob }),
+            getInteger: () => 100,
+            getString: () => null,
+          },
+          async deferReply(options) {
+            deferred = true;
+            expect(options).to.equal(undefined);
+          },
+          async editReply(value) {
+            expect(deferred).to.equal(true);
+            response = value;
+          },
+        },
+        store,
+        { guildId, active: true },
+        () => false,
+        economy,
+      );
+      expect(response.content).to.equal(
+        `### <@${bob}>님의 경험치를 ${label}했습니다. 100 xp · 사유: ${XP_KO.adjustReasonOmitted}`,
+      );
+      expect(response.allowedMentions).to.deep.equal({
+        parse: [],
+        repliedUser: false,
+        users: [bob],
+      });
+      expect(response.flags).to.equal(undefined);
+    });
+  }
 
   it('defers commands before trusted membership and permission fetches', async () => {
     let deferred = false,

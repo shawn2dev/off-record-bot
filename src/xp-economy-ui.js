@@ -357,11 +357,6 @@ export async function economyReply(
   { onGame, onGameReply } = {},
 ) {
   const userId = interaction.user.id;
-  const namedResult = async (action, input) =>
-    economy.store.withMemberNames(
-      economy.guildId,
-      await economy.execute(action, userId, input),
-    );
   const key = interaction.id;
   const expires = Math.floor(Date.now() / 1000) + 600;
   const pvpGame = XP_PVP_GAMES.find(
@@ -532,19 +527,20 @@ export async function economyReply(
       allowedMentions: { ...mentions, users: [result.userId] },
     };
   }
-  if (name === XP_KO.addCommand || name === XP_KO.removeCommand)
-    return payload(
-      XP_KO.adjustResult(
-        await namedResult('xp.adjust', {
-          userId: options.getUser(XP_KO.memberOption).id,
-          amount: readAmount(options),
-          operation: name === XP_KO.addCommand ? 'add' : 'remove',
-          reason:
-            options.getString(XP_KO.reasonOption) ?? XP_KO.adjustReasonOmitted,
-          key,
-        }),
-      ),
-    );
+  if (name === XP_KO.addCommand || name === XP_KO.removeCommand) {
+    const result = await economy.execute('xp.adjust', userId, {
+      userId: options.getUser(XP_KO.memberOption).id,
+      amount: readAmount(options),
+      operation: name === XP_KO.addCommand ? 'add' : 'remove',
+      reason:
+        options.getString(XP_KO.reasonOption) ?? XP_KO.adjustReasonOmitted,
+      key,
+    });
+    return {
+      ...payload(XP_KO.adjustResult(result)),
+      allowedMentions: { ...mentions, users: [result.userId] },
+    };
+  }
   if (name === XP_KO.raffleCommand) {
     if (options.getInteger(XP_KO.winnersOption))
       throw new XpError('RAFFLE_COMMAND_UPDATED');

@@ -282,7 +282,9 @@ from 0-100%. Deliberately splitting small transfers to avoid rounded fees is
 allowed. Gifts cannot target self, bots or inactive/nonmembers.
 Gift confirmations use a level-three Markdown heading and a native Discord user
 mention for the recipient, with only that recipient allowlisted for mention
-notifications. Other replies retain their no-ping policy. Whole-XP amounts use
+notifications. Single-member adjustment confirmations use the same heading
+and target-only mention policy. Other replies retain their no-ping policy.
+Gift whole-XP amounts use
 commas and the applied dashboard fee percentage captured in each new receipt,
 with no space before `xp`:
 `### <@USER_ID>님에게 4,250xp를 선물했습니다. (보낸 5,000xp · 수수료(15%) 차감 750xp)`.
@@ -813,6 +815,10 @@ record explicitly uses `사유 미입력`; supplied reasons retain their existin
 validation. Dashboard adjustment reasons remain required. `/경험치추첨` is not
 admin-only; only disabling the initiator's experience deduction requires raffle
 administrator access.
+Adjustment confirmations render as
+`### <@USER_ID>님의 경험치를 추가했습니다. 100 xp · 사유: 보상`
+(or `제거했습니다.`), with mention notifications allowlisted only for the target.
+Mentions included in a supplied reason cannot notify other users or roles.
 
 Purchase review (delivery retry, completion and experience return) remains
 available through the dashboard only; `/내구매` still shows members their own
@@ -1088,11 +1094,12 @@ overwriting another administrator. Product edits and purchases also carry the
 displayed product version.
 
 User-facing bot messages and dashboard records use guild nicknames, falling
-back to Discord display names when no nickname exists. Discord rankings are
-the exception: `/순위` and its experience/attendance ranking buttons render
-users as `<@userId>` mentions so Discord resolves clickable user identities,
-with `allowedMentions.parse` empty to suppress notifications. Ranking output
-does not depend on the display-name cache. Schema v4 stores the
+back to Discord display names when no nickname exists. Discord rankings and
+gift/adjustment confirmations instead render users as `<@userId>` mentions so
+Discord resolves clickable user identities. `/순위` and its experience/attendance
+ranking buttons use empty `allowedMentions.parse` to suppress notifications;
+gift/adjustment confirmations allowlist only the affected user. These outputs
+do not depend on the display-name cache. Schema v4 stores the
 last confirmed name per guild/user, independently of XP resets and departures.
 Startup member synchronization, Gateway joins/updates and trusted Discord
 reads update these names; older lookups cannot overwrite newer observations.

@@ -172,7 +172,7 @@ describe('Guild member display names', () => {
     );
   });
 
-  it('renders ranking and gift user mentions while keeping escaped guild names for adjustments and raffles', () => {
+  it('renders ranking, gift and adjustment user mentions while keeping escaped guild names for raffles', () => {
     store.rememberMemberNames(guild, [member(user, name)], 10);
     store.message(guild, user, 'ranking-message', 10);
     store.checkIn(guild, user, 10);
@@ -192,7 +192,18 @@ describe('Guild member display names', () => {
     });
     expect(XP_KO.giftResult(named)).to.include(`### <@${user}>`);
     expect(XP_KO.giftResult(named)).not.to.include(escapeMarkdown(name));
-    expect(XP_KO.adjustResult(named)).not.to.include(user);
+    for (const [operation, label] of [
+      ['add', '추가'],
+      ['remove', '제거'],
+    ]) {
+      for (const displayName of [name, null]) {
+        expect(
+          XP_KO.adjustResult({ ...named, operation, displayName }),
+        ).to.equal(
+          `### <@${user}>님의 경험치를 ${label}했습니다. 10 xp · 사유: 보상`,
+        );
+      }
+    }
     expect(
       XP_KO.raffleResult({ totalXp: 10, winners: [named] }),
     ).not.to.include(user);

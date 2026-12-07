@@ -402,7 +402,7 @@ export const XP_KO = Object.freeze({
     return `### ${userMention(result.userId)}님에게 ${wholeXpNumber(result.receivedXp)}${XP_KO.xpUnit}를 선물했습니다. (보낸 ${wholeXpNumber(result.amountXp)}${XP_KO.xpUnit} · 수수료(${rate}) 차감 ${wholeXpNumber(result.feeXp)}${XP_KO.xpUnit})`;
   },
   adjustResult: (result) =>
-    `${memberName(result)}님의 경험치를 ${result.operation === 'set' ? '지정' : result.operation === 'add' ? '추가' : '제거'}했습니다. ${XP_KO.xpValue(result.amountXp)} · 사유: ${result.reason}`,
+    `### ${userMention(result.userId)}님의 경험치를 ${result.operation === 'set' ? '지정' : result.operation === 'add' ? '추가' : '제거'}했습니다. ${XP_KO.xpValue(result.amountXp)} · 사유: ${result.reason}`,
   gameResult: (result) =>
     `결과: ${result.outcomeLabel ?? XP_KO.gameOutcomes[result.outcome] ?? result.outcome}\n참여 경험치 ${XP_KO.xpValue(result.amountXp)} · 획득 경험치(사용분 포함) ${XP_KO.xpValue(result.payoutXp)} · 경험치 변동 ${XP_KO.xpValue(result.netXp)}\n적용 장기 기대 지급률 ${result.rtp}% · 보유 경험치 ${XP_KO.xpValue(result.profile.xp)}`,
   rafflePreview: (result) =>
