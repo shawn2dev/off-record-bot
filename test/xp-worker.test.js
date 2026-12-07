@@ -35,6 +35,121 @@ const environment = (fetch) => ({
 describe('Private XP Worker gateway', () => {
   afterEach(() => sinon.restore());
 
+  it('raises the body cap only for exact hosting chunk PUT paths and preserves the existing cap elsewhere', async () => {
+    const upstream = sinon
+      .stub()
+      .callsFake(async () => Response.json({ allowed: true }));
+    const path = `/api/owner/hosting/uploads/${'a'.repeat(36)}/0`;
+    const init = {
+      method: 'PUT',
+      headers: {
+        'Content-Length': String(8 * 1024 * 1024),
+        'Content-Type': 'application/octet-stream',
+        Authorization: 'Bearer test-owner-session',
+      },
+      body: 'chunk',
+    };
+    expect(
+      (await worker.fetch(request(path, init), environment(upstream))).status,
+    ).to.equal(200);
+    const [admissionUrl, admission] = upstream.firstCall.args;
+    expect(new URL(admissionUrl).pathname).to.equal(
+      '/api/owner/hosting/upload-access',
+    );
+    expect(admission.method).to.equal('GET');
+    expect(admission.body).to.equal(undefined);
+    expect(admission.headers.has('Content-Type')).to.equal(false);
+    expect(admission.headers.has('Content-Length')).to.equal(false);
+    expect(admission.headers.get('Authorization')).to.equal(
+      'Bearer test-owner-session',
+    );
+    expect(upstream.lastCall.args[1].method).to.equal('PUT');
+    expect(upstream.lastCall.args[1].headers.get('Content-Type')).to.equal(
+      'application/octet-stream',
+    );
+    for (const target of [
+      '/api/settings/games',
+      '/api/owner/hosting/restore',
+      `${path}/other`,
+    ]) {
+      expect(
+        (await worker.fetch(request(target, init), environment(upstream)))
+          .status,
+      ).to.equal(413);
+    }
+    expect(
+      (
+        await worker.fetch(
+          request(path, { ...init, method: 'POST' }),
+          environment(upstream),
+        )
+      ).status,
+    ).to.equal(413);
+    expect(
+      (
+        await worker.fetch(
+          request(path, {
+            ...init,
+            headers: { 'Content-Length': String(8 * 1024 * 1024 + 1) },
+          }),
+          environment(upstream),
+        )
+      ).status,
+    ).to.equal(413);
+    expect(upstream.calledTwice).to.equal(true);
+  });
+
+  it('does not send an upload body to Oracle when owner admission is denied or rate limited', async () => {
+    for (const status of [401, 403, 429, 503]) {
+      const upstream = sinon.stub().resolves(
+        Response.json(
+          { error: { code: 'DENIED' } },
+          {
+            status,
+            headers: {
+              'Retry-After': '60',
+              'Access-Control-Allow-Origin': SITE,
+            },
+          },
+        ),
+      );
+      const response = await worker.fetch(
+        request(`/api/owner/hosting/uploads/${'a'.repeat(36)}/0`, {
+          method: 'PUT',
+          body: 'private chunk bytes',
+          headers: { 'Content-Type': 'application/octet-stream' },
+        }),
+        environment(upstream),
+      );
+      expect(response.status).to.equal(status);
+      expect(response.headers.get('Retry-After')).to.equal('60');
+      expect(response.headers.get('Access-Control-Allow-Origin')).to.equal(
+        SITE,
+      );
+      expect(response.headers.get('Cache-Control')).to.equal('no-store');
+      expect(upstream.calledOnce).to.equal(true);
+      expect(upstream.firstCall.args[1].body).to.equal(undefined);
+      expect(upstream.firstCall.args[1].method).to.equal('GET');
+    }
+  });
+
+  it('fails closed without forwarding chunks when upload admission is malformed', async () => {
+    sinon.stub(console, 'error');
+    for (const body of ['{}', 'null', 'not json']) {
+      const upstream = sinon.stub().resolves(new Response(body));
+      const response = await worker.fetch(
+        request(`/api/owner/hosting/uploads/${'a'.repeat(36)}/0`, {
+          method: 'PUT',
+          body: 'chunk',
+        }),
+        environment(upstream),
+      );
+      expect(response.status).to.equal(503);
+      expect(upstream.calledOnce).to.equal(true);
+      expect(upstream.firstCall.args[1].body).to.equal(undefined);
+    }
+  });
+
   it('uses the bound service and public Host without forwarding spoofable proxy headers', async () => {
     const upstream = sinon.stub().resolves(new Response('{"status":"ok"}'));
     const response = await worker.fetch(

@@ -1163,8 +1163,48 @@ scripts.
 
 ### Backups
 
+The owner-only **호스팅 서버 관리** page (`#/owner/hosting`) reports filesystem
+usage and lists DB-only snapshots newest first, with authenticated downloads.
+Only regular `xp-*.sqlite` files with SQLite headers from the DB sibling
+`backups` directory are eligible; deployment archives, symlinks, caller-supplied
+paths and private environment files are never served. No public download links
+or bearer credentials in URLs are created. Root-protected deployment bundles
+are deliberately excluded.
+
+The owner can prepare a listed snapshot or upload a single SQLite file
+(maximum 256 MiB, sequential 8 MiB chunks). Existing edge/IP/user limits still
+apply; the browser waits on explicit rate-limit responses. The Worker checks
+owner authorization through a body-free private request before forwarding
+any chunk body to Oracle. Unfinished uploads expire after 30 minutes of
+inactivity; validated preparations expire after 10 minutes.
+A worker thread bounds validation to 60 seconds and checks the
+exact current schema, authentication schema, active guild, SQLite integrity,
+foreign keys, stored JSON/settings and every XP ledger balance. Older/newer
+schemas are rejected, not automatically migrated. Missing runtime metadata is
+bound to the validated current guild so restoration never falls back to another
+configured server. Preparing or downloading never changes live data.
+
+Restoring requires typing `복구` and a second confirmation. After the HTTP
+response, the runtime stops admitting actions, drains work and closes SQLite.
+It makes a consistent DB-only safety snapshot, revokes restored login/voice
+sessions, journals an atomic replacement, then rebuilds all runtime services.
+Only successful Discord membership synchronization commits the restore.
+An interrupted or unsuccessful startup restores the previous DB on process
+restart; failures are reported on the hosting page after login. Pre-restore
+snapshots share the normal DB retention policy. The last restore outcome is
+stored outside SQLite so it survives a database rollback.
+
+All DB records, including bot settings, roll back to the snapshot, but already
+granted Discord roles/messages do not. Every user must log in again. Private
+environment files are never read, exported, replaced or included in
+this feature; no shell, systemd or arbitrary host-management endpoint is added.
+Backups remain on the same filesystem: download important snapshots to an
+independent device for VM/disk-loss protection.
+
 The timer runs daily around 03:00 UTC. It uses SQLite online `.backup` and an
-integrity check, retaining seven days under `/var/lib/off-record-xp/backups`.
+integrity check, publishes the completed snapshot with an atomic rename, and
+removes snapshots older than six full days at the next successful run
+(normally about seven to eight days) under `/var/lib/off-record-xp/backups`.
 Do not copy just an active WAL-mode database file. On the Mac, run
 `bash scripts/fetch-xp-backup.sh` after privately setting both `XP_SSH_HOST`
 and `XP_SSH_KEY` to create a fresh backup and download the

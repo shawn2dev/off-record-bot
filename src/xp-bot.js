@@ -41,6 +41,7 @@ import {
 } from './xp-economy-ui.js';
 import { readXpApiConfig, startXpApi } from './xp-api.js';
 import { readXpOwnerId } from './xp-settings.js';
+import { XpHosting, recoverHostingRestore } from './xp-hosting.js';
 
 const rankingKinds = ['xp', 'total', 'streak'];
 
@@ -468,6 +469,7 @@ export async function run() {
     return;
   }
   let restart;
+  recoverHostingRestore(initial.databasePath);
   do {
     const store = new XpStore(initial.databasePath);
     const { guildId } = activeXpGuild(store, initial.guildId);
@@ -486,6 +488,14 @@ export async function runXpRuntime(
   } = {},
 ) {
   const apiConfig = readXpApiConfig(environment, config);
+  const hosting =
+    config.databasePath && config.databasePath !== ':memory:'
+      ? new XpHosting({
+          databasePath: config.databasePath,
+          store,
+          guildId: config.guildId,
+        })
+      : null;
   const client = makeClient({
     rest: { timeout: 4000, retries: 0, rejectOnRateLimit: () => true },
     intents: [
@@ -516,6 +526,7 @@ export async function runXpRuntime(
   let stopping = false;
   let switching = false;
   let restart = false;
+  let restore;
   let resolveStopped;
   const stopped = new Promise((resolve) => {
     resolveStopped = resolve;
@@ -545,6 +556,7 @@ export async function runXpRuntime(
     admin: createXpGuildAdmin(client, config.applicationId, store),
     commands: xpCommands(),
     pause: async (drain) => {
+      if (hosting?.busy) throw new XpError('HOST_BUSY');
       switching = true;
       await drain();
       await Promise.allSettled([...interactions]);
@@ -573,18 +585,27 @@ export async function runXpRuntime(
         }
       } finally {
         try {
-          store.close();
-          await client.destroy();
+          try {
+            store.close();
+          } finally {
+            await client.destroy();
+          }
         } finally {
           process.removeListener('SIGTERM', signalStop);
           process.removeListener('SIGINT', signalStop);
-          resolveStopped(restart);
         }
       }
     }
+    if (restore) await hosting.install(restore);
   };
   const stop = () => {
-    stopTask ??= stopRuntime();
+    stopTask ??= stopRuntime().then(
+      () => resolveStopped(restart),
+      (error) => {
+        resolveStopped(false);
+        throw error;
+      },
+    );
     return stopTask;
   };
   const fail = () => {
@@ -652,11 +673,16 @@ export async function runXpRuntime(
         return;
       }
       console.log('XP tracking active.');
+      hosting?.confirmStartup();
       void economy.tick().catch(fail);
     } catch {
       console.error(
         'Guild synchronization failed. Check guild access and Server Members Intent.',
       );
+      if (hosting?.pendingRestore) {
+        // A restored database is not committed until Discord synchronization succeeds.
+        fail();
+      }
     } finally {
       initializing = false;
     }
@@ -802,6 +828,14 @@ export async function runXpRuntime(
         config: apiConfig,
         isAvailable,
         guildControl,
+        hosting,
+        onDatabaseRestore: (id) => {
+          if (stopping) return;
+          restore = id;
+          restart = true;
+          switching = true;
+          void stop().catch(fail);
+        },
         onGuildChanged: () => {
           if (stopping) return;
           restart = true;

@@ -12,6 +12,7 @@ import { XpAuth } from '../src/xp-auth.js';
 import { activeXpGuild } from '../src/xp-guild-control.js';
 import { runXpRuntime } from '../src/xp-bot.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
+import { recoverHostingRestore } from '../src/xp-hosting.js';
 
 const OLD = '111111111111111118';
 const NEXT = '111111111111111120';
@@ -71,6 +72,178 @@ class FakeClient extends EventEmitter {
 }
 
 describe('Guild-bound runtime replacement', () => {
+  it('never replaces the DB when draining the runtime fails and reports the interrupted request on restart', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'offrecord-runtime-drain-'));
+    const path = join(directory, 'xp.sqlite');
+    const store = new XpStore(path);
+    const client = new FakeClient();
+    const previousExitCode = process.exitCode;
+    let options;
+    let completed;
+    try {
+      completed = runXpRuntime(
+        {
+          token: 'test-token',
+          guildId: OLD,
+          applicationId: APP,
+          databasePath: path,
+          excludedChannelIds: [],
+          nicknamePaused: true,
+        },
+        store,
+        {
+          environment: env,
+          makeClient: () => client,
+          makeApi: async (value) => {
+            options = value;
+            new XpAuth(store, value.config, { discord: value.discord });
+            return {
+              close: async () => {
+                throw new Error('test drain failure');
+              },
+            };
+          },
+        },
+      );
+      for (let count = 0; count < 10 && !options?.isAvailable(); count++)
+        await setImmediate();
+      store.database
+        .prepare('VACUUM INTO ?')
+        .run(join(directory, 'backups', 'xp-drain.sqlite'));
+      const { hosting } = options;
+      await hosting.prepareBackup(hosting.catalogue()[0].id);
+      await hosting.job.validation;
+      store.activate(OLD, NEXT, Date.now());
+      const id = hosting.claim({
+        id: hosting.job.id,
+        proof: hosting.job.proof,
+        confirmation: '복구',
+      });
+      options.onDatabaseRestore(id);
+      expect(await completed).to.equal(false);
+      await setImmediate();
+      expect(client.destroyed).to.equal(true);
+      expect(hosting.pendingRestore).to.equal(false);
+      recoverHostingRestore(path);
+      const saved = new XpStore(path);
+      try {
+        expect(saved.member(OLD, NEXT).active).to.equal(1);
+      } finally {
+        saved.close();
+      }
+      expect(hosting.status().lastRestore.state).to.equal('failed');
+    } finally {
+      if (!client.destroyed && options) {
+        options.onGuildChanged();
+        await completed;
+        await setImmediate();
+      }
+      process.exitCode = previousExitCode;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  for (const startupFails of [false, true]) {
+    it(`drains, restores and ${startupFails ? 'rolls back after a failed' : 'commits after a successful'} fresh Discord startup`, async () => {
+      const directory = mkdtempSync(
+        join(tmpdir(), 'offrecord-runtime-restore-'),
+      );
+      const path = join(directory, 'xp.sqlite');
+      const config = {
+        token: 'test-token',
+        guildId: OLD,
+        applicationId: APP,
+        databasePath: path,
+        excludedChannelIds: [],
+        nicknamePaused: true,
+      };
+      const previousExitCode = process.exitCode;
+      let active;
+      const launch = async (failStartup = false) => {
+        const store = new XpStore(path);
+        const client = new FakeClient();
+        if (failStartup) client.guilds.cache.get(OLD).available = false;
+        let options;
+        let closed = false;
+        const completed = runXpRuntime(config, store, {
+          environment: env,
+          makeClient: () => client,
+          makeApi: async (value) => {
+            options = value;
+            new XpAuth(store, value.config, { discord: value.discord });
+            return {
+              close: async () => {
+                closed = true;
+              },
+            };
+          },
+        });
+        active = { completed, options: () => options };
+        if (!failStartup) {
+          for (let count = 0; count < 10 && !options?.isAvailable(); count++)
+            await setImmediate();
+          expect(options.isAvailable()).to.equal(true);
+        }
+        return {
+          store,
+          client,
+          options: () => options,
+          completed,
+          isClosed: () => closed,
+        };
+      };
+      try {
+        const old = await launch();
+        old.store.database
+          .prepare('VACUUM INTO ?')
+          .run(join(directory, 'backups', 'xp-runtime.sqlite'));
+        const hosting = old.options().hosting;
+        await hosting.prepareBackup(hosting.catalogue()[0].id);
+        await hosting.job.validation;
+        expect(hosting.job.state).to.equal('ready');
+        old.store.activate(OLD, NEXT, Date.now());
+        const id = hosting.claim({
+          id: hosting.job.id,
+          proof: hosting.job.proof,
+          confirmation: '복구',
+        });
+        old.options().onDatabaseRestore(id);
+        expect(await old.completed).to.equal(true);
+        active = null;
+        expect(old.isClosed()).to.equal(true);
+        expect(old.client.destroyed).to.equal(true);
+        expect(() => old.store.database.prepare('SELECT 1')).to.throw();
+        const next = await launch(startupFails);
+        if (startupFails) {
+          expect(await next.completed).to.equal(false);
+          active = null;
+          recoverHostingRestore(path);
+          const restored = new XpStore(path);
+          try {
+            expect(restored.member(OLD, NEXT).active).to.equal(1);
+          } finally {
+            restored.close();
+          }
+        } else {
+          expect(next.store.member(OLD, NEXT)).to.equal(undefined);
+          expect(next.options().hosting.status().lastRestore.state).to.equal(
+            'completed',
+          );
+          next.options().onGuildChanged();
+          await next.completed;
+          active = null;
+        }
+      } finally {
+        if (active) {
+          active.options()?.onGuildChanged();
+          await active.completed;
+        }
+        process.exitCode = previousExitCode;
+        rmSync(directory, { recursive: true, force: true });
+      }
+    });
+  }
+
   it('drains and closes the old runtime, reloads the durable guild and removes signal listeners', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'offrecord-runtime-'));
     const path = join(directory, 'xp.sqlite');

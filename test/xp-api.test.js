@@ -2,6 +2,12 @@ import { expect } from 'chai';
 import { beforeEach, afterEach, describe, it } from 'mocha';
 import sinon from 'sinon';
 import { createHash, randomBytes } from 'node:crypto';
+import { mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Buffer } from 'node:buffer';
+import { Readable } from 'node:stream';
+import { EventEmitter } from 'node:events';
 import { XpStore } from '../src/xp-store.js';
 import { XpAuth } from '../src/xp-auth.js';
 import { readXpApiConfig, startXpApi, XpApi } from '../src/xp-api.js';
@@ -17,6 +23,30 @@ const APP = '345678901234567890';
 const LOCAL_DASHBOARD = 'http://localhost:3000/dashboard';
 const owner = { userId: XP_OWNER_ID, roleIds: [] };
 describe('Guild switch response ordering', () => {
+  it('starts database restoration only after its own response and not another finishing request', async () => {
+    let finishRead, finishRestore;
+    const restored = [];
+    const api = {
+      inFlight: new Set(),
+      onDatabaseRestore: (id) => restored.push(id),
+      handle(request, response, operation) {
+        return new Promise((resolve) => {
+          if (request === 'restore') {
+            operation.restore = 'prepared-db';
+            finishRestore = resolve;
+          } else finishRead = resolve;
+        });
+      },
+    };
+    const read = XpApi.prototype.run.call(api, 'read');
+    const restore = XpApi.prototype.run.call(api, 'restore');
+    finishRead();
+    await read;
+    expect(restored).to.deep.equal([]);
+    finishRestore();
+    await restore;
+    expect(restored).to.deep.equal(['prepared-db']);
+  });
   it('does not let another finishing request restart the runtime before the switch response', async () => {
     let finishRead, finishSwitch;
     let restarts = 0;
@@ -870,6 +900,207 @@ describe('Authenticated HTTP API', () => {
       },
       redirect: 'manual',
     });
+
+  it('protects every hosting surface with authenticated owner identity before reading raw bodies', async () => {
+    const hosting = {
+      status: sinon.stub().returns({ items: [] }),
+      chunk: sinon.stub(),
+      begin: sinon.stub(),
+    };
+    running.api.hosting = hosting;
+    const root = '/api/owner/hosting';
+    expect((await request(base, config, '', root)).status).to.equal(401);
+    for (const [path, method] of [
+      [root, 'GET'],
+      [`${root}/upload-access`, 'GET'],
+      [`${root}/uploads`, 'POST'],
+      [`${root}/uploads/${'a'.repeat(36)}/0`, 'PUT'],
+      [`${root}/backups/${'a'.repeat(32)}/download`, 'GET'],
+    ]) {
+      const options =
+        method === 'GET'
+          ? {}
+          : {
+              method,
+              body: Buffer.alloc(32769),
+              headers: { 'Content-Type': 'application/octet-stream' },
+            };
+      expect(
+        (await request(base, config, token, path, options)).status,
+      ).to.equal(403);
+    }
+    expect(
+      hosting.status.called || hosting.chunk.called || hosting.begin.called,
+    ).to.equal(false);
+    identity = XP_OWNER_ID;
+    token = (await login(running.api.auth, config)).accessToken;
+    expect((await request(base, config, token, root)).status).to.equal(200);
+    expect(hosting.status.calledOnce).to.equal(true);
+    const admission = await request(
+      base,
+      config,
+      token,
+      `${root}/upload-access`,
+    );
+    expect(admission.status).to.equal(200);
+    expect(await admission.json()).to.deep.equal({ allowed: true });
+    expect(
+      (await request(base, config, token, `${root}?path=/etc/private.env`))
+        .status,
+    ).to.equal(400);
+  });
+
+  it('accepts raw hosting chunks beyond the JSON limit only on their exact authenticated owner path', async () => {
+    identity = XP_OWNER_ID;
+    token = (await login(running.api.auth, config)).accessToken;
+    const received = [];
+    running.api.hosting = {
+      chunk: (id, offset, bytes) => {
+        received.push({ id, offset, bytes });
+        return { received: bytes.length };
+      },
+    };
+    const path = `/api/owner/hosting/uploads/${'a'.repeat(36)}/0`;
+    const bytes = Buffer.alloc(65536, 7);
+    const options = {
+      method: 'PUT',
+      body: bytes,
+      headers: { 'Content-Type': 'application/octet-stream' },
+    };
+    const response = await request(base, config, token, path, options);
+    expect(response.status).to.equal(200);
+    expect((await response.json()).received).to.equal(bytes.length);
+    expect(received[0].bytes).to.deep.equal(bytes);
+    expect(
+      (await request(base, config, token, `${path}?path=private.env`, options))
+        .status,
+    ).to.equal(400);
+    expect(
+      (await request(base, config, token, '/api/settings/attendance', options))
+        .status,
+    ).to.equal(415);
+    expect(received).to.have.length(1);
+  });
+
+  it('streams authenticated no-store DB attachments without tokens or private paths in download URLs', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'offrecord-http-backup-'));
+    try {
+      const file = join(directory, 'snapshot.sqlite');
+      store.database.prepare('VACUUM INTO ?').run(file);
+      const expected = readFileSync(file);
+      running.api.hosting = {
+        backup: () => ({
+          fd: openSync(file, 'r'),
+          entry: { name: 'xp-test.sqlite', sizeBytes: expected.length },
+        }),
+      };
+      const path = `/api/owner/hosting/backups/${'b'.repeat(32)}/download`;
+      expect((await request(base, config, token, path)).status).to.equal(403);
+      identity = XP_OWNER_ID;
+      token = (await login(running.api.auth, config)).accessToken;
+      const response = await request(base, config, token, path);
+      expect(response.status).to.equal(200);
+      expect(response.headers.get('Content-Type')).to.equal(
+        'application/vnd.sqlite3',
+      );
+      expect(response.headers.get('Content-Disposition')).to.equal(
+        'attachment; filename="xp-test.sqlite"',
+      );
+      expect(response.headers.get('Cache-Control')).to.include('no-store');
+      expect(Buffer.from(await response.arrayBuffer())).to.deep.equal(expected);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects restoration during a guild change and acknowledges a claimed job before restarting', async () => {
+    identity = XP_OWNER_ID;
+    token = (await login(running.api.auth, config)).accessToken;
+    const claim = sinon.stub().returns('prepared-id');
+    const restart = sinon.stub();
+    running.api.hosting = { claim };
+    running.api.guildControl = { changing: true };
+    running.api.onDatabaseRestore = restart;
+    const options = {
+      method: 'POST',
+      body: JSON.stringify({ id: 'id', proof: 'proof', confirmation: '복구' }),
+    };
+    const path = '/api/owner/hosting/restore';
+    expect((await request(base, config, token, path, options)).status).to.equal(
+      409,
+    );
+    expect(claim.called).to.equal(false);
+    running.api.guildControl.changing = false;
+    const response = await request(base, config, token, path, options);
+    expect(response.status).to.equal(200);
+    expect(await response.json()).to.deep.equal({
+      accepted: true,
+      loginRequired: true,
+    });
+    expect(restart.calledOnceWithExactly('prepared-id')).to.equal(true);
+  });
+
+  it('never restores when its deadline expires while reading the owner confirmation body', async () => {
+    identity = XP_OWNER_ID;
+    token = (await login(running.api.auth, config)).accessToken;
+    const claim = sinon.stub().returns('prepared-id');
+    const restart = sinon.stub();
+    running.api.hosting = { claim };
+    running.api.onDatabaseRestore = restart;
+    const input = new Readable({ read() {} });
+    Object.assign(input, {
+      url: '/api/owner/hosting/restore',
+      method: 'POST',
+      headers: {
+        origin: new URL(config.dashboardUrl).origin,
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      socket: { remoteAddress: '127.0.0.1' },
+    });
+    class ResponseStub extends EventEmitter {
+      setHeader() {}
+      writeHead(status) {
+        this.statusCode = status;
+        this.headersSent = true;
+      }
+      end() {
+        this.writableEnded = true;
+        this.writableFinished = true;
+        this.emit('finish');
+      }
+    }
+    const response = new ResponseStub();
+    let expire, bodyStarted;
+    const reading = new Promise((resolve) => {
+      bodyStarted = resolve;
+    });
+    const original = globalThis.setTimeout;
+    const timer = sinon
+      .stub(globalThis, 'setTimeout')
+      .callsFake((callback, ms, ...args) => {
+        if (ms === 15000) {
+          expire = callback;
+          return { unref() {} };
+        }
+        if (ms === 8000) bodyStarted();
+        return original(callback, ms, ...args);
+      });
+    try {
+      const completed = running.api.run(input, response);
+      await reading;
+      expire();
+      input.push(
+        JSON.stringify({ id: 'id', proof: 'proof', confirmation: '복구' }),
+      );
+      input.push(null);
+      await completed;
+      expect(response.statusCode).to.equal(408);
+      expect(claim.called || restart.called).to.equal(false);
+    } finally {
+      timer.restore();
+    }
+  });
 
   it('exposes and saves activity settings only with their delegated permission and checks versions and formula validation', async () => {
     const path = '/api/settings/activity';

@@ -26,6 +26,18 @@ const messages = Object.freeze({
   REQUEST_TIMEOUT:
     '요청 시간이 초과되었습니다. 처리 내역을 확인한 뒤 다시 시도해 주세요.',
   INTERNAL_ERROR: '요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+  HOST_BUSY:
+    '다른 DB 작업이 진행 중입니다. 완료를 기다리거나 기존 작업을 취소해 주세요.',
+  HOST_DB_SIZE:
+    'DB 파일 크기가 올바르지 않습니다. 최대 256 MiB까지 지원합니다.',
+  HOST_DISK_LOW: '안전하게 복구하기 위한 서버 여유 공간이 부족합니다.',
+  HOST_JOB_EXPIRED:
+    '복구 준비가 만료되었거나 업로드 순서가 올바르지 않습니다. 다시 준비해 주세요.',
+  HOST_DB_INVALID:
+    'DB 무결성 또는 경험치 원장 검증에 실패했습니다. 다른 백업을 선택해 주세요.',
+  HOST_DB_INCOMPATIBLE:
+    '현재 봇과 DB 구조가 일치하지 않습니다. 동일한 버전의 백업을 사용해 주세요.',
+  HOST_DB_GUILD: '현재 디스코드 서버의 DB가 아닙니다.',
 });
 
 export class XpApiError extends XpError {

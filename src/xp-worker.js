@@ -1,5 +1,10 @@
 import { XpApiError, xpApiError } from './xp-api-errors.js';
 import { enforceXpEdgeLimits } from './xp-edge-limits.js';
+import {
+  HOSTING_CHUNK_BYTES,
+  hostingChunkPath,
+  hostingDownloadPath,
+} from './xp-hosting-protocol.js';
 
 const methods = new Set(['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS']);
 const forwardedHeaders = [
@@ -40,6 +45,12 @@ function failure(
   return new Response(JSON.stringify(error.body), { status, headers });
 }
 
+function uncached(response) {
+  const result = new Response(response.body, response);
+  result.headers.set('Cache-Control', 'no-store');
+  return result;
+}
+
 export default {
   async fetch(request, env) {
     if (!env.XP_API_ORIGIN || typeof env.PRIVATE_API?.fetch !== 'function') {
@@ -64,7 +75,11 @@ export default {
     const length = request.headers.get('Content-Length');
     if (length !== null && !/^\d+$/.test(length))
       return failure(request, env, 'INVALID_REQUEST', 400);
-    if (length !== null && Number(length) > 32768)
+    const chunk = request.method === 'PUT' && hostingChunkPath(url.pathname);
+    if (
+      length !== null &&
+      Number(length) > (chunk ? HOSTING_CHUNK_BYTES : 32768)
+    )
       return failure(request, env, 'BODY_TOO_LARGE', 413);
     if (request.method === 'GET' && request.body)
       return failure(request, env, 'INVALID_REQUEST', 400);
@@ -95,16 +110,37 @@ export default {
     if (clientIp) headers.set('CF-Connecting-IP', clientIp);
     url.protocol = 'http:';
     try {
+      if (chunk) {
+        const admissionHeaders = new Headers(headers);
+        admissionHeaders.delete('Content-Type');
+        admissionHeaders.delete('Content-Length');
+        admissionHeaders.set('Accept', 'application/json');
+        const admission = await env.PRIVATE_API.fetch(
+          new URL('/api/owner/hosting/upload-access', url).href,
+          {
+            method: 'GET',
+            headers: admissionHeaders,
+            redirect: 'manual',
+            signal: AbortSignal.timeout(10000),
+          },
+        );
+        if (!admission.ok) return uncached(admission);
+        if (
+          admission.status !== 200 ||
+          (await admission.json()).allowed !== true
+        )
+          throw new Error('Invalid upload authorization response.');
+      }
       const response = await env.PRIVATE_API.fetch(url.href, {
         method: request.method,
         headers,
         body: request.body,
         redirect: 'manual',
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(
+          hostingDownloadPath(url.pathname) ? 180000 : chunk ? 60000 : 20000,
+        ),
       });
-      const result = new Response(response.body, response);
-      result.headers.set('Cache-Control', 'no-store');
-      return result;
+      return uncached(response);
     } catch (error) {
       console.error('XP API upstream connection failed.', {
         name: error.name,

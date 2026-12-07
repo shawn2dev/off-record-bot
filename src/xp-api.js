@@ -1,6 +1,8 @@
 import { createServer } from 'node:http';
 import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { XpAuth } from './xp-auth.js';
 import { XpApiError, xpApiError } from './xp-api-errors.js';
 import { XpApiGate, XpApiLimits, xpRequestIp } from './xp-api-limits.js';
@@ -12,6 +14,11 @@ import {
 } from './xp-settings.js';
 import { readXpApiConfig } from './xp-api-config.js';
 import { ROLE_PERMISSION_CATALOG } from './xp-role-policy.js';
+import {
+  HOSTING_CHUNK_BYTES,
+  hostingChunkPath,
+  hostingDownloadPath,
+} from './xp-hosting-protocol.js';
 
 export { readXpApiConfig };
 
@@ -87,12 +94,15 @@ function manageFlag(url) {
   return raw === 'true';
 }
 
-function readJson(request) {
+function readJson(request, binary = false) {
+  const limit = binary ? HOSTING_CHUNK_BYTES : BODY_LIMIT;
   if (
     typeof request.headers['content-type'] !== 'string' ||
-    !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(
-      request.headers['content-type'],
-    ) ||
+    !(
+      binary
+        ? /^application\/octet-stream$/i
+        : /^application\/json(?:\s*;\s*charset=utf-8)?$/i
+    ).test(request.headers['content-type']) ||
     (request.headers['content-encoding'] &&
       request.headers['content-encoding'] !== 'identity')
   )
@@ -100,7 +110,7 @@ function readJson(request) {
   const declared = request.headers['content-length'];
   if (
     declared !== undefined &&
-    (!/^\d+$/.test(declared) || Number(declared) > BODY_LIMIT)
+    (!/^\d+$/.test(declared) || Number(declared) > limit)
   ) {
     throw new XpApiError('BODY_TOO_LARGE', 413);
   }
@@ -123,10 +133,14 @@ function readJson(request) {
     };
     const onData = (chunk) => {
       size += chunk.length;
-      if (size > BODY_LIMIT) finish(new XpApiError('BODY_TOO_LARGE', 413));
+      if (size > limit) finish(new XpApiError('BODY_TOO_LARGE', 413));
       else chunks.push(chunk);
     };
     const onEnd = () => {
+      if (binary) {
+        finish(null, Buffer.concat(chunks));
+        return;
+      }
       let value;
       try {
         value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -144,7 +158,7 @@ function readJson(request) {
     };
     const timer = setTimeout(
       () => finish(new XpApiError('REQUEST_TIMEOUT', 408)),
-      8000,
+      binary ? 45000 : 8000,
     );
     timer.unref();
     request.on('data', onData);
@@ -181,6 +195,8 @@ export class XpApi {
     gate,
     guildControl,
     onGuildChanged = () => {},
+    hosting,
+    onDatabaseRestore,
   }) {
     this.store = store;
     this.economy = economy;
@@ -195,6 +211,9 @@ export class XpApi {
     this.closed = false;
     this.guildControl = guildControl;
     this.onGuildChanged = onGuildChanged;
+    this.hosting = hosting;
+    this.onDatabaseRestore = onDatabaseRestore;
+    this.downloads = new Set();
   }
 
   available() {
@@ -256,6 +275,7 @@ export class XpApi {
     const finish = () => {
       this.inFlight.delete(task);
       if (operation.restart) this.onGuildChanged();
+      if (operation.restore) this.onDatabaseRestore(operation.restore);
     };
     void task.then(finish, finish);
     return task;
@@ -284,20 +304,27 @@ export class XpApi {
       response.once('finish', done);
       response.once('close', done);
     });
-    const deadline = setTimeout(() => {
-      if (response.destroyed || response.writableFinished) return;
-      controller.abort();
-      if (response.headersSent || response.writableEnded) {
-        response.destroy();
-        return;
-      }
-      response.setHeader('Connection', 'close');
-      this.send(
-        response,
-        408,
-        xpApiError(new XpApiError('REQUEST_TIMEOUT', 408)).body,
-      );
-    }, 15000);
+    const deadline = setTimeout(
+      () => {
+        if (response.destroyed || response.writableFinished) return;
+        controller.abort();
+        if (response.headersSent || response.writableEnded) {
+          response.destroy();
+          return;
+        }
+        response.setHeader('Connection', 'close');
+        this.send(
+          response,
+          408,
+          xpApiError(new XpApiError('REQUEST_TIMEOUT', 408)).body,
+        );
+      },
+      hostingDownloadPath(request.url || '')
+        ? 180000
+        : hostingChunkPath(request.url || '')
+          ? 60000
+          : 15000,
+    );
     deadline.unref();
     try {
       if (
@@ -433,7 +460,12 @@ export class XpApi {
         session.user.id,
         write ? 10 : 60,
       );
-      const body = write ? await readJson(request) : null;
+      const ownerHosting =
+        url.pathname === '/api/owner/hosting' ||
+        url.pathname.startsWith('/api/owner/hosting/');
+      if (ownerHosting && session.user.id !== XP_OWNER_ID)
+        throw new XpApiError('FORBIDDEN', 403);
+      let body = write && !ownerHosting ? await readJson(request) : null;
       if (url.pathname === '/auth/logout' && request.method === 'POST') {
         assertBody(body, []);
         response.setHeader('Set-Cookie', this.auth.logout(session.sessionHash));
@@ -456,6 +488,47 @@ export class XpApi {
       const context = { session, member, actor, permissions, operation };
       if (controller.signal.aborted)
         throw new XpApiError('REQUEST_TIMEOUT', 408);
+      if (ownerHosting) {
+        if (!this.hosting) throw new XpApiError('TRACKING_UNAVAILABLE', 503, 5);
+        const download = hostingDownloadPath(url.pathname);
+        if (download && request.method === 'GET') {
+          assertQuery(url, []);
+          const { fd, entry } = this.hosting.backup(download[1]);
+          const stream = createReadStream(null, { fd });
+          this.downloads.add(response);
+          try {
+            response.writeHead(200, {
+              'Content-Type': 'application/vnd.sqlite3',
+              'Content-Length': entry.sizeBytes,
+              'Content-Disposition': `attachment; filename="${entry.name}"`,
+            });
+            await pipeline(stream, response, { signal: controller.signal });
+          } finally {
+            this.downloads.delete(response);
+          }
+          return;
+        }
+        const chunk = hostingChunkPath(url.pathname);
+        if (chunk && request.method === 'PUT') {
+          assertQuery(url, []);
+          body = await readJson(request, true);
+          if (controller.signal.aborted)
+            throw new XpApiError('REQUEST_TIMEOUT', 408);
+          this.send(
+            response,
+            200,
+            this.hosting.chunk(chunk[1], Number(chunk[2]), body),
+          );
+          return;
+        }
+        body = write ? await readJson(request) : null;
+      }
+      if (
+        controller.signal.aborted ||
+        response.writableEnded ||
+        response.destroyed
+      )
+        throw new XpApiError('REQUEST_TIMEOUT', 408);
       const result = await this.route(request.method, url, body, context);
       this.send(
         response,
@@ -471,6 +544,10 @@ export class XpApi {
           result.body.error.code,
         );
       if (response.destroyed || response.writableEnded) return;
+      if (response.headersSent) {
+        response.destroy();
+        return;
+      }
       if (result.retryAfter)
         response.setHeader('Retry-After', String(result.retryAfter));
       if (url?.pathname === '/auth/callback') {
@@ -489,7 +566,10 @@ export class XpApi {
           [this.auth.cookie(this.auth.loginCookie, '', 0)],
         );
       } else {
-        if ([400, 408, 413, 415].includes(result.status))
+        if (
+          [400, 408, 413, 415].includes(result.status) ||
+          hostingChunkPath(url?.pathname || '')
+        )
           response.setHeader('Connection', 'close');
         this.send(response, result.status, result.body);
       }
@@ -521,6 +601,56 @@ export class XpApi {
     const execute = (action, input = {}) =>
       this.economy.execute(action, actor.userId, input);
     const path = url.pathname;
+    if (
+      path === '/api/owner/hosting' ||
+      path.startsWith('/api/owner/hosting/')
+    ) {
+      if (actor.userId !== XP_OWNER_ID) throw new XpApiError('FORBIDDEN', 403);
+      if (!this.hosting) throw new XpApiError('TRACKING_UNAVAILABLE', 503, 5);
+      if (path === '/api/owner/hosting' && method === 'GET') {
+        assertQuery(url, ['offset']);
+        const raw = url.searchParams.get('offset') ?? '0';
+        if (!/^\d{1,6}$/.test(raw)) throw new XpApiError('INVALID_REQUEST');
+        return this.hosting.status(Number(raw));
+      }
+      assertQuery(url, []);
+      if (path === '/api/owner/hosting/upload-access' && method === 'GET')
+        return { allowed: true };
+      if (path === '/api/owner/hosting/uploads' && method === 'POST') {
+        assertBody(body, ['size'], ['size']);
+        return this.hosting.begin(body.size);
+      }
+      if (path === '/api/owner/hosting/job' && method === 'GET') {
+        this.hosting.expire();
+        return { job: this.hosting.publicJob() };
+      }
+      if (path === '/api/owner/hosting/prepare' && method === 'POST') {
+        assertBody(body, ['backupId'], ['backupId']);
+        return this.hosting.prepareBackup(body.backupId);
+      }
+      if (path === '/api/owner/hosting/validate' && method === 'POST') {
+        assertBody(body, ['id'], ['id']);
+        return this.hosting.validate(body.id);
+      }
+      if (path === '/api/owner/hosting/job' && method === 'DELETE') {
+        assertBody(body, []);
+        return this.hosting.cancel();
+      }
+      if (path === '/api/owner/hosting/restore' && method === 'POST') {
+        assertBody(
+          body,
+          ['id', 'proof', 'confirmation'],
+          ['id', 'proof', 'confirmation'],
+        );
+        if (this.guildControl?.changing || !operation)
+          throw new XpApiError('HOST_BUSY', 409);
+        if (typeof this.onDatabaseRestore !== 'function')
+          throw new XpApiError('TRACKING_UNAVAILABLE', 503, 5);
+        operation.restore = this.hosting.claim(body);
+        return { accepted: true, loginRequired: true };
+      }
+      throw new XpApiError('NOT_FOUND', 404);
+    }
     if (path === '/api/owner/guild' || path === '/api/owner/guild/preview') {
       if (actor.userId !== XP_OWNER_ID) throw new XpApiError('FORBIDDEN', 403);
       if (!this.guildControl)
@@ -533,6 +663,7 @@ export class XpApi {
         return this.guildControl.preview(actor.userId, body);
       }
       if (method === 'POST' && path === '/api/owner/guild') {
+        if (this.hosting?.busy) throw new XpApiError('HOST_BUSY', 409);
         assertBody(body, ['guildId', 'version'], ['guildId', 'version']);
         const result = await this.guildControl.change(actor.userId, body, () =>
           Promise.allSettled(
@@ -863,7 +994,9 @@ export class XpApi {
   async close() {
     this.closed = true;
     this.gate.close();
+    for (const response of this.downloads) response.destroy();
     await Promise.allSettled([...this.inFlight]);
+    await this.hosting?.job?.validation;
   }
 }
 
@@ -873,7 +1006,7 @@ export async function startXpApi(options) {
     {
       maxHeaderSize: 8192,
       headersTimeout: 10000,
-      requestTimeout: 15000,
+      requestTimeout: 60000,
       keepAliveTimeout: 5000,
       connectionsCheckingInterval: 1000,
     },
@@ -905,6 +1038,7 @@ export async function startXpApi(options) {
     try {
       api.auth.cleanup();
       api.limits.cleanup();
+      api.hosting?.cleanup();
     } catch {
       console.error('XP authentication cleanup failed.');
     }
