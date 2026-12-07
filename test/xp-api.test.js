@@ -158,7 +158,7 @@ describe('Dashboard API configuration and admission limits', () => {
 
   it('resolves validated bot links without requiring API listener or OAuth credentials', () => {
     expect(readXpDashboardUrl({})).to.equal(
-      'https://off-record-bot.cbycdy2.workers.dev/',
+      'https://dashboard.off-record-bot.workers.dev/',
     );
     expect(
       readXpDashboardUrl({

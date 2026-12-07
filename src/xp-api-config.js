@@ -1,7 +1,7 @@
 import process from 'node:process';
 import { isIP } from 'node:net';
 
-const DEFAULT_SITE = 'https://off-record-bot.cbycdy2.workers.dev';
+const DEFAULT_SITE = 'https://dashboard.off-record-bot.workers.dev';
 
 function flag(value, name) {
   if (value === undefined || value === '' || value === 'false') return false;

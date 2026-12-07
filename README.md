@@ -782,8 +782,11 @@ the new database with schema-v8 sources.
 The optional dashboard API shares the Gateway process and SQLite store. It is
 disabled by default and binds only to `127.0.0.1` or `::1`. Do not expose its
 port through the Oracle firewall. The shared dashboard app is served as
-allowlisted static assets by the `off-record-bot` Worker at
-`https://off-record-bot.cbycdy2.workers.dev/`. The same frontend can be published
+allowlisted static assets by the `dashboard` Worker at the official public URL
+`https://dashboard.off-record-bot.workers.dev/`. The `/대시보드` command and
+web-shop buttons use this canonical URL through `XP_DASHBOARD_URL`.
+The existing `off-record-bot` Worker remains available without redirecting.
+The same frontend can be published
 as an AEM `index` page at `/`. The removed `/dashboard` path returns 404 on the
 Worker and must not remain in the login return allowlist. The
 dedicated `off-record-xp-api` Worker provides a fixed `workers.dev` HTTPS origin;
@@ -815,7 +818,11 @@ only for explicitly enabled loopback development via `XP_API_ALLOW_HTTP_LOCAL`.
 
 Build the static frontend from the sibling site repository with
 `npm run dashboard:build`, then deploy with
-`npx wrangler deploy --config deploy/dashboard/wrangler.toml`.
+`npx wrangler deploy --config deploy/dashboard-public/wrangler.toml --profile off-record-dashboard`.
+The public Worker uses its own Cloudflare account and named auth profile;
+do not replace the default account used by the API/VPC Worker.
+`deploy/dashboard/wrangler.toml` still deploys the existing Worker in the
+original account. Build once and deploy both when shared frontend assets change.
 The asset packager copies only the standalone app shell, app modules and CSS.
 The Worker rejects other paths, does not proxy AEM, and sets restrictive CSP,
 no-referrer, frame, MIME and cache headers.
@@ -823,7 +830,9 @@ The API remains on its existing origin, so its OAuth callback does not change.
 Deploy and verify the frontend first, then update the server's private
 `XP_DASHBOARD_URL`, `XP_DASHBOARD_ALLOWED_URLS` and
 `XP_API_ALLOWED_SITE_ORIGINS` to the new URL/origin and update the API Worker's
-matching CORS setting. Preserve only explicitly trusted frontend origins and
+matching CORS setting. Keep the existing AEM/Worker and explicitly enabled
+localhost URLs alongside the official URL when preserving their logins.
+Preserve only explicitly trusted frontend origins and
 their exact root URLs; remove old `/dashboard` return URLs. AEM content is
 managed separately: unpublish an old `dashboard` page if it was previously
 published.

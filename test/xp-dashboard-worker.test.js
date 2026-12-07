@@ -3,11 +3,26 @@ import { afterEach, describe, it } from 'mocha';
 import sinon from 'sinon';
 import worker from '../src/xp-dashboard-worker.js';
 
-const origin = 'https://off-record-bot.cbycdy2.workers.dev';
+const origin = 'https://dashboard.off-record-bot.workers.dev';
 const request = (path, init) => new Request(`${origin}${path}`, init);
 
 describe('Privacy-preserving dashboard Worker', () => {
   afterEach(() => sinon.restore());
+
+  it('keeps the existing Worker origin without redirecting visitors to another hostname', async () => {
+    const fetch = sinon
+      .stub()
+      .resolves(new Response('<html lang="ko"></html>'));
+    const response = await worker.fetch(
+      new Request('https://off-record-bot.cbycdy2.workers.dev/'),
+      { ASSETS: { fetch } },
+    );
+    expect(response.status).to.equal(200);
+    expect(response.headers.has('Location')).to.equal(false);
+    expect(fetch.firstCall.args[0].url).to.equal(
+      'https://off-record-bot.cbycdy2.workers.dev/dashboard.html',
+    );
+  });
 
   it('serves the app shell without passing OAuth codes, cookies or headers to asset storage', async () => {
     const fetch = sinon

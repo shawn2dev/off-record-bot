@@ -9,6 +9,10 @@ const paths = new Set([
   '/scripts/off-record-locale.js',
   '/scripts/off-record-standalone.js',
 ]);
+const origins = new Set([
+  'https://dashboard.off-record-bot.workers.dev',
+  'https://off-record-bot.cbycdy2.workers.dev',
+]);
 const policy = [
   "default-src 'none'",
   "script-src 'self'",
@@ -40,7 +44,7 @@ function protect(response) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.origin !== 'https://off-record-bot.cbycdy2.workers.dev')
+    if (!origins.has(url.origin))
       return protect(new Response(null, { status: 403 }));
     if (!['GET', 'HEAD'].includes(request.method))
       return protect(

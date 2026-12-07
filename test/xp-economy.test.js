@@ -3375,7 +3375,7 @@ describe('XP economy transactions and durable recovery', () => {
     expect(response.components[0].components[0]).to.include({
       style: ButtonStyle.Link,
       label: XP_KO.dashboardButton,
-      url: readXpDashboardUrl(),
+      url: 'https://dashboard.off-record-bot.workers.dev/',
     });
     expect(response.components[0].components[0]).not.to.have.property(
       'custom_id',
