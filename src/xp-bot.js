@@ -667,7 +667,7 @@ export async function runXpRuntime(
           [...members.values()].map(normalizeDiscordMember),
           observedAt,
         );
-        tracker.start(guild, members.values(), Date.now());
+        tracker.start(guild, members.values(), Date.now(), observedAt);
       } catch {
         fail();
         return;
@@ -742,6 +742,7 @@ export async function runXpRuntime(
           Date.now(),
           member.joinedTimestamp,
         );
+      tracker.member(member, Date.now());
     }),
   );
   client.on(
@@ -750,12 +751,14 @@ export async function runXpRuntime(
       if (member.guild.id !== config.guildId) return;
       const snapshot = discord.observeMember(member);
       if (snapshot) store.rememberMemberNames(config.guildId, [snapshot]);
+      tracker.member(member, Date.now());
     }),
   );
   client.on(
     Events.GuildMemberUpdate,
     protect((previous, member) => {
       if (member.guild.id === config.guildId) discord.observeMember(member);
+      tracker.member(member, Date.now());
       if (member.guild.id === config.guildId)
         store.rememberMemberNames(config.guildId, [
           normalizeDiscordMember(member),
@@ -775,7 +778,14 @@ export async function runXpRuntime(
     if (role.guild.id === config.guildId) discord.invalidateReadCache();
   });
   client.on(Events.GuildRoleCreate, invalidateRoleCache);
-  client.on(Events.GuildRoleDelete, invalidateRoleCache);
+  client.on(
+    Events.GuildRoleDelete,
+    protect((role) => {
+      if (role.guild.id !== config.guildId) return;
+      discord.invalidateReadCache();
+      store.removeActivityRole(config.guildId, role.id, Date.now());
+    }),
+  );
   client.on(Events.GuildRoleUpdate, (previous, role) =>
     invalidateRoleCache(role),
   );

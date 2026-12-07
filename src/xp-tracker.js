@@ -9,19 +9,18 @@ export class XpTracker {
     this.store.resetVoice();
   }
 
-  start(guild, members, timestamp) {
+  start(guild, members, timestamp, roleObservedAt = timestamp) {
     if (guild.id !== this.guildId) return;
     this.store.resetVoice();
+    const humans = [...members].filter(
+      (member) => typeof member === 'string' || member.user.bot === false,
+    );
     const present = new Map(
-      [...members]
-        .filter(
-          (member) => typeof member === 'string' || member.user.bot === false,
-        )
-        .map((member) =>
-          typeof member === 'string'
-            ? [member, null]
-            : [member.id, member.joinedTimestamp ?? null],
-        ),
+      humans.map((member) =>
+        typeof member === 'string'
+          ? [member, null]
+          : [member.id, member.joinedTimestamp ?? null],
+      ),
     );
     this.store.transaction(() => {
       for (const userId of this.store.activeUserIds(this.guildId)) {
@@ -32,6 +31,8 @@ export class XpTracker {
         this.store.activate(this.guildId, userId, timestamp, joinedAt);
       }
     });
+    for (const member of humans)
+      if (typeof member !== 'string') this.member(member, roleObservedAt);
     this.active = true;
     this.refresh(
       guild,
@@ -54,6 +55,7 @@ export class XpTracker {
         channelId === guild.afkChannelId ||
         this.excludedChannelIds.has(channelId);
       for (const state of members) {
+        this.member(state.member, timestamp, true);
         this.store.voice(
           this.guildId,
           state.id,
@@ -67,6 +69,7 @@ export class XpTracker {
 
   voice(oldState, newState, timestamp) {
     if (!this.active || newState.guild.id !== this.guildId) return;
+    if (newState.member) this.member(newState.member, timestamp, true);
     if (!newState.channelId && newState.member?.user.bot === false) {
       this.store.voice(this.guildId, newState.id, null, 0, timestamp);
     }
@@ -85,6 +88,7 @@ export class XpTracker {
       message.webhookId
     )
       return 0;
+    if (message.member) this.member(message.member, timestamp, true);
     return this.store.message(
       this.guildId,
       message.author.id,
@@ -97,6 +101,7 @@ export class XpTracker {
     if (member.guild.id !== this.guildId || member.user.bot) return;
     const channelId = this.store.session(this.guildId, member.id)?.channelId;
     this.store.leave(this.guildId, member.id, timestamp);
+    this.store.forgetMemberRoles(this.guildId, member.id);
     member.guild.voiceStates.cache.delete(member.id);
     this.refresh(member.guild, new Set([channelId]), timestamp);
   }
@@ -105,8 +110,31 @@ export class XpTracker {
     if (this.active) this.store.checkpoint(timestamp);
   }
 
+  member(member, timestamp, initializeOnly = false) {
+    if (
+      member.guild?.id !== this.guildId ||
+      member.user.bot ||
+      member.partial ||
+      !member.roles?.cache
+    )
+      return;
+    // REST can mutate Discord.js caches after a newer Gateway role update.
+    if (
+      initializeOnly &&
+      this.store.memberRoleRevision(this.guildId, member.id) !== 0
+    )
+      return;
+    this.store.observeMemberRoles(
+      this.guildId,
+      member.id,
+      [...member.roles.cache.keys()],
+      timestamp,
+    );
+  }
+
   suspend() {
     this.active = false;
     this.store.resetVoice();
+    this.store.forgetMemberRoles(this.guildId);
   }
 }

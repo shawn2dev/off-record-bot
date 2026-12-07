@@ -163,11 +163,21 @@ export class XpEconomy {
   async trusted(userId, { cached = false } = {}) {
     if (!userIdValid(userId)) fail('INVALID_MEMBER');
     this.assertAvailable();
+    const observedAt = this.clock();
+    const rolesRevision = this.store.memberRoleRevision(this.guildId, userId);
     const member = await this.discord.member(userId, { cached });
     this.assertAvailable();
     if (!member || member.bot || member.userId !== userId)
       fail('INVALID_MEMBER');
     this.assertGeneration(member);
+    if (Array.isArray(member.roleIds))
+      this.store.observeMemberRoles(
+        this.guildId,
+        userId,
+        member.roleIds,
+        observedAt,
+        rolesRevision,
+      );
     return member;
   }
 

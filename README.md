@@ -153,7 +153,7 @@ it is settled; voice duration is split at Korean midnight.
 
 The dashboard's **서버 운영 → 활동 경험치** page uses versioned
 `GET/PUT /api/settings/activity` settings:
-`messageXp`, `voiceXp`, `messageCooldownMs`, and
+`messageXp`, `voiceXp`, `messageCooldownMs`, `excludedRoleIds`, and
 `levelFormula: { quadratic: 100, linear: 0, constant: -2, divisor: 3 }`.
 Rewards are integers from 0 to 1,000,000; zero disables the reward but not
 activity statistics. The message cooldown is 0-86,400,000 milliseconds,
@@ -162,6 +162,24 @@ at five minutes, with existing eligibility and mute weighting unchanged.
 Before a voice reward update, mature intervals are settled at the previous
 rate; pending partial intervals retain their time and use the new rate at
 their next payout.
+
+`excludedRoleIds` defaults to an empty list and accepts up to 100 distinct
+Discord role IDs. Holding any selected role blocks message/voice XP and
+attendance itself: no attendance record, streak update, reward or consumed day.
+This role policy also applies to the owner; it does not restrict gifts,
+administrator adjustments, shops, games or raffle payouts. Message counts and
+voice-duration statistics remain available. Excluded humans still count towards
+voice-channel occupancy for other members.
+Member roles are initialized at bootstrap or from message/voice member snapshots,
+and refreshed by Gateway member events and trusted member reads.
+Message/voice caches cannot overwrite newer authoritative role snapshots.
+With exclusions configured, unavailable role
+information withholds automatic XP and attendance reports an explicit error.
+Stale REST observations cannot overwrite newer role events. Role/policy changes
+settle mature eligible voice intervals first, discard partial intervals only for
+members whose eligibility changes, and never replay excluded voice time or
+observed delayed messages. Old saved activity settings read as an empty exclusion
+list without rewriting rows, bumping versions or migrating the schema.
 
 Custom cumulative thresholds use
 `max(0, floor((quadratic * level^2 + linear * level + constant) / divisor))`.

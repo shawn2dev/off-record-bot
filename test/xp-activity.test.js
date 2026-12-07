@@ -47,6 +47,7 @@ describe('Configurable activity XP and quadratic level rules', () => {
         messageCooldownMs: 1000,
         voiceXp: 20,
         levelFormula: DEFAULT_LEVEL_FORMULA,
+        excludedRoleIds: [],
       },
     });
     expect(
@@ -352,6 +353,7 @@ describe('Configurable activity XP and quadratic level rules', () => {
         voiceXp: 50,
         messageCooldownMs: 1250,
         levelFormula: { quadratic: 200 },
+        excludedRoleIds: [roleId],
       });
       saved.close();
       saved = new XpStore(join(directory, 'xp.sqlite'));
@@ -361,6 +363,7 @@ describe('Configurable activity XP and quadratic level rules', () => {
         voiceXp: 50,
         messageCooldownMs: 1250,
         levelFormula: { ...DEFAULT_LEVEL_FORMULA, quadratic: 200 },
+        excludedRoleIds: [roleId],
       });
       expect(saved.settings(guildId, 'attendance').value.rewardXp).to.equal(
         500,

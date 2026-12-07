@@ -21,6 +21,10 @@ export const XP_ERRORS_KO = Object.freeze({
   LOG_CHANNEL:
     '로그 채널을 사용할 수 없습니다. 현재 서버의 텍스트·공지 채널인지와 봇의 채널 보기·메시지 보내기·링크 첨부 권한을 확인해 주세요.',
   INVALID_MEMBER: '서버 회원 정보를 확인할 수 없습니다.',
+  REWARD_ROLE_EXCLUDED:
+    '경험치 지급 불가 역할을 보유하여 활동 경험치와 출석을 이용할 수 없습니다. 출석 기록과 보상은 반영되지 않았습니다.',
+  MEMBER_ROLES_UNAVAILABLE:
+    '경험치 지급 대상인지 확인할 역할 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.',
   INVALID_TRANSACTION: '경험치 처리 정보가 올바르지 않습니다.',
   TRANSACTION_CONFLICT: '같은 요청으로 서로 다른 처리를 실행할 수 없습니다.',
   INVALID_BALANCE: '보유 경험치가 부족하거나 처리 가능한 범위를 벗어났습니다.',

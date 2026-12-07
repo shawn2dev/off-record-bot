@@ -26,6 +26,10 @@ export class XpStore {
     this.database = new DatabaseSync(filename);
     this.transactionDepth = 0;
     this.attendanceCache = null;
+    this.activityMembers = new Map();
+    this.activityPolicyChangedAt = new Map();
+    this.activityRoleRevision = 0;
+    this.missingActivityRoles = new Set();
     try {
       assertXpSchema(this.database);
       this.database.exec(`
@@ -147,6 +151,8 @@ export class XpStore {
       )
       .get(guildId, section);
     const value = row ? JSON.parse(row.value_json) : fallback;
+    if (section === 'activity' && !Object.hasOwn(value, 'excludedRoleIds'))
+      value.excludedRoleIds = [];
     if (section === 'games') {
       value.slots = unifiedSlotSettings(value.slots);
       for (const config of Object.values(value)) delete config.cooldownSeconds;
@@ -207,7 +213,8 @@ export class XpStore {
   }
 
   updateSettings(guildId, section, patch, expectedVersion, actor, timestamp) {
-    return this.transaction(() => {
+    let roleTransition;
+    const result = this.transaction(() => {
       if (
         !actor ||
         typeof actor.userId !== 'string' ||
@@ -227,6 +234,18 @@ export class XpStore {
       if (current.version !== expectedVersion)
         throw new XpError('SETTINGS_CONFLICT');
       const value = validateXpSettings(section, patch, current.value);
+      if (
+        section === 'activity' &&
+        (current.value.excludedRoleIds.length !==
+          value.excludedRoleIds.length ||
+          current.value.excludedRoleIds.some(
+            (id) => !value.excludedRoleIds.includes(id),
+          ))
+      )
+        roleTransition = {
+          before: current.value.excludedRoleIds,
+          after: value.excludedRoleIds,
+        };
       if (section === 'access' || section === 'raffle') {
         const roleIds =
           section === 'access'
@@ -252,14 +271,25 @@ export class XpStore {
           }
         }
       }
-      if (section === 'activity' && current.value.voiceXp !== value.voiceXp) {
+      if (
+        section === 'activity' &&
+        (current.value.voiceXp !== value.voiceXp || roleTransition)
+      ) {
         const sessions = this.database
           .prepare('SELECT user_id FROM xp_voice WHERE guild_id = ?')
           .all(guildId);
-        for (const { user_id: userId } of sessions)
-          this.saveSession(
-            this.settle(this.session(guildId, userId), timestamp),
-          );
+        for (const { user_id: userId } of sessions) {
+          const settled = this.settle(this.session(guildId, userId), timestamp);
+          if (
+            roleTransition &&
+            this.activityRoleStatus(guildId, userId, roleTransition.before) !==
+              this.activityRoleStatus(guildId, userId, roleTransition.after)
+          ) {
+            settled.elapsedMs = 0;
+            settled.weightedMs = 0;
+          }
+          this.saveSession(settled);
+        }
       }
       const version = current.version + 1;
       this.database
@@ -316,6 +346,136 @@ export class XpStore {
         );
       return { version, value };
     });
+    if (roleTransition) {
+      this.activityPolicyChangedAt.set(guildId, timestamp);
+      for (const entry of this.activityMembers.values())
+        if (
+          entry.guildId === guildId &&
+          this.activityRoleStatus(
+            guildId,
+            entry.userId,
+            roleTransition.before,
+          ) !==
+            this.activityRoleStatus(guildId, entry.userId, roleTransition.after)
+        )
+          entry.eligibleSince = timestamp;
+    }
+    return result;
+  }
+
+  memberRoleRevision(guildId, userId) {
+    return this.activityMembers.get(`${guildId}:${userId}`)?.revision ?? 0;
+  }
+
+  activityRoleStatus(
+    guildId,
+    userId,
+    excludedRoleIds = this.settings(guildId, 'activity').value.excludedRoleIds,
+  ) {
+    if (!excludedRoleIds.length) return 'allowed';
+    const entry = this.activityMembers.get(`${guildId}:${userId}`);
+    if (!entry) return 'unknown';
+    return excludedRoleIds.some((id) => entry.roleIds.includes(id))
+      ? 'excluded'
+      : 'allowed';
+  }
+
+  canEarnActivityXp(guildId, userId) {
+    const status = this.activityRoleStatus(guildId, userId);
+    const key = `${guildId}:${userId}`;
+    if (status === 'unknown' && !this.missingActivityRoles.has(key)) {
+      this.missingActivityRoles.add(key);
+      console.warn(
+        'XP activity reward skipped; Discord member roles are unavailable.',
+      );
+    }
+    return status === 'allowed';
+  }
+
+  assertActivityReward(guildId, userId) {
+    const status = this.activityRoleStatus(guildId, userId);
+    if (status !== 'allowed')
+      throw new XpError(
+        status === 'excluded'
+          ? 'REWARD_ROLE_EXCLUDED'
+          : 'MEMBER_ROLES_UNAVAILABLE',
+      );
+  }
+
+  observeMemberRoles(
+    guildId,
+    userId,
+    roleIds,
+    timestamp,
+    expectedRevision = null,
+  ) {
+    if (
+      !Array.isArray(roleIds) ||
+      roleIds.some((id) => typeof id !== 'string' || !/^\d{17,20}$/.test(id)) ||
+      !Number.isSafeInteger(timestamp)
+    )
+      throw new XpError('MEMBER_ROLES_UNAVAILABLE');
+    const key = `${guildId}:${userId}`;
+    const previous = this.activityMembers.get(key);
+    if (
+      previous &&
+      (timestamp < previous.observedAt ||
+        (expectedRevision !== null &&
+          expectedRevision !== previous.revision &&
+          timestamp === previous.observedAt))
+    )
+      return;
+    const before = this.activityRoleStatus(guildId, userId);
+    const excluded = this.settings(guildId, 'activity').value.excludedRoleIds;
+    const after = excluded.some((id) => roleIds.includes(id))
+      ? 'excluded'
+      : 'allowed';
+    const session = before !== after ? this.session(guildId, userId) : null;
+    if (session && before !== after)
+      this.transaction(() => {
+        const settled = this.settle(session, timestamp);
+        this.saveSession({ ...settled, elapsedMs: 0, weightedMs: 0 });
+      });
+    this.activityMembers.set(key, {
+      guildId,
+      userId,
+      roleIds: [...roleIds],
+      observedAt: timestamp,
+      eligibleSince: !previous
+        ? excluded.length
+          ? timestamp
+          : (this.activityPolicyChangedAt.get(guildId) ?? -Infinity)
+        : before !== after
+          ? Math.max(timestamp, session?.updatedAt ?? timestamp)
+          : previous.eligibleSince,
+      revision: ++this.activityRoleRevision,
+    });
+    this.missingActivityRoles.delete(key);
+  }
+
+  forgetMemberRoles(guildId, userId) {
+    if (userId) {
+      const key = `${guildId}:${userId}`;
+      this.activityMembers.delete(key);
+      this.missingActivityRoles.delete(key);
+      return;
+    }
+    for (const [key, member] of this.activityMembers)
+      if (member.guildId === guildId && (!userId || member.userId === userId)) {
+        this.activityMembers.delete(key);
+        this.missingActivityRoles.delete(key);
+      }
+  }
+
+  removeActivityRole(guildId, roleId, timestamp) {
+    for (const entry of this.activityMembers.values())
+      if (entry.guildId === guildId && entry.roleIds.includes(roleId))
+        this.observeMemberRoles(
+          guildId,
+          entry.userId,
+          entry.roleIds.filter((id) => id !== roleId),
+          timestamp,
+        );
   }
 
   member(guildId, userId) {
@@ -415,6 +575,8 @@ export class XpStore {
     if (!this.transactionDepth)
       throw new Error('XP changes require a transaction.');
     this.assertXpActive(guildId, userId);
+    if (['message', 'voice', 'attendance'].includes(kind))
+      this.assertActivityReward(guildId, userId);
     if (
       !Number.isSafeInteger(deltaMilli) ||
       !Number.isSafeInteger(timestamp) ||
@@ -746,8 +908,13 @@ export class XpStore {
       if (!member.active) return 0;
       const settings = this.settings(guildId, 'activity').value;
       const eligible =
-        member.last_message_at === null ||
-        timestamp - member.last_message_at >= settings.messageCooldownMs;
+        this.canEarnActivityXp(guildId, userId) &&
+        timestamp >=
+          (this.activityMembers.get(`${guildId}:${userId}`)?.eligibleSince ??
+            this.activityPolicyChangedAt.get(guildId) ??
+            -Infinity) &&
+        (member.last_message_at === null ||
+          timestamp - member.last_message_at >= settings.messageCooldownMs);
       const xpMilli = eligible ? settings.messageXp * 1000 : 0;
       this.database
         .prepare(
@@ -785,6 +952,7 @@ export class XpStore {
 
   awardAttendance(guildId, userId, timestamp) {
     this.assertXpActive(guildId, userId);
+    this.assertActivityReward(guildId, userId);
     const day = dayKey(timestamp);
     const inserted = this.database
       .prepare(
@@ -921,11 +1089,16 @@ export class XpStore {
   settle(session, timestamp) {
     if (!this.canUseXp(session.guildId, session.userId))
       return { ...session, updatedAt: timestamp, elapsedMs: 0, weightedMs: 0 };
+    const canEarn = this.canEarnActivityXp(session.guildId, session.userId);
     const result = advanceVoice(
       session,
       timestamp,
-      this.settings(session.guildId, 'activity').value.voiceXp,
+      canEarn ? this.settings(session.guildId, 'activity').value.voiceXp : 0,
     );
+    if (!canEarn) {
+      result.session.elapsedMs = 0;
+      result.session.weightedMs = 0;
+    }
     this.database
       .prepare(
         `

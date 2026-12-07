@@ -50,6 +50,7 @@ const defaults = {
     messageCooldownMs: XP_SETTINGS.messageCooldownMs,
     voiceXp: XP_SETTINGS.voiceXp,
     levelFormula: DEFAULT_LEVEL_FORMULA,
+    excludedRoleIds: [],
   },
   logs: { purchase: null, raffle: null, gift: null, xp: null },
   rolepolicy: { blockedPermissions: [...DEFAULT_BLOCKED_ROLE_PERMISSIONS] },
@@ -108,6 +109,7 @@ export function validateXpSettings(section, patch, current) {
   )
     throw new XpError('INVALID_SETTINGS');
   if (section === 'activity') {
+    if (!Object.hasOwn(value, 'excludedRoleIds')) value.excludedRoleIds = [];
     if (
       !Number.isSafeInteger(value.messageXp) ||
       value.messageXp < 0 ||
@@ -121,6 +123,12 @@ export function validateXpSettings(section, patch, current) {
       !isObject(value.levelFormula) ||
       Object.keys(value.levelFormula).some(
         (key) => !Object.hasOwn(DEFAULT_LEVEL_FORMULA, key),
+      ) ||
+      !Array.isArray(value.excludedRoleIds) ||
+      value.excludedRoleIds.length > 100 ||
+      new Set(value.excludedRoleIds).size !== value.excludedRoleIds.length ||
+      value.excludedRoleIds.some(
+        (id) => typeof id !== 'string' || !/^\d{17,20}$/.test(id),
       )
     )
       throw new XpError('INVALID_SETTINGS');
