@@ -1,0 +1,1242 @@
+# Shawny Bot
+
+Shawny Bot is a Discord bot hosted on Cloudflare Workers, with slash commands and an owner-managed user approval list stored in Cloudflare KV.
+
+## Resources used
+
+- [Discord Interactions API](https://discord.com/developers/docs/interactions/receiving-and-responding)
+- [Cloudflare Workers](https://workers.cloudflare.com/) for hosting
+
+## Legacy request-log safety
+
+The legacy logging Worker only retains allowlisted, bounded request metadata:
+Accept, Accept-Encoding, Accept-Language, Content-Length, Content-Type and
+X-Discord-Locale. Authorization, cookies, signatures, IP addresses, proxy
+credentials and arbitrary custom headers are not retained. Sanitization runs
+before both plaintext/encrypted KV persistence, on legacy-record reads and
+again before sending either Discord attachment. Attachments cannot trigger
+mentions. Configure `LOG_WEBHOOK_URL` or a private `LOG_CHANNEL_ID` and bot
+token; there is no built-in logging channel or guild. Configure the
+`DISCORD_APPLICATION_ID` privately for client-log ingestion.
+Deploy this Worker separately from the XP runtime. Existing KV records expire
+after 60 seconds, but already-posted Discord attachments are not retroactively
+redacted: restrict access, remove any sensitive historic logs and revoke
+affected credentials if actual exposure is confirmed. Never submit user
+Discord credentials to the logging integration.
+
+The security update removes the unused `crawlee` dependency and the legacy npm
+ngrok downloader. Required development tools are upgraded to Mocha 12, c8 12
+and Sinon 22. Scoped overrides select patched `glob` 15 and `minimatch` 11
+only for Mocha and test-exclude: their upstream ranges still include vulnerable
+major versions. The existing glob discovery, include/exclude and coverage
+workflows are regression-tested with these overrides. Revisit them when the
+upstream packages adopt patched ranges.
+The full bot dependency graph, including development tools, and the minimal XP
+runtime graph pass `npm audit` with no published advisories at the time of the
+check. This is not a guarantee of application security. Install without
+lifecycle scripts when restoring development dependencies.
+
+---
+
+## Project structure
+
+Below is a basic overview of the project structure:
+
+```
+├── .github/workflows/ci.yaml -> Github Action configuration
+├── src
+│   ├── commands.js           -> JSON payloads for commands
+│   ├── register.js           -> Sets up commands with the Discord API
+│   ├── server.js             -> Discord app logic and routing
+├── test
+|   ├── test.js               -> Tests for app
+├── wrangler.toml             -> Configuration for Cloudflare workers
+├── package.json
+├── README.md
+├── .eslintrc.json
+├── .prettierignore
+├── .prettierrc.json
+└── .gitignore
+```
+
+## Configuring project
+
+Before starting, you'll need a [Discord app](https://discord.com/developers/applications) with the following permissions:
+
+- `bot` with the `Send Messages` and `Use Slash Command` permissions
+- `applications.commands` scope
+
+> ⚙️ Permissions can be configured by clicking on the `OAuth2` tab and using the `URL Generator`. After a URL is generated, you can install the app by pasting that URL into your browser and following the installation flow.
+
+## Creating your Cloudflare worker
+
+Next, you'll need to create a Cloudflare Worker.
+
+- Visit the [Cloudflare dashboard](https://dash.cloudflare.com/)
+- Click on the `Workers` tab, and create a new service using the same name as your Discord bot
+
+## Running locally
+
+First clone the project:
+
+```
+git clone https://github.com/discord/cloudflare-sample-app.git
+```
+
+Then navigate to its directory and install dependencies:
+
+```
+cd cloudflare-sample-app
+npm install
+```
+
+> ⚙️ Development dependencies require [Node.js](https://nodejs.org/en/) 22.12 or newer. The XP production runtime continues to use Node.js 24.
+
+### Local configuration
+
+> 💡 More information about generating and fetching credentials can be found [in the tutorial](https://discord.com/developers/docs/tutorials/hosting-on-cloudflare-workers#storing-secrets)
+
+Rename `example.dev.vars` to `.dev.vars`, and make sure to set each variable.
+
+**`.dev.vars` contains sensitive data so make sure it does not get checked into git**.
+
+### Register commands
+
+The following command only needs to be run once:
+
+```
+$ npm run register
+```
+
+### Run app
+
+Now you should be ready to start your server:
+
+```
+$ npm start
+```
+
+### Optional local webhook tunnel
+
+Only legacy webhook development needs a public HTTPS tunnel to the local
+Worker. The Gateway-based XP bot and the production private Tunnel do not use
+ngrok. The outdated npm ngrok package and `npm run ngrok` script are removed;
+if local webhook testing is needed, install a current standalone ngrok CLI
+from its official distribution, then run:
+
+```
+$ ngrok http 8787
+```
+
+![forwarding](https://user-images.githubusercontent.com/534619/157511497-19c8cef7-c349-40ec-a9d3-4bc0147909b0.png)
+
+This is going to bounce requests off of an external endpoint, and forward them to your machine. Copy the HTTPS link provided by the tool. It should look something like `https://8098-24-22-245-250.ngrok.io`. Now head back to the Discord Developer Dashboard, and update the "Interactions Endpoint URL" for your bot:
+
+![interactions-endpoint](https://user-images.githubusercontent.com/534619/157510959-6cf0327a-052a-432c-855b-c662824f15ce.png)
+
+This is the process we'll use for local testing and development. When you've published your bot to Cloudflare, you will _want to update this field to use your Cloudflare Worker URL._
+
+## Deploying app
+
+This repository is set up to automatically deploy to Cloudflare Workers when new changes land on the `main` branch. To deploy manually, run `npm run publish`, which uses the `wrangler publish` command under the hood. Publishing via a GitHub Action requires obtaining an [API Token and your Account ID from Cloudflare](https://developers.cloudflare.com/workers/wrangler/cli-wrangler/authentication/#generate-tokens). These are stored [as secrets in the GitHub repository](https://docs.github.com/en/actions/security-guides/encrypted-secrets#creating-encrypted-secrets-for-a-repository), making them available to GitHub Actions. The following configuration in `.github/workflows/ci.yaml` demonstrates how to tie it all together:
+
+```yaml
+release:
+  if: github.ref == 'refs/heads/main'
+  runs-on: ubuntu-latest
+  needs: [test, lint]
+  steps:
+    - uses: actions/checkout@v3
+    - uses: actions/setup-node@v3
+      with:
+        node-version: 18
+    - run: npm install
+    - run: npm run publish
+      env:
+        CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+```
+
+### Storing secrets
+
+The credentials in `.dev.vars` are only applied locally. The production service needs access to credentials from your app:
+
+```
+$ wrangler secret put DISCORD_TOKEN
+$ wrangler secret put DISCORD_PUBLIC_KEY
+$ wrangler secret put DISCORD_APPLICATION_ID
+```
+
+## XP Gateway Bot
+
+The XP bot uses a separate Discord application and a persistent Node.js 24
+Gateway process. The existing Cloudflare Worker, its application and command
+registration remain unchanged. The static dashboard is served by AEM; only
+the Gateway, optional loopback JSON API and durable workers run on the XP VM.
+No browser, Chromium or crawler runs there. The minimal deployment manifest is
+in `deploy/xp`.
+
+### XP Rules
+
+| Activity | XP |
+| --- | --- |
+| Message | 4 by default, with a 1-second per-user award cooldown |
+| Voice | 20 by default per completed 5-minute interval |
+| Attendance | 500 by default, once per Korean calendar day (UTC+9) |
+| Self mute or self deafen | 50% voice XP, applied once |
+| Server mute or server deafen | No reduction |
+
+Cumulative default level threshold: `max(0, floor(((10 * level)^2 - 5) / 3 + 1))`.
+The entire `10 * level` term is squared, and fractional thresholds are rounded
+down to match the reference table: levels 1-5 require cumulative XP of
+32, 132, 299, 532 and 832. Therefore, 520 XP is level 3 and 588 XP is level 4.
+Level numbering starts at 0. Fractional XP is stored in milli-XP; displayed XP
+is rounded down. All distinct messages count in statistics, including messages
+inside the award cooldown. Bots and webhooks are ignored.
+
+Voice XP requires at least two human members in a channel. The server AFK
+channel and explicitly excluded channels earn no XP. State changes weight the
+elapsed parts of each interval: 2 minutes unmuted plus 3 minutes self-muted
+earns 14 XP. Moving channels preserves interval progress; disconnecting from
+voice discards an incomplete interval. Voice statistics include connected time,
+even when the user is solo or in an excluded channel. XP is booked on the day
+it is settled; voice duration is split at Korean midnight.
+
+The dashboard's **서버 운영 → 활동 경험치** page uses versioned
+`GET/PUT /api/settings/activity` settings:
+`messageXp`, `voiceXp`, `messageCooldownMs`, and
+`levelFormula: { quadratic: 100, linear: 0, constant: -2, divisor: 3 }`.
+Rewards are integers from 0 to 1,000,000; zero disables the reward but not
+activity statistics. The message cooldown is 0-86,400,000 milliseconds,
+edited in seconds with 0.001-second precision. The voice interval stays fixed
+at five minutes, with existing eligibility and mute weighting unchanged.
+Before a voice reward update, mature intervals are settled at the previous
+rate; pending partial intervals retain their time and use the new rate at
+their next payout.
+
+Custom cumulative thresholds use
+`max(0, floor((quadratic * level^2 + linear * level + constant) / divisor))`.
+All coefficients are bounded integers: quadratic/divisor 1-1,000,000,
+linear 0-1,000,000, constant -1,000,000-0. Level 1 must require positive XP,
+and thresholds must strictly increase. Exact integer arithmetic resolves
+level boundaries; no user-entered code or expression evaluation is used.
+Changes preserve XP balances and ledger history, immediately recalculate
+profiles/rankings/shop previews/raffle eligibility, and schedule the existing
+resumable nickname sweep. Reward-only changes do not schedule a full sweep.
+The public shop response includes `levelFormula` for consistent purchase
+previews. Unconfigured guilds retain the original defaults without creating
+settings rows or changing the database schema.
+Owners can edit the section; other administrators require explicitly delegated
+`activity.manage`. Deploy the matching backend before publishing the new
+dashboard route or granting its new permission.
+
+Leaving the server removes the member from ranking. XP reset is enabled by
+default: leaving and rejoining reset the balance to zero. Disabling
+`lifecycle.resetOnLeave` preserves the inactive balance and restores access to
+it on rejoin. Enabling reset while a member is absent resets that preserved
+balance on rejoin. Previously reset XP is never restored by disabling reset.
+Historical activity and attendance records remain, preventing same-day
+leave/rejoin attendance farming. Tied XP balances share a rank.
+
+Attendance replies include cumulative attendance, the current streak and both
+personal ranks, even when today's reward has already been claimed. Streaks
+remain current through the following Korean calendar day and expire after a
+missed day. Attendance and XP ranking buttons show up to ten active members,
+sharing tied ranks, plus the requesting member's own rank outside the list.
+Members with no current streak do not receive a streak rank.
+Schema version 3 backfills persistent per-member attendance summaries. SQLite
+triggers keep summaries consistent with inserts, edits, deletes and rollbacks.
+Normal ranking refreshes scan member summaries, not every historical check-in;
+historical-date reads retain their exact original semantics.
+
+### Persistence, Permissions and Economy
+
+The store applies a versioned SQLite migration on startup. Back up the database
+before the first upgrade. Existing balances become opening ledger entries;
+historical transactions are not fabricated, and attendance history is reused.
+Unsafe legacy balances and schemas newer than this application are rejected.
+An older application is not a supported rollback path for the upgraded database;
+restore a matching code/database backup together.
+
+Message, voice and attendance credits, adjustments, gifts, purchases, games,
+raffles, resets and refunds use the same transactional ledger path.
+Balance, ledger and level-change job writes
+commit together. Replayed transaction keys return the original result, while
+different request contents under the same key are rejected. Membership
+generations cancel stale work; reset versions prevent a late refund from
+recreating reset XP. A forfeited refund records a zero-value ledger entry.
+With reset disabled, a valid refund can credit a preserved inactive balance
+without reactivating the member.
+
+Versioned settings cover activity XP, attendance, lifecycle, access, gifts, nicknames,
+shop availability, all four games and raffle limits. Updates require the
+expected version and save an audit record atomically. Owner
+The owner configured privately with `XP_OWNER_ID` alone controls delegation; delegated roles receive only
+explicitly selected capabilities, combined across their current roles.
+Discord Administrator permission alone does not grant application access.
+The owner may explicitly delegate an existing high/Administrator role; sale-role
+safety restrictions are not incorrectly applied to this trusted decision.
+Any role referenced by a product is rejected for delegation, and delegated
+roles cannot be sold. Purchase role IDs come from fresh Discord membership,
+never browser input. Reward changes affect only future check-ins.
+
+Gifts charge the sender the requested amount; the receiver gets that amount
+minus `floor(amount * feePercent / 100)`. The default fee is 15%, configurable
+from 0-100%. Deliberately splitting small transfers to avoid rounded fees is
+allowed. Gifts cannot target self, bots or inactive/nonmembers.
+Gift confirmations group whole-XP amounts with commas and show the applied
+dashboard fee percentage captured in each new receipt, with no space before `xp`:
+`[Lv.4] 셔니부계님에게 4,250xp를 선물했습니다. (보낸 5,000xp · 수수료(15%) 차감 750xp)`.
+Retries retain that rate
+even after settings change. Legacy receipts without rate metadata explicitly
+show that the rate is unavailable rather than substituting current settings.
+
+Role products have versioned titles, descriptions, prices and roles without
+automatic expiry. Discord uses a native scrollable select menu, grouped beyond
+25 options, followed by an explicit confirmation. Its option labels use
+`상품명 · 100xp`, reserving room for the price within Discord's 100 UTF-16-unit
+limit; option descriptions contain only the product description and are omitted
+when empty. The bot menu excludes current role holders, pending/processing/review
+orders, unavailable roles and disabled products before pagination. Products
+remain listed when the member lacks sufficient XP, but purchase stays disabled.
+The bot-only `shop.menu` read orders all eligible products by current Discord
+role hierarchy (highest first, lower snowflake first for position ties), then
+paginates 25 choices. Role-based cursors keep pages navigable when an earlier
+product becomes owned or pending; existing sort-order cursors are accepted for
+old bot components. New menus use **페이지 1**, **페이지 2**, etc. buttons with the
+current page highlighted and disabled. Up to five numbered buttons appear in a
+moving window for larger catalogs, keeping Discord row/component limits valid.
+Selection, purchase confirmation and cancellation preserve the selected page.
+Cancellation uses a separate component action so its ID never duplicates the
+current-page button; Discord requires unique custom IDs across the whole message.
+If filtering removes the last page, stale numbered buttons open the last
+remaining page. Empty/closed menus show an explicit explanation.
+The web/API `shop.list` keeps the configured category-local product order and
+its existing purchase-state display. Detailed bot embeds and final purchase
+confirmation remain unchanged. Web and bot purchases use
+the same service. Current role holders see purchase completion and cannot be
+charged again, regardless of how the role was obtained. If the role is removed
+or lost on departure, a new purchase at the current price is allowed after
+rejoining. Historical orders/entitlements remain as audit records, not a
+permanent repurchase ban. Pending, processing and review orders still block
+another purchase for the same role. New bot confirmations carry distinct
+attempt keys so a later repurchase works on the same message; duplicate clicks
+on one confirmation replay the same order without another charge.
+Shop lists include current `roleName` from one cached roles lookup per page.
+Buyer screens hide product versions, but purchase requests still send them
+and stale versions are rejected.
+Any order permanently locks its product's role, even after refund.
+Roles blocked by the current permission policy, managed roles, above-bot roles
+and delegated administrator roles cannot be sold.
+Each registered product reserves its role within the guild, including disabled
+products. Creation and role changes reject another product's role inside the
+same write transaction, while editing a product may retain its own role.
+Legacy disabled duplicate-role records are not deleted or rewritten; retaining
+their existing role remains editable, but two products cannot be active for it.
+`GET /api/roles` includes `productRegistered` on every paginated role, computed
+from all guild products rather than only the visible shop page.
+Product cards show role names, not IDs or versions. Dashboard drag-and-drop
+ordering saves immediately through `POST /api/products/reorder` with the full
+guild product ID/version/category snapshot, including disabled products. The transaction
+rejects missing, added or stale products before updating anything, normalizes
+sort positions independently from zero within each category, increments changed
+product versions and records one audit entry.
+An idempotency key makes retries safe. Sorting does not change product roles,
+prices, purchase snapshots or XP balances. Dropping into another category
+changes membership in that same audited/idempotent transaction. Legacy ordering
+requests without category IDs retain each product's current category.
+
+#### Owner-only role permission policy
+
+The owner page **상품 권한 차단** manages the guild's versioned `rolepolicy`
+settings. `GET /api/owner/role-policy` returns the current setting and a Korean
+catalog of every distinct permission bit supported by the installed Discord
+library; `PUT /api/settings/rolepolicy` saves `blockedPermissions` with the
+expected version and an audit entry. `rolepolicy.manage` cannot be delegated,
+and non-owner reads and writes are rejected even with a forged access grant.
+The existing 15 blocked permissions remain the default until the owner saves.
+An empty list is allowed. Administrator implies every permission: removing
+only Administrator still blocks those roles if any other permission is blocked.
+Managed roles, the guild role, hierarchy restrictions and dashboard/raffle
+administrator exclusions remain independent of this list.
+
+Cached roles retain raw permission bits and are reclassified against the
+current saved policy on every read. Product saves, purchase transactions and
+pending delivery recheck the current policy, including immediately before
+Discord role dispatch. Both shop UIs disable unavailable-role purchases.
+Newly blocked undelivered orders follow existing safe refund rules; already
+granted roles are not revoked. This section uses the existing settings table
+without a schema migration or changes to product/order history.
+
+Schema v7 adds a required product category ID and backfills existing products to
+the editable first/default category **열람권**. Shop settings include an editable plain-text
+`intro` (up to 4,096 characters) and `categories` (`{id,name}` records). Names
+are unique and 1–100 characters, and 1–100 categories may be configured.
+Existing category IDs are retained when editing; category deletion is not
+implemented. Settings updates use the existing `shop.manage` permission,
+optimistic version checks and audit transaction. Product saves and moves
+independently verify category membership inside their write transaction.
+`GET /api/shop` includes `intro`, all configured `categories`, and category
+IDs/names on products. Its optional `categoryId` filter is guild-scoped and
+applied before cursor pagination. New dashboard products default to the highest
+existing sort order in the selected category plus one (zero when that category
+is empty), including disabled products and later pages. Changing a new product's
+category updates this default; existing product editors retain their manually
+chosen order. Management cards show product descriptions. The member shop
+retains category headings without repeating category names on each product card.
+Back up the database before migration; schema-v6 code cannot open a v7 database.
+Schema v8 converts legacy global sort numbers to category-local positions once,
+preserving each guild/category's relative product order (ties use product IDs).
+Only changed products receive new sort numbers, versions and update timestamps;
+roles, prices, categories, purchase snapshots, settings and XP records are
+preserved. Back up before upgrading; schema-v7 code cannot open a v8 database.
+Role delivery is attempted immediately after the charge commits, with bounded
+transient retries and explicit review for ambiguous outcomes. There is no
+one-second delivery guarantee and no blind refund. Administrators can retry,
+confirm or refund review orders with an audit trail.
+
+Slots and wheel default to 94% gross return to player, not a
+94% win chance. Validated integer-weight tables, integer-XP PVE payouts, role/channel
+restrictions and betting limits are configurable per game. Invalid
+or unrepresentable probability/payout configurations are rejected, not silently
+clipped. Raffles preview an expiring candidate snapshot, then revalidate
+membership and settle unique winners atomically on explicit confirmation.
+
+Slots use one `reels` rule: three independent draws from cherry, lemon and seven.
+Each symbol has editable appearance weight, `pairMultiplierMilli` for exactly
+two matches in any position, and `multiplierMilli` for three matches. A triple
+pays only the triple reward, never both rewards.
+
+| Symbol | Appearance | Exactly two matches | Three matches | Pair multiplier | Triple multiplier |
+| --- | --- | --- | --- | --- | --- |
+| Cherry | 60% | 43.2% | 21.6% | 0.5 | 1.6 |
+| Lemon | 35.36% | 24.2463916032% | 4.4211654656% | 0.96 | 2.1 |
+| Seven | 4.64% | 0.6159187968% | 0.0099897344% | 7.76 | 50 |
+
+These defaults have exactly 94% gross RTP. Lower-probability matches always
+pay more; seven triples have approximately 0.01% probability (one in 10,010),
+paying 50,000 XP
+on a 1,000 XP bet. Multipliers include the stake, so common pairs return
+only part of it. Default minimum bet is 10 XP and maximum payout is
+50,000 XP. New game payouts are rounded half-up to integer XP before
+ledger settlement; existing balances and historical receipts are not rounded
+or rewritten. Default bets divisible by 50 retain exact 94% RTP after rounding.
+For example, a 10 XP bet has rounded RTP of 94.994492416%, not exactly 94%.
+The dashboard separately previews actual rounded RTP for other bet amounts.
+
+Legacy slot settings without pair multipliers are interpreted with these
+unified defaults on read without rewriting settings rows. Enabled state,
+role/channel restrictions and maximum bet remain; a minimum below 10 is
+raised to 10 and the payout cap is raised only as needed to accommodate the
+new jackpot at the maximum bet. Newly saved custom pair/triple rules remain
+unchanged on subsequent reads. Historical round snapshots and idempotent
+responses keep their original rules and settlements.
+Wheel `items` mode supports 2–25 named Unicode or Discord-emoji items.
+Manual probabilities use integer basis points (0.01%), must total 100%, and
+may be zero to disable an outcome. Payouts are not automatically rescaled;
+calculated RTP above 100% is rejected. Zero-probability items do not affect
+the maximum possible payout check.
+
+### Actual two-player games
+
+Odd/even and dice are Discord-only PVP duels, not solo probability-table games.
+`/홀짝` privately asks the creator to choose odd/even, then publicly invites one
+other member to guess it. `/주사위` invites one other member, then rolls two
+independent dice. Both participants escrow the same stake. Self-joining and
+competing challengers cannot cause duplicate charges or settlements.
+Each member may run only one game across slots, wheel, odd/even and dice.
+Creating or joining a duel checks both persistent matches and in-flight solo
+presentations before any debit. Waiting, private selection, draw decisions and
+dice presentation all block another game for that member; other members remain
+independent. Existing overlapping legacy matches can still finish normally.
+
+Initial dice rolls and **묻고 더블** rerolls show a non-looping 2.94-second GIF
+with two fixed square dice faces. Pips cycle through 1-6 at approximately 0.85x
+the previous animation speed. Transitions progressively slow from 120 to 320 ms,
+then hold the committed creator roll on the left and opponent roll on the right
+for the final 590 ms before the result message replaces the GIF.
+The artwork uses the persisted round's exact rolls, including ties and restart
+recovery; generating or replaying it never consumes game RNG.
+Dice draw and completion messages replace the GIF with a compact 256×83 static
+PNG: roughly 58px dice faces and high-contrast white 38px digits, about 80% of
+the previous result artwork's size.
+Dice messages use a single Components V2 container with an embed-like accent.
+Results appear in this order: title, participants, dice image, winner or draw
+notice, XP changes, remaining balances and fee footer. Draw decisions replace
+the XP fields while waiting for a choice, with buttons below the container.
+Attachments and media-gallery items omit descriptions so Discord does not
+show an ALT badge over the dice.
+The V2 flag cannot be removed from a message, so waiting, rolling, draw,
+completion and cancellation all use V2. Editing legacy dice messages explicitly
+clears their old content and embeds. V2 publication nonces have a separate
+namespace from legacy messages and retain distinct GIF/result phases.
+Result-image retries use persisted rolls, never rerolling or repeating
+settlement. Odd/even retains its existing embed presentation.
+Dice creation also requires
+the channel's Attach Files permission. Finance and RNG commit synchronously
+before presentation; delivery never repeats a roll or payout. Pending animation
+and its deadline survive restart. Failed uploads are logged and fall back to
+the settled result; expired presentation leases cannot permanently block games.
+The full configured draw-decision window starts after the rolling presentation,
+not at RNG time, so animation and upload latency do not consume decision time.
+
+Default winner fees are 15% for odd/even and 5% for dice, applied to the additional
+winnings, not the winner's own stake. With stake `B`, the winner receives
+`2B - fee(B)` and the loser receives zero. For example, 100 XP odd/even yields
+net +85/-100 XP; 1,000 XP dice yields +950/-1,000 XP. Fees round upward only to
+one milli-XP; balances, fees and payouts retain three decimal places.
+Normal balance cards keep showing spendable whole XP; residual milli-XP remains
+in the wallet, while PVP results and net records display exact fractional amounts.
+Draw fees round upward per participant to preserve equal milli-XP refunds.
+Completed duels show each participant's remaining spendable whole XP immediately
+below the net-XP field. Both balances are captured after settlement and preserved
+in the receipt, both historical round snapshots and the audit; later wallet changes
+do not rewrite the displayed ending balances. Legacy receipts without balance
+metadata explicitly indicate that the historical balance was not recorded.
+
+On a dice tie, both players must choose **묻고 더블** to reroll. The next equal
+stake is `min(2B, each participant's escrow plus whole available wallet XP)`.
+The configured maximum applies to the initial stake only, not later **묻고 더블** rerolls.
+Either choosing **무승부**, or reaching the decision deadline, returns equal
+shares after deducting the default 5% of the total pot: each receives 95% of
+their stake. Waiting/secret-selection timeouts instead refund the whole stake.
+Both deadlines default to five minutes and are configurable from 10 to 3,600
+seconds; fees and initial wager limits are also dashboard settings.
+
+Matches, escrow, private choices, consent, deadlines and delivery retries survive
+restarts. Final settlement creates one historical round per participant; tied
+rerolls do not inflate personal play counts. A duel therefore contributes one
+play to each personal record and two participant plays to the server aggregate.
+Member departure/reset or game disable cancels and refunds pending matches.
+Other rules retain their creation-time snapshot. Ordinary public bot messages
+can be edited after interaction tokens expire, and delivery failures do not undo
+settlement.
+
+Schema v10 adds `xp_pvp_matches` and converts saved solo PVP settings while
+preserving enabled state, initial wager limits and role/channel restrictions.
+Existing financial rounds and receipts are not rewritten. Old solo API requests
+cannot create new PVP rounds; exact already-committed retries retain their receipt.
+Back up before upgrading, deploy the bot and dashboard together, hard-refresh
+cached dashboard assets, and re-register commands to remove the old guess option.
+Schema-v9 code cannot open a v10 database.
+Schema v11 adds persistent dice presentation fields without changing existing
+matches, settings, financial rounds or receipts. Back up before upgrading;
+schema-v10 code cannot open a v11 database. Existing active matches also enforce
+the new per-member game limit after restart.
+
+### Lifetime game records
+
+Personal records retain the all-game total at the top and group per-game
+statistics into **PVE** (slots and wheel) and **PVP** (odd/even and dice) in both
+Discord and the dashboard. New PVP records use actual two-player settlement;
+historical solo odd/even and dice records remain included without rewriting.
+Discord renders the all-game total, PVE and PVP as full-width stacked sections,
+with horizontal text dividers between them. Both displays show exact total and
+per-game play counts from the existing lifetime `roundCount` aggregate, including
+zero for unused games.
+
+The `/도박전적` command shows the current member's **lifetime** game records:
+all-game totals first, then slots, wheel, odd/even and dice separately. Each
+section shows play count, total wagered XP, net profit and profit rate. Net profit is gross
+payout minus wagered XP; profit rate is `net profit / wagered XP * 100`, or 0%
+when no XP has been wagered. This is not RTP or the probability of winning.
+Net XP retains up to three decimal places for PVP fees; profit rates use at most
+two decimal places.
+
+`GET /api/games/records` exposes the same read-only aggregate for the authenticated
+member without target-member, guild, date or pagination overrides. The dashboard's
+**내 기록** displays it above purchase history. `GET /api/admin/summary` includes
+`gameRecords` for the entire guild under existing `admin.view` authorization.
+Server net profit uses the **players' perspective**, not house revenue.
+The dashboard's **운영 요약** shows play count, total wagered XP, net profit and profit rate.
+The same summary response includes `averageBalanceXp` and `medianBalanceXp`
+for **current active members' XP balances**, alongside their count and total XP.
+Zero-XP members are included; departed users and other guilds are excluded.
+The median uses the middle sorted balance, or the average of the two middle
+balances for an even member count. An empty population returns both as 0.
+These distribution metrics use current balances, not lifetime game wagers.
+Both are calculated in the same database snapshot as member count and total XP,
+without rewriting member balances. The dashboard formats them with its standard
+number precision (up to three decimal places) and reports missing backend support
+explicitly rather than estimating a median or fabricating zero.
+
+Aggregates read all committed `xp_game_rounds` directly, including legacy modes,
+old settings, previous membership generations and departed users in guild totals.
+Resetting XP or changing settings does not reset these records. Historical
+fractional payouts remain exact in the underlying milli-XP aggregation. Replayed
+idempotent wagers count once; rejected wagers, attendance, gifts, raffles and
+offline dummy simulations are not game rounds. No migration or data rewrite
+is needed. Deploy the backend and re-register guild commands before using the new
+command. When the frontend is published before that backend, affected sections
+show an explicit update-required notice while existing profile/order/summary
+content remains available.
+
+### Discord game presentation
+
+Discord slots and wheel commands use four spinning frames and a final result.
+Slots upload one non-looping, fixed-canvas GIF (224×80 pixels) during animation.
+The final embed replaces it with one same-sized PNG of the settled colored cells
+and explicitly removes the old GIF attachment. Both uploads use an
+`attachment://` image reference so images appear inside the embed only.
+Slot results omit the separate final-symbol text field. Slot and wheel results
+show net XP change and remaining balance, not the bet and gross payout fields.
+The text-only recovery path follows the same compact XP layout.
+Settled slot titles use `🎰 슬롯 | 1000xp | ×0.96`: the actual bet and result
+multiplier, without match counts, partial-return or jackpot labels. Animation
+titles show the bet and spinning status without exposing the result early.
+
+Settled slot results include a persistent **확률·보상표** button. Any current
+server member may open it as a **new public message**, without editing the result,
+placing another wager or changing XP. It validates the guild-scoped slot round
+and reads **current dashboard settings each time the button is clicked**, including
+when it belongs to an older result. Already-posted tables are not auto-edited.
+The simple four-column PNG table lists symbol, per-cell appearance rate,
+two-match reward and three-match reward. Probabilities and multipliers are rounded
+to at most two decimal places; the default **5.91%** zero-payout probability is
+shown separately above the table. Disabled rewards or positive rewards rounded
+down to zero also count toward zero-payout probability at that round's bet.
+Detailed match probabilities, RTP, explanations and snapshot footers are omitted.
+Animation frames and wheel results have no table button. Financial settlements
+and historical round snapshots remain unchanged.
+The table reuses bundled slot symbols and a small raster glyph atlas generated
+from Noto Sans KR (SIL OFL 1.1, license included in `src/xp-slot-table-art.js`).
+It needs no production fonts, browser, runtime font downloads or new dependencies.
+Its compact artwork attribution links to the existing slot-image credits.
+
+The four 750 ms spin segments each contain a 450 ms sharp frame and two 150 ms
+vertical glyph-only motion-blur frames. Total time until the settled frame is
+exactly 3 seconds. Reels stop progressively at 1.5, 2.25 and 3 seconds; stopped
+symbols, colored cells, transparency and the 224×80 canvas never blur or resize.
+The final frame has no delay and does not loop. Slot attachment descriptions
+are omitted to avoid Discord's ALT/alternative-text badge. Existing messages keep their old
+attachment metadata; the change applies to new slot messages.
+Discord may show its own low-resolution placeholder on the initial load;
+the bot cannot suppress that client UI, including a brief placeholder during
+the final PNG replacement. A non-looping GIF can restart when Discord redraws
+a message or the user switches windows, so settled results must not retain it.
+Existing GIF result messages are not retroactively changed. Slots show emoji in small rounded cells:
+gray while waiting, green for paid matches and red for unmatched or unpaid
+cells. A paid legacy pair has two green cells and one red cell; nonpaying
+pairs in `reels` mode stay red. Slot headers have no ordinal cell labels.
+Wheel lists move a highlight before stopping on the selected item; stock
+ordinal labels are omitted while administrator-customized names are retained.
+Each new wheel round stores four random highlight item IDs using visual RNG,
+independent of the paid outcome. Adjacent animation frames never highlight the
+same item; the first highlight also differs from that user's previous wheel
+round, preventing consecutive identical paths even with two items. Equal
+creation timestamps are resolved by the newer round ID. The settled outcome
+may legitimately repeat according to its configured probability. Replays use
+the stored path and names without drawing or charging again; older responses
+without animation metadata retain their original deterministic presentation.
+Stored six-frame paths remain valid and immutable; current presentation uses
+their first four highlights.
+
+The slot probability/reward-table embed shows **기대수익률** above its image,
+rounded to a whole percent. It uses the theoretical weighted payout rate from
+the settings current when the table button is clicked, not the configured target
+or a historical player's realized profit rate. The wheel embed shows the same
+whole-percent metric between its title and item list in every animation, final
+and interrupted state, calculated from the settled round's snapshot item weights
+and multipliers. The defaults display 94%. This display-only rounding does not
+change wagers, payouts or the dashboard's detailed theoretical/rounded RTP preview.
+
+The wheel remains a list, not a generated circular image. Settlement happens once
+before animation, and visual frames use that immutable result and item
+snapshot rather than rerolling or rereading settings. Interrupted animation
+is logged and explicitly marked on the final result. Reel IDs are retained
+in the round snapshot and idempotent request response. Legacy slots use a
+separate visual RNG to shuffle six distinct losing patterns and vary paid
+pair/triple layouts without consuming financial RNG or changing payouts.
+Historical responses without reels use a stable round-ID-derived pattern.
+The normal path uploads one animation GIF and one final PNG, not separate
+uploads for spinning frames. If animation or attachment acknowledgement fails,
+the final PNG is explicitly marked as interrupted.
+Acknowledgement validates the returned Discord CDN embed image,
+channel and round-specific GIF filename, not the attachment collection:
+Discord may return an embedded upload with an empty attachment list.
+The final edit uploads only the result PNG with an empty retention list,
+so no animation attachment or direct CDN image remains in the result.
+Animation failures
+log their render, upload, acknowledgement or wait stage without response tokens.
+Missing slot embed/file
+permissions are reported before the wager is settled; final text recovery
+clears any incomplete frame and preserves the actual settled result.
+
+Game execution is completion-scoped, not a configurable elapsed-time cooldown.
+One user can run only one solo PVE game across slots and wheel until its
+result response finishes. The shared bot/API guard expires after 10 seconds
+if work stalls. Late member lookups cannot settle expired wagers, and late
+completion cannot unlock a newer game. Failures release the guard; API-only
+rounds finish at settlement/response generation. Restarting does not retain
+stuck presentation guards, while financial receipts remain durable.
+Legacy cooldown fields are removed from settings reads without rewriting
+saved rows; new settings writes no longer accept that retired field.
+
+Rendering uses the pure-JavaScript `pngjs` and `gifenc` dependencies in development and
+the minimal production runtime; no fonts, browser, rendering service or
+runtime image downloads are needed. Bundled cherry, lemon and keycap-seven
+artwork attribution is linked by a single Korean `[출처]` label in Discord's
+small native message subtext above the embed; the long footer credit is omitted.
+Discord footer text does not support clickable Markdown links or custom font
+sizes. The link targets the upstream Twemoji project's license section, not
+the bot repository, so slot messages do not disclose the bot's GitHub account
+or repository. The bundled attribution and modification details remain below.
+
+### Slot image attribution
+
+Slot cherry, lemon and keycap-seven artwork is
+[Twemoji v15.1.0](https://github.com/jdecked/twemoji/tree/v15.1.0/assets/72x72)
+by Twitter, Inc. and contributors, licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+These images are resized, vertically motion-blurred during spins, composited
+onto colored cells, and quantized into
+animated GIFs, with attribution
+through the compact bot credit link and bundled source; the artwork is not covered by this
+project's code license. Deploy the updated runtime manifest/lockfile and
+rendering modules together.
+
+### Compatible game deployment
+
+For this cooldown-removal release, publish the dashboard first: its editor
+omits the retired field and remains compatible with the previous backend's
+partial settings merge. Reload older open editors after deployment.
+For new `reels`/`items` capabilities, deploy the backend before the dashboard.
+The unified pair/triple slot release also requires backend-first deployment.
+Once pair multipliers are enabled, a triple-only reader is not a compatible
+rollback: retain matching settings interpretation and round snapshot code.
+Once `reels`/`items` settings have
+been saved, older game readers are not a safe source-only rollback target.
+Keep compatible code and configuration without restoring an old XP database
+over resumed activity.
+
+Level nickname prefixes are disabled by default and require an explicit opt-in
+in dashboard settings. When enabled, the one-second durable worker updates
+prefixes on both level increases and decreases, including spending.
+The default template is `[lv.{레벨}]`; template and
+excluded roles are configurable. Original names are preserved, and disabling
+or excluding restores only a bot-applied nickname. Full-server synchronization
+queues 50 members per batch and automatically continues a persisted sweep;
+clients must not loop over the sync endpoint. Manual synchronization is available
+only in the dashboard, not through Discord commands or old continuation buttons.
+Saving nickname settings still schedules a full sweep automatically. The settings
+page links to an authenticated JSON log viewer for `GET /api/jobs` rather than
+showing individual jobs inline. Role and nickname jobs have
+leases, stale-worker fencing, bounded retries and visible review states.
+
+For an operational pause without changing any current nicknames, set
+`XP_NICKNAME_PAUSED=true` in the private bot environment and restart the bot.
+This freezes nickname job processing and automatic sweep advancement, including
+name restoration; XP tracking, commands and role delivery remain available.
+Pending jobs are preserved. Set it back to `false` and restart to resume.
+Unlike this pause, disabling nicknames in dashboard settings restores names.
+
+### Discord Setup
+
+Create a **new** Discord application. Enable **Server Members Intent** in its
+Bot settings. Message Content and Presence intents are not needed. Leave
+**Interactions Endpoint URL empty** for this application: commands are received
+through the Gateway. Invite it with `bot` and `applications.commands` scopes;
+include both scopes in **Installation > Guild Install > Default Install
+Settings** as well. An `applications.commands`-only installation does not add
+the bot member to the server.
+`View Channels` is required for the message channels being tracked. Grant
+`Manage Roles` for shop delivery and `Manage Nicknames` for level prefixes.
+Place the bot above the roles it sells and members it renames. Discord
+prevents renaming the guild owner or members above the bot; these become
+visible review/exclusion cases rather than repeated invisible failures.
+Administrator and permission to connect to voice channels are not required.
+
+Set `XP_DISCORD_TOKEN`, `XP_APPLICATION_ID` and `XP_GUILD_ID` in a private `.env`
+file for local use. Optional `XP_EXCLUDED_CHANNEL_IDS` is a comma-separated list.
+For local development, set `XP_DATABASE_PATH=storage/xp.sqlite`. Never send the
+token through chat or commit it. Commands are guild-scoped and replace only
+the command list for the specified XP application and guild.
+
+Configure test and production guild IDs privately. `XP_GUILD_ID` is the initial
+guild only. Once the owner
+changes the server in **Owner > Target server**, schema v6 stores the selected
+guild and revision in `xp_runtime`, which takes precedence over the environment
+on future starts and `xp:register`. The private environment file is never edited.
+
+Only the fixed owner can use `GET /api/owner/guild`, `POST
+/api/owner/guild/preview` and `POST /api/owner/guild`. Both bot and owner must be
+members of the destination. The confirmation shows the destination name/ID,
+member count and the number of active raffles to cancel. Destination commands
+are prepared first; old API requests, interactions and workers then drain.
+Raffle cancellation/refunds, selection, audit and auth revocation commit in one
+transaction. Reset-forfeited experience is not restored.
+
+The switch response finishes before the runtime is closed and rebuilt in the
+same process. Tracking, OAuth membership, API authorization, workers and command
+handling all bind to the saved guild. All users must log in again. Cross-server
+drafts, pending requests and role/name caches are cleared, not replayed. A durable
+cleanup queue removes old guild commands and publishes cancellation notices,
+retrying Discord failures after restart. Failures are logged without exposing
+credentials. An inactive guild's queued orders/nickname jobs remain paused.
+
+Guild-scoped XP, attendance, products and settings stay separate and are never
+copied or reset by switching. Existing destination settings remain in force;
+unconfigured guilds default to nickname prefixes OFF. Existing old-guild
+nicknames are not changed during a switch. Check destination nickname settings
+before confirming; `XP_NICKNAME_PAUSED` still applies globally.
+For manual recovery while the process is stopped, back up the DB and remove the
+singleton `xp_runtime` row to return to the environment-selected guild. Do not
+restore an older database over live activity or downgrade v6 with older code.
+
+```sh
+npm run xp:check
+npm run xp:register
+npm run xp:start
+```
+
+Commands: `/랭크 [대상]`, `/순위`, `/통계 [기간] [대상]`, `/출석`,
+`/대시보드`, `/상점`, `/내구매`, `/경험치선물`, `/경험치추가`, `/경험치제거`,
+`/경험치추첨`, `/슬롯`, `/돌림판`, `/홀짝`,
+`/주사위`. Administrative commands require their current application
+capabilities. Stats accepts 1-30 Korean calendar days including today; its
+default is 7 days for the server. `/상점` opens an ephemeral message visible only
+to the invoking user, not a direct message. Product selection, pagination,
+purchase confirmation/cancellation, purchase results and refresh update that
+same message rather than creating new responses. Shop failures also stay private.
+Clicking a legacy public shop opens a private continuation instead of updating
+the public message; another user's shop is never updated. Other commands retain
+their existing response visibility.
+
+`/대시보드` is available to ordinary members and displays a native URL button
+opening the dashboard. Shop menus and purchase results also include a native
+URL button opening the dashboard's `#/shop` page; clicking these buttons opens
+the browser without creating another Discord interaction. Both use the same
+validated `XP_DASHBOARD_URL` as dashboard login, defaulting to the production
+AEM dashboard when unset. Website login and page permissions still apply.
+
+`/경험치추가` and `/경험치제거` include `(Admin)` in their
+descriptions; authorization still uses the configured application capabilities,
+not Discord's Administrator permission. Adjustment commands require a target
+and experience amount but accept an optional reason. If omitted, the audit
+record explicitly uses `사유 미입력`; supplied reasons retain their existing
+validation. Dashboard adjustment reasons remain required. `/경험치추첨` is not
+admin-only; only disabling the initiator's experience deduction requires raffle
+administrator access.
+
+Purchase review (delivery retry, completion and experience return) remains
+available through the dashboard only; `/내구매` still shows members their own
+purchase history.
+
+Command names, descriptions, options and visible responses are Korean for every
+client locale, with the requested `(Admin)` marker on restricted command
+descriptions. Display text is maintained in `src/xp-locale-ko.js`; identifiers,
+operational logs and test descriptions remain English. New Off Record bot and
+dashboard features must follow the language rules in [AGENTS.md](AGENTS.md).
+Run `npm run xp:register` after deployment to replace guild commands with the
+current Korean command list for this application, removing retired commands
+such as `/구매관리`.
+
+### Configurable Discord logs
+
+The dashboard's server-operation **로그 설정** page (`#/admin/logs`) assigns
+one optional text/announcement channel to each log type. The four types are
+role purchases (completed or refunded), timed raffles (result or cancellation),
+experience gifts and administrator experience adjustments (add/remove/set).
+Role-wide adjustments emit one summary rather than one message per member.
+Start, join, pending, review and rejected requests do not produce these logs.
+Existing dashboard audit history remains unchanged.
+
+`logs.manage` is delegatable by the owner. `GET /api/channels` returns the current
+guild's text/announcement channels in category/channel order, including an
+explicit `sendable` flag. Threads, forums, voice channels and other guilds are
+not valid targets. A fresh permission check is required when saving or sending:
+the bot needs View Channel, Send Messages and Embed Links. Several log types
+may share one channel. All four settings default to `null` (off); no historical
+events are replayed when a channel is enabled.
+
+Schema v9 adds `xp_log_deliveries` without modifying existing tables or balances.
+Events are queued in the same transaction as their final economy result.
+The Gateway worker sends Korean embeds with mentions disabled and retries failed
+delivery with exponential backoff, capped at five minutes. Pending logs survive
+restart and keep the channel selected at event time even after configuration
+changes. `GET /api/logs` exposes per-type pending and failed/retrying counts to
+log administrators. Previous-guild cleanup also drains queued cancellation logs.
+Changing or deleting channels never repeats a purchase, gift or XP adjustment.
+Stable event keys prevent duplicate queue entries and Discord nonces suppress
+short-window retry duplicates; delivery remains at-least-once if Discord accepts
+a message but the process loses its response outside the nonce window.
+Back up compatible sources and the database before upgrading; do not downgrade
+the new database with schema-v8 sources.
+
+### Dashboard API and Discord Login
+
+The optional dashboard API shares the Gateway process and SQLite store. It is
+disabled by default and binds only to `127.0.0.1` or `::1`. Do not expose its
+port through the Oracle firewall. The shared dashboard app is served as
+allowlisted static assets by the `off-record-bot` Worker at
+`https://off-record-bot.cbycdy2.workers.dev/dashboard`. The
+dedicated `off-record-xp-api` Worker provides a fixed `workers.dev` HTTPS origin;
+a VPC Service connects it to Oracle through a private named Cloudflare Tunnel.
+
+Configure these values privately in `/etc/off-record-xp.env`:
+
+| Variable | Purpose |
+| --- | --- |
+| `XP_API_ENABLED=true` | Enable the local listener |
+| `XP_API_ORIGIN` | Your fixed public HTTPS API origin, with no path |
+| `XP_OWNER_ID` | Required private Discord owner ID; no source-code fallback |
+| `XP_DASHBOARD_URL` | Exact published Worker app URL, ending in `/dashboard` |
+| `XP_DASHBOARD_ALLOWED_URLS` | Optional exact comma-separated login return URLs; defaults to `XP_DASHBOARD_URL` and must include it |
+| `XP_API_ALLOWED_SITE_ORIGINS` | Exact comma-separated frontend origins, no wildcards |
+| `XP_OAUTH_CLIENT_ID` | Discord application ID; defaults to `XP_APPLICATION_ID` |
+| `XP_OAUTH_CLIENT_SECRET` | Private OAuth secret; never place it in the site |
+| `XP_API_HOST`, `XP_API_PORT` | Loopback listener, default `127.0.0.1:8080` |
+| `XP_API_TRUST_TUNNEL` | Trust `CF-Connecting-IP` only after configuring the exclusive loopback Tunnel |
+| `XP_ACCESS_TTL_SECONDS` | Access lifetime, default 300, supported 60–900 seconds |
+| `XP_SESSION_TTL_HOURS` | Host-session lifetime, default 168, supported 1–720 hours |
+
+Register exactly `XP_API_ORIGIN/auth/callback` in the Discord application's
+OAuth redirect list. The login requests only `identify`; current membership
+and roles come from the bot, not untrusted browser claims. Configure only the
+public API origin in the site's public configuration, following its README.
+Keep development and preview origins separate from production. HTTP is accepted
+only for explicitly enabled loopback development via `XP_API_ALLOW_HTTP_LOCAL`.
+
+Build the static frontend from the sibling site repository with
+`npm run dashboard:build`, then deploy with
+`npx wrangler deploy --config deploy/dashboard/wrangler.toml`.
+The asset packager copies only the standalone app shell, app modules and CSS.
+The Worker rejects other paths, does not proxy AEM, and sets restrictive CSP,
+no-referrer, frame, MIME and cache headers.
+The API remains on its existing origin, so its OAuth callback does not change.
+Deploy and verify the frontend first, then update the server's private
+`XP_DASHBOARD_URL`, `XP_DASHBOARD_ALLOWED_URLS` and
+`XP_API_ALLOWED_SITE_ORIGINS` to the new URL/origin and update the API Worker's
+matching CORS setting. Remove the old AEM and local URLs from production.
+
+Before deploying the owner-configuration change, add the current owner ID
+privately as `XP_OWNER_ID` to the service environment. Missing or invalid
+configuration deliberately prevents startup; it never grants ownership to a
+request-supplied ID or silently selects a replacement owner.
+The test runner uses a synthetic owner ID from `test/setup-owner.cjs`.
+Public Discord IDs are identifiers, not credentials; this change removes source
+constants but cannot hide Discord profiles, public roles or existing Git history.
+Use repository visibility/history and original AEM publishing controls separately
+if previously public identifying information must be restricted.
+
+For a local frontend using the existing HTTPS API, explicitly configure both
+`XP_DASHBOARD_ALLOWED_URLS` and `XP_API_ALLOWED_SITE_ORIGINS` with the production
+URL/origin and `http://localhost:3000/dashboard` / `http://localhost:3000`.
+Set `XP_API_ALLOW_HTTP_LOCAL=true`; the API origin and its Secure cookies remain
+HTTPS. Do not use wildcards or replace the production `XP_DASHBOARD_URL`.
+Login, cancellation, failure, and restoration return to the validated starting
+dashboard. Local requests use the real active guild data, including writes.
+Keep the Worker's `XP_API_ALLOWED_SITE_ORIGINS` in `deploy/xp/wrangler.toml`
+aligned so upstream errors are readable from the local frontend too.
+Remove the local URL and origin from the API and Worker configuration and disable
+the HTTP opt-in after testing.
+
+Login uses top-level navigation to `/auth/start`, Discord and `/auth/callback`.
+The API host keeps a `__Host-` session cookie with `HttpOnly; Secure;
+SameSite=Lax; Path=/`, no `Domain`, and a separate temporary OAuth binding
+cookie. An application code expires after 60 seconds and is exchanged once at
+`POST /auth/exchange`, requiring both the original browser attempt and S256
+PKCE verifier. OAuth state, sessions, codes and bearer tokens are stored hashed;
+Discord provider tokens are not persisted.
+
+Discord's RFC 9207 callback `iss` parameter is accepted only when it exactly
+matches `https://discord.com`, the issuer published in its
+[authorization-server metadata](https://discord.com/.well-known/oauth-authorization-server).
+Legacy callbacks without `iss` remain supported; unexpected or duplicate
+parameters are rejected. Issuer validation precedes state consumption and any
+provider token request.
+
+General API requests use a short-lived bearer token in page memory, never
+third-party cookies or local storage. Reload and expiry restoration use a
+bounded top-level navigation through the API session. Cookie-only requests to
+member APIs are rejected. `POST /auth/logout` revokes the session, outstanding
+codes and all its bearer tokens even if the browser blocks third-party cookie
+deletion. Access-policy changes invalidate already issued tokens; restoring
+the session cannot revive those old tokens.
+
+All member routes require an exact allowed Origin and a valid token, then
+verify current Discord membership. Settings/actions also validate current
+delegated permissions; Discord Administrator alone does not grant access.
+Authenticated GETs share five-second Discord member/role snapshots, bounded
+to 256 entries per adapter. Concurrent identical lookups share one provider
+request. Member events and role/nickname writes invalidate only the affected
+member; bot-member changes also invalidate role metadata. Other members'
+nickname/role updates do not interrupt an unrelated shop lookup. Gateway
+member-add/update/available events supply current normalized read snapshots,
+including members outside Discord.js's 100-member cache. Incomplete events
+invalidate but never populate authorization snapshots; removal discards the
+affected snapshot. Role-definition changes, reconnect/bootstrap and
+shutdown invalidate all snapshots. Writes invalidate before and after the attempt
+so data fetched during a write cannot remain cached afterward. Invalidated
+in-flight results are discarded, with at most one new provider lookup or a
+current shared/event snapshot used instead. Only current snapshots are cached
+or returned. Repeated invalidation without a current snapshot or real provider
+outages still fail explicitly; mutations are never replayed.
+Disconnected clients cannot use cached entries. Missing members and provider
+failures are not cached. OAuth, mutations and their subsequent authorization
+rechecks always fetch fresh Discord membership/roles.
+Token expiry, session revocation, access-policy versions, XP balances and
+financial/history queries are checked live, not stored in this metadata cache.
+Without a received Gateway event, read-only membership/role changes may take
+up to five seconds to appear; write authorization never uses that grace period.
+Responses use `Cache-Control: private, no-store`, restrictive security headers
+and Korean structured errors. Configure Cloudflare cache bypass for the
+entire API hostname; never add a cache-everything rule to authenticated routes.
+Do not enable request-URL/query/body logging for OAuth routes.
+
+| API group | Routes |
+| --- | --- |
+| Identity and rankings | `GET /api/me`, `/api/rankings?kind=xp`, `/api/ledger` |
+| Member display names | `GET /api/members?ids=id1,id2` (up to 50 IDs) |
+| Settings and roles | `GET /api/settings`, `GET/PUT /api/settings/:section`, `GET /api/roles` |
+| Shop and orders | `GET /api/shop`, `POST /api/purchases`, `GET /api/orders` |
+| Product/order management | `POST /api/products`, `PUT /api/products/:id`, `POST /api/products/reorder`, `POST /api/orders/:id/action` |
+| XP operations | `POST /api/xp/adjust`, `/api/gifts`, `/api/games/:game` |
+| Dashboard role adjustment | `POST /api/xp/adjust/role/preview`, `POST /api/xp/adjust/role` |
+| Raffles | `POST /api/raffles/preview`, `/api/raffles` |
+| Nickname jobs | `GET /api/jobs`, `POST /api/jobs/sync` |
+| Administration | `GET /api/admin/summary`, `GET /api/audit` |
+| Owner server selection | `GET /api/owner/guild`, `POST /api/owner/guild/preview`, `POST /api/owner/guild` |
+| Liveness | `GET /health` (no member/configuration data) |
+
+Role adjustment requires `xp.adjust` and is dashboard-only; Discord adjustment
+commands still target one member. Select one current guild role, preview its
+human member count, then confirm add/remove/set for each member. Bulk removal
+floors insufficient experience at zero; individual removal retains its existing
+insufficient-experience error. Membership/lifecycle changes invalidate the preview,
+while ordinary XP changes are handled using balances at commit time. The entire
+batch, per-member ledger/audit records, nickname jobs and durable receipt commit
+atomically. Retrying the identical request returns its stored receipt without
+including new role holders or reapplying changes, even after a restart.
+
+Financial mutations require a stable `key`; preserve the original key and
+body after a timeout and inspect transaction/order state before retrying.
+Settings use `{ version, patch }`; stale updates return `409` rather than
+overwriting another administrator. Product edits and purchases also carry the
+displayed product version.
+
+User-facing bot messages and dashboard records use guild nicknames, falling
+back to Discord display names when no nickname exists. Discord rankings are
+the exception: `/순위` and its experience/attendance ranking buttons render
+users as `<@userId>` mentions so Discord resolves clickable user identities,
+with `allowedMentions.parse` empty to suppress notifications. Ranking output
+does not depend on the display-name cache. Schema v4 stores the
+last confirmed name per guild/user, independently of XP resets and departures.
+Startup member synchronization, Gateway joins/updates and trusted Discord
+reads update these names; older lookups cannot overwrite newer observations.
+Existing nickname records seed historical names during migration.
+Read responses add `displayName` beside `userId` and `actorDisplayName` beside
+`actorId`, including nested audit/raffle data. Unknown historical names are
+`null` and the UI labels them as departed users. IDs and financial snapshots
+remain unchanged; name decoration uses indexed SQLite lookups, not per-row
+Discord requests. The dashboard keeps ID input but resolves names before
+confirmation and renders names in display-only request details.
+
+HTTP protection is independent of Cloudflare paid features:
+
+- JSON bodies at most 32 KiB, headers 8 KiB, record/role list pages at most 50.
+  Channel selection returns the complete guild text/announcement list (Discord
+  limits non-thread guild channels to 500).
+- Per-user reads 60/minute and writes 10/minute; IP reads 120/minute and writes
+  30/minute; login/code exchange 10/minute per route/IP.
+- Global read/write/auth budgets, bounded rate-cache keys, at most eight active
+  and 32 waiting requests, bounded waiting/body/header/response times.
+- Raffles can only start from Discord, not from dashboard HTTP routes.
+  The dashboard raffle page only edits administrator roles, fee controls and limits.
+- Excess rate returns `429`; overload returns `503`, both with retry guidance.
+  Expired authentication is cleaned in batches of at most 200 rows per table.
+  Financial history and idempotency records are not expired with login data.
+
+#### Timed Discord raffles (schema v5)
+
+`/경험치추첨 경험치:5000 시간:5 역할:... 최소레벨:2 최고레벨:30 경험치차감:True 참여버튼:True`
+
+- Only experience is required. Duration defaults to five minutes; deduction and
+  participation buttons default to enabled. Every draw selects one winner and
+  excludes its organizer. With buttons disabled, all current eligible members
+  are considered. Role and inclusive level limits are ANDed and rechecked at draw.
+- The organizer or the owner/configured raffle administrator may draw early.
+  Other members can participate but cannot finish someone else's draw.
+  Discord displays boolean options to everyone; the server rejects an ordinary
+  member's attempt to disable deduction.
+- Funded draws reserve the entered experience atomically at start. The default
+  15% fee is included and rounded down to whole experience: 5,000 used becomes
+  4,250 awarded. Disabling fees or setting the percentage to zero removes this
+  deduction. Administrators may start an unfunded draw, awarding the full input.
+- An empty/invalid candidate pool returns the entire reservation, not merely
+  the prize. Existing lifecycle reset policy still applies: pre-reset experience
+  is never restored, and refunds never reactivate departed members.
+- Deadlines, entries, immutable prize/fee snapshots and pending notifications are
+  stored in SQLite. The durable worker resumes after restart; reserve, award and
+  refund ledger keys prevent duplicate experience changes. Announcement failure
+  is retried and an unannounced expired draw is cancelled with a return.
+  Result-edit failure retries the notification, never the award. Deleted messages
+  are replaced; Discord nonces reduce duplicate announcement delivery on retries.
+- Migration preserves legacy raffle records, retains the previous amount limit,
+  and initializes raffle-admin roles empty, fees enabled at 15%, and the maximum
+  duration at 1,440 minutes (configurable up to one week). The retired
+  `raffle.execute` dashboard permission has no execution surface and is omitted
+  from the permission catalog. Existing owner/page-management policy remains.
+- Roles configured as raffle administrators cannot also be shop product roles.
+  Administrator-setting errors identify the offending role and distinguish
+  shop-product overlap from a missing role. Discord administrator permissions
+  and role hierarchy alone do not block an explicit administrator assignment.
+  Back up the DB before schema migration. Older schema-v4 code cannot open a v5 DB;
+  do not roll source backward or restore a pre-deployment DB over live activity.
+
+#### workers.dev gateway (current deployment)
+
+The public API origin is
+`https://off-record-xp-api.cbycdy2.workers.dev`. Register
+`https://off-record-xp-api.cbycdy2.workers.dev/auth/callback` in Discord.
+The existing Workers are separate applications and must not be overwritten.
+
+1. Install the official `cloudflared` package on Oracle and create a named
+   Tunnel. Store its private credentials on Oracle only.
+2. Run `sudo -n bash scripts/install-xp-tunnel.sh --vpc`. Configure its Tunnel
+   UUID using `deploy/xp/cloudflared-vpc.example.yml`; retain the public
+   `http_status:404` catch-all, and keep both configuration
+   and credentials root-owned, group `off-record-tunnel`, mode 640.
+3. Create an HTTP VPC Service in the same Cloudflare account, bound only to
+   that Tunnel's `127.0.0.1:8080`. No DNS zone or public hostname route is needed.
+4. Configure the service ID and exact public API/site origins in
+   `deploy/xp/wrangler.toml`, then deploy from this repository:
+
+   ```sh
+   npx --no-install wrangler deploy --config deploy/xp/wrangler.toml
+   ```
+
+   Do not use `npm run publish` for this gateway: it deploys the separate
+   legacy `shawnybot` Worker.
+5. Configure the Oracle API origin, OAuth secret, dashboard return URL and
+   `XP_API_TRUST_TUNNEL=true`; enable the bot/API and the dedicated Tunnel
+   service. Verify public `/health`, denied Origins, redirects/cookies and
+   real browser login/logout.
+
+The gateway streams requests to its bound service, never arbitrary upstreams.
+It preserves the public Host, Cloudflare client IP, authentication headers and
+separate cookies, strips unrelated proxy headers, and never follows OAuth
+redirects, caches responses or retries mutations. The Oracle API remains
+responsible for body/header limits, authentication, rate limits and admission.
+Upstream failures return explicit non-cacheable Korean `503` errors.
+Do not enable request URL/query/body logging on the Worker.
+
+[Workers VPC](https://developers.cloudflare.com/workers-vpc/) is currently beta
+and free during beta; its APIs and pricing can change. Workers Free has a
+shared account-wide limit of 100,000 requests/day. Exhaustion can interrupt this
+API and other Workers in the account, even though the Oracle Gateway bot
+continues running. Plan changes require explicit operator approval.
+
+#### Custom-domain Tunnel alternative
+
+Tunnel setup is deliberately separate from bot installation. If replacing
+Workers VPC with a directly published hostname:
+
+1. Install the official `cloudflared` package on Oracle and create a named
+   Tunnel in the Cloudflare account controlling the API domain.
+2. Run `sudo -n bash scripts/install-xp-tunnel.sh`. It installs a dedicated,
+   hardened service but does **not** enable an unconfigured Tunnel.
+3. Configure the Tunnel UUID, real API hostname and loopback target in
+   `/etc/cloudflared/off-record.yml`. Put the private named-Tunnel credentials
+   at `/etc/cloudflared/off-record.json`, owner root, group
+   `off-record-tunnel`, mode 640. Never commit either credentials or OAuth
+   secrets. The checked-in YAML contains intentionally unusable placeholders.
+4. Route the hostname to that named Tunnel using Cloudflare DNS. Keep the final
+   `http_status:404` catch-all. Do not use a temporary Quick Tunnel for OAuth.
+5. Validate configuration with `cloudflared tunnel --config
+   /etc/cloudflared/off-record.yml ingress validate`. Check that the actual
+   hostname resolves to the intended loopback ingress.
+6. Enable the configured bot/API and then `off-record-cloudflared.service`.
+   Check local `/health`, the external HTTPS `/health`, denied Origins,
+   registration of the exact callback, real browser login and logout.
+
+Forwarded client IPs are trusted only when explicitly enabled, the socket is
+loopback, the Host is the configured public API host and the Cloudflare IP
+header is a valid IP address. `X-Forwarded-For` is never trusted. Keep the origin
+loopback endpoint exclusive to the Tunnel/local operators and verify this
+assumption before enabling forwarding trust.
+
+### Ubuntu Service
+
+Transfer `src/xp*.js`, `deploy/xp`, `.env.example`, and `scripts/*-xp.sh` to
+the VM, preserving their relative paths. Run `sudo -n bash scripts/install-xp.sh`.
+The installer installs only Discord runtime dependencies without lifecycle
+scripts. It prepares a dedicated non-login service user, a persistent database
+directory, and a daily backup timer. It deliberately does not start the bot
+before credentials are configured.
+
+Edit `/etc/off-record-xp.env` directly on the VM using `sudo -n nano`; keep it
+root-owned with mode 600. Do not print or upload the configured file. Then:
+
+```sh
+sudo -n /usr/local/bin/node --env-file=/etc/off-record-xp.env /opt/off-record-xp/src/xp-bot.js --check-config
+sudo -n /usr/local/bin/node --env-file=/etc/off-record-xp.env /opt/off-record-xp/src/xp-bot.js --register
+sudo -n systemctl enable --now off-record-xp.service
+sudo -n systemctl status off-record-xp.service --no-pager
+sudo -n journalctl -u off-record-xp.service -n 30 --no-pager
+```
+
+The process restarts after crashes and reboots, with a 320 MiB memory limit
+and a 45-second graceful shutdown budget for active HTTP/Discord operations.
+SQLite checkpoints run every minute and at graceful shutdown. Startup and
+detected Gateway disconnects discard live voice sessions, never carrying their
+timers across downtime. Reconnection fetches members and applies the configured
+leave policy to tracked members who are now absent. Stored Discord join
+timestamps detect offline leave/rejoin cycles after the first membership
+baseline, applying the same reset policy. An older join snapshot cannot
+overwrite a newer recorded join. Before the initial baseline, an offline
+leave/rejoin cannot be inferred. Activity during outages is not guaranteed to
+be recovered.
+Disconnect detection is not instantaneous, and the last incomplete interval
+can be lost. Always Free compute can be reclaimed and has no uptime guarantee;
+systemd cannot restore a deleted VM. No paid resources are provisioned by these
+scripts.
+
+### Backups
+
+The timer runs daily around 03:00 UTC. It uses SQLite online `.backup` and an
+integrity check, retaining seven days under `/var/lib/off-record-xp/backups`.
+Do not copy just an active WAL-mode database file. On the Mac, run
+`bash scripts/fetch-xp-backup.sh` after privately setting both `XP_SSH_HOST`
+and `XP_SSH_KEY` to create a fresh backup and download the
+retained snapshots to `~/Backups/off-record-xp`, retaining fourteen days of
+download archives. SSH host-key checking remains enabled. This download is
+manual, not a scheduled off-VM backup; choose an independent scheduled backup
+destination before relying on the VM for long-term data retention.
+
+To restore, stop the service, verify `PRAGMA integrity_check` on a backup,
+replace `xp.sqlite` with that snapshot, remove stale `xp.sqlite-wal` and
+`xp.sqlite-shm` sidecars, restore service ownership and mode 600, then start
+the service. Keep a copy of the previous files before replacement.
+
+After restoring an upgraded database, keep the service stopped and invalidate
+all restored authentication before admitting traffic:
+
+```sh
+sudo -n -u off-record-xp /usr/local/bin/node /opt/off-record-xp/src/xp-api-maintenance.js \
+  --database /var/lib/off-record-xp/xp.sqlite --invalidate-auth --verify-ledger
+```
+
+The offline verifier checks each intermediate ledger balance and the final
+member balance using exact integers, reports mismatches and exits unsuccessfully
+when reconciliation fails. It never silently repairs balances. Keep the service
+stopped if it reports an error. Reconcile current Discord membership/join times,
+actual purchased roles, pending/review orders and any backup-loss interval
+before resuming XP collection and economic actions. Restoring SQLite does not
+undo roles already granted on Discord; do not blindly refund an ambiguous
+order. Preserve financial and entitlement history, and audit manual corrections.
+
+Tests: `npx --no-install mocha 'test/xp*.test.js'`. The repository-wide suite
+remains `npm test`. The XP tests include real HTTP/OAuth/service integration,
+1,000-request overload shedding, 365,000-record attendance migration and a
+100-member check-in burst with explicit three-second/320 MiB budgets.
+
+Production rollout still requires a real API hostname, private OAuth
+credentials and redirect registration, configured Tunnel, AEM publication,
+guild command registration and live Discord acceptance tests. Local mocked
+Discord tests do not prove external role delivery, nickname hierarchy or
+browser cookie behavior against the real production hosts.
+
+## Questions?
+
+Feel free to post an issue here, or reach out to [@justinbeckwith](https://twitter.com/JustinBeckwith)!

@@ -1,0 +1,110 @@
+export const XP_ERRORS_KO = Object.freeze({
+  STALE_MEMBER: '서버 가입 상태가 변경되었습니다. 잠시 후 다시 시도해 주세요.',
+  INVALID_RANKING:
+    '선택한 순위를 확인할 수 없습니다. 명령어를 다시 실행해 주세요.',
+  FORBIDDEN: '이 작업을 실행할 권한이 없습니다.',
+  INVALID_GUILD: '올바른 Discord 서버 ID를 입력해 주세요.',
+  GUILD_UNAVAILABLE:
+    '봇이 해당 서버에 가입되어 있는지와 서버 접근 권한을 확인해 주세요.',
+  GUILD_OWNER_REQUIRED: '오너가 대상 서버에 가입되어 있어야 합니다.',
+  GUILD_UNCHANGED: '이미 대상 서버로 사용 중입니다.',
+  GUILD_SWITCH_STALE:
+    '대상 서버가 먼저 변경되었습니다. 현재 서버를 새로 확인해 주세요.',
+  GUILD_SWITCH_BUSY: '서버를 변경하고 있습니다. 잠시 후 다시 확인해 주세요.',
+  SETTINGS_CONFLICT:
+    '다른 관리자가 설정을 변경했습니다. 새로 조회한 뒤 다시 저장해 주세요.',
+  INVALID_SETTINGS: '설정값이 올바르지 않습니다.',
+  LOG_CHANNEL:
+    '로그 채널을 사용할 수 없습니다. 현재 서버의 텍스트·공지 채널인지와 봇의 채널 보기·메시지 보내기·링크 첨부 권한을 확인해 주세요.',
+  INVALID_MEMBER: '서버 회원 정보를 확인할 수 없습니다.',
+  INVALID_TRANSACTION: '경험치 처리 정보가 올바르지 않습니다.',
+  TRANSACTION_CONFLICT: '같은 요청으로 서로 다른 처리를 실행할 수 없습니다.',
+  INVALID_BALANCE: '보유 경험치가 부족하거나 처리 가능한 범위를 벗어났습니다.',
+  INVALID_ADJUST_ROLE:
+    '대상 역할을 찾을 수 없습니다. 역할 목록을 새로고침해 주세요.',
+  EMPTY_ADJUST_ROLE:
+    '선택한 역할을 가진 회원이 없습니다. 봇은 조정 대상에서 제외됩니다.',
+  ROLE_ADJUST_CHANGED:
+    '대상 회원이 변경되었습니다. 아무도 조정하지 않았습니다. 대상 인원을 다시 확인해 주세요.',
+  INVALID_JOB: '작업 정보가 올바르지 않습니다.',
+  JOB_CONFLICT: '작업 상태가 변경되었습니다. 다시 조회해 주세요.',
+  UNAVAILABLE: '현재 처리를 준비 중입니다. 잠시 후 다시 시도해 주세요.',
+  INVALID_ACTION: '지원하지 않는 작업입니다.',
+  INVALID_KEY: '중복 방지 요청 정보가 올바르지 않습니다.',
+  INVALID_CURSOR: '목록 위치가 올바르지 않습니다. 새로 조회해 주세요.',
+  INVALID_PRODUCT: '상품 정보가 올바르지 않습니다.',
+  INVALID_CATEGORY: '상품 카테고리를 확인해 주세요.',
+  INVALID_ROLE_PERMISSIONS:
+    '역할 권한 정보를 확인할 수 없습니다. 역할 목록을 다시 불러와 주세요.',
+  INVALID_ROLE_POSITION:
+    '서버 역할 순서를 확인할 수 없습니다. 역할 목록을 다시 불러와 주세요.',
+  PRODUCT_CONFLICT:
+    '상품 조건이 변경되었습니다. 현재 필요 경험치와 역할을 다시 확인해 주세요.',
+  PRODUCT_UNAVAILABLE: '현재 구매할 수 없는 상품입니다.',
+  ROLE_LOCKED: '주문이 생성된 상품의 지급 역할은 변경할 수 없습니다.',
+  DUPLICATE_ROLE: '이미 상품에 등록된 역할입니다. 다른 역할을 선택해 주세요.',
+  UNSAFE_ROLE:
+    '관리자·위험 권한·역할 위치 등의 이유로 사용할 수 없는 역할입니다.',
+  ADMIN_ROLE_PRODUCT:
+    '상점 상품에 등록된 역할은 관리자 역할로 지정할 수 없습니다. 관리자용 역할과 상품 지급 역할을 따로 사용해 주세요.',
+  ADMIN_ROLE_MISSING:
+    '서버에서 찾을 수 없는 역할입니다. 역할 목록을 새로고침한 후 다시 선택해 주세요.',
+  ROLE_OWNED: '이미 해당 역할을 보유하고 있습니다.',
+  ALREADY_PURCHASED:
+    '이미 구매한 영구 역할입니다. 역할 복원이 필요하면 관리자에게 문의해 주세요.',
+  ORDER_PENDING: '이미 지급 중이거나 관리자 확인이 필요한 주문이 있습니다.',
+  INVALID_ORDER: '주문 정보를 확인할 수 없습니다.',
+  ORDER_CONFLICT: '주문 상태가 변경되었습니다. 다시 조회해 주세요.',
+  ROLE_NOT_GRANTED: '현재 역할 지급이 확인되지 않아 완료할 수 없습니다.',
+  ROLE_ALREADY_GRANTED:
+    '현재 역할을 보유 중이므로 사용 경험치를 반환할 수 없습니다.',
+  DISABLED: '현재 비활성화된 기능입니다.',
+  INVALID_BET: '최소·최대 참여 범위 안의 정수 경험치를 입력해 주세요.',
+  PVP_DISCORD_ONLY:
+    '홀짝과 주사위는 서버원끼리 대결하는 게임입니다. 디스코드 봇 명령어로 시작해 주세요.',
+  PVP_NOT_FOUND: '대결을 찾을 수 없습니다.',
+  PVP_CLOSED: '이미 종료되었거나 현재 단계에서 사용할 수 없는 대결입니다.',
+  PVP_STALE_ROUND:
+    '이전 재대결의 버튼입니다. 최신 대결 메시지에서 선택해 주세요.',
+  PVP_OWNER_ONLY: '대결을 시작한 사람만 사용할 수 있습니다.',
+  PVP_PARTICIPANT_ONLY: '이 대결에 참여한 두 사람만 선택할 수 있습니다.',
+  PVP_SELF: '본인이 만든 대결에는 상대방으로 참여할 수 없습니다.',
+  PVP_ALREADY_CHOSEN:
+    '이미 묻고 더블을 선택했습니다. 상대방의 선택을 기다려 주세요.',
+  PVP_CHANNEL: '봇이 이 채널에서 대결 메시지를 보내거나 수정할 수 없습니다.',
+  PVP_DICE_IMAGE_PERMISSION:
+    '주사위 연출을 표시하려면 봇에 이 채널의 파일 첨부 권한이 필요합니다. 경험치는 예치되지 않았습니다.',
+  INVALID_CHOICE: '맞힐 결과를 올바르게 선택해 주세요.',
+  PAYOUT_LIMIT:
+    '획득 가능한 경험치가 지급 상한을 초과합니다. 참여 경험치를 줄여 주세요.',
+  GAME_RESTRICTED: '현재 역할이나 채널에서는 이 게임을 이용할 수 없습니다.',
+  GAME_IMAGE_PERMISSION:
+    '슬롯을 표시하려면 봇에 이 채널의 링크 첨부·파일 첨부 권한이 필요합니다. 경험치는 사용되지 않았습니다.',
+  GAME_TABLE_IMAGE_PERMISSION:
+    '확률·보상표를 표시하려면 봇에 이 채널의 링크 첨부·파일 첨부 권한이 필요합니다.',
+  GAME_IN_PROGRESS:
+    '진행 중인 게임이 있습니다. 슬롯·돌림판·홀짝·주사위는 한 번에 하나만 진행할 수 있습니다. 결과 표시가 끝난 뒤 다시 실행해 주세요.',
+  GAME_TIMEOUT:
+    '게임 준비가 지연되어 취소되었습니다. 경험치는 사용되지 않았습니다. 다시 실행해 주세요.',
+  INVALID_RANDOM: '추첨을 완료하지 못했습니다. 다시 시도해 주세요.',
+  INVALID_GAME_ROUND: '해당 슬롯 결과의 확률·보상 정보를 찾을 수 없습니다.',
+  INVALID_GAME_RECORDS:
+    '도박전적을 집계하지 못했습니다. 관리자에게 알려 주세요.',
+  INVALID_RAFFLE:
+    '추첨 경험치·시간·역할·레벨 범위와 적용 후 획득 경험치를 확인해 주세요.',
+  RAFFLE_CLOSED: '종료되었거나 아직 참여할 수 없는 추첨입니다.',
+  RAFFLE_COMMAND_UPDATED:
+    '추첨 명령어가 변경되었습니다. 기존 입력을 지우고 /경험치추첨 명령어를 다시 선택해 주세요.',
+  RAFFLE_INELIGIBLE:
+    '실행자는 참여할 수 없으며, 현재 역할과 레벨 조건을 모두 충족해야 합니다.',
+  RAFFLE_CHANNEL:
+    '봇이 이 채널을 보고 메시지와 임베드를 게시할 수 있도록 권한을 확인해 주세요.',
+  NOT_ENOUGH_CANDIDATES: '현재 추첨 조건을 충족하는 회원이 부족합니다.',
+  RAFFLE_CONFLICT: '이미 실행했거나 변경된 추첨입니다. 결과를 확인해 주세요.',
+  PREVIEW_EXPIRED: '추첨 확인 화면이 만료되었습니다. 다시 준비해 주세요.',
+  UNREPRESENTABLE_RTP:
+    '선택한 지급률은 현재 표에서 경험치의 소수 셋째 자리 단위로 정확히 표현할 수 없습니다. 소수 첫째 자리 지급률을 사용해 주세요.',
+  NICKNAME_UNMANAGEABLE:
+    '봇 권한 또는 역할 위치 때문에 별명을 변경할 수 없습니다.',
+  NICKNAME_NOT_CHANGED: '별명 변경 결과를 확인하지 못했습니다.',
+});

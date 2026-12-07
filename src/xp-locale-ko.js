@@ -1,0 +1,421 @@
+import { escapeMarkdown, userMention } from 'discord.js';
+import { XP_ERRORS_KO } from './xp-error-locale-ko.js';
+
+const memberName = (member) =>
+  escapeMarkdown(member.displayName ?? XP_KO.departedMember);
+
+const wholeXpNumber = (value) => {
+  if (!Number.isSafeInteger(value) || value < 0)
+    throw new TypeError('XP must be a nonnegative safe integer.');
+  return new Intl.NumberFormat('ko-KR').format(value);
+};
+
+export const XP_KO = Object.freeze({
+  defaultShopCategory: '열람권',
+  rolePermissions: Object.freeze({
+    CreateInstantInvite: '초대 만들기',
+    KickMembers: '멤버 추방',
+    BanMembers: '멤버 차단',
+    Administrator: '관리자',
+    ManageChannels: '채널 관리',
+    ManageGuild: '서버 관리',
+    AddReactions: '반응 추가',
+    ViewAuditLog: '감사 로그 보기',
+    PrioritySpeaker: '우선 발언권',
+    Stream: '영상',
+    ViewChannel: '채널 보기',
+    SendMessages: '메시지 보내기',
+    SendTTSMessages: '음성 변환 메시지 보내기',
+    ManageMessages: '메시지 관리',
+    EmbedLinks: '링크 임베드',
+    AttachFiles: '파일 첨부',
+    ReadMessageHistory: '메시지 기록 보기',
+    MentionEveryone: '전체 멘션',
+    UseExternalEmojis: '외부 이모지 사용',
+    ViewGuildInsights: '서버 인사이트 보기',
+    Connect: '음성 채널 연결',
+    Speak: '말하기',
+    MuteMembers: '멤버 음소거',
+    DeafenMembers: '멤버 헤드셋 음소거',
+    MoveMembers: '멤버 이동',
+    UseVAD: '음성 감지 사용',
+    ChangeNickname: '별명 변경',
+    ManageNicknames: '별명 관리',
+    ManageRoles: '역할 관리',
+    ManageWebhooks: '웹후크 관리',
+    ManageGuildExpressions: '이모지·스티커·사운드 관리',
+    UseApplicationCommands: '앱 명령어 사용',
+    RequestToSpeak: '발언 요청',
+    ManageEvents: '이벤트 관리',
+    ManageThreads: '스레드 관리',
+    CreatePublicThreads: '공개 스레드 만들기',
+    CreatePrivateThreads: '비공개 스레드 만들기',
+    UseExternalStickers: '외부 스티커 사용',
+    SendMessagesInThreads: '스레드에서 메시지 보내기',
+    UseEmbeddedActivities: '활동 사용',
+    ModerateMembers: '멤버 타임아웃',
+    ViewCreatorMonetizationAnalytics: '수익 창출 분석 보기',
+    UseSoundboard: '사운드보드 사용',
+    CreateGuildExpressions: '이모지·스티커·사운드 만들기',
+    CreateEvents: '이벤트 만들기',
+    UseExternalSounds: '외부 사운드 사용',
+    SendVoiceMessages: '음성 메시지 보내기',
+    SetVoiceChannelStatus: '음성 채널 상태 설정',
+    SendPolls: '투표 만들기',
+    UseExternalApps: '외부 앱 사용',
+    PinMessages: '메시지 고정',
+    BypassSlowmode: '저속 모드 무시',
+  }),
+  shopHelp:
+    '활동으로 모은 경험치로 나만의 영구 역할을 만나 보세요. 경험치를 사용하면 레벨도 내려갈 수 있어요.',
+  departedMember: '탈퇴한 사용자',
+  rankCommand: '랭크',
+  rankDescription: '경험치, 레벨, 순위와 누적 활동을 확인합니다.',
+  leaderboardCommand: '순위',
+  leaderboardDescription: '경험치와 출석 상위 열 명의 순위를 확인합니다.',
+  statsCommand: '통계',
+  statsDescription: '최근 메시지와 음성 활동 통계를 확인합니다.',
+  attendanceCommand: '출석',
+  attendanceDescription: '오늘의 출석 경험치를 받습니다.',
+  memberOption: '대상',
+  profileMemberDescription: '활동 정보를 확인할 회원을 선택합니다.',
+  statsMemberDescription:
+    '통계를 확인할 회원을 선택합니다. 기본값은 서버 전체입니다.',
+  daysOption: '기간',
+  daysDescription:
+    '한국 시간 기준 오늘을 포함한 조회 기간입니다. 1일부터 30일까지 선택합니다.',
+  xpLabel: '경험치',
+  xpUnit: 'xp',
+  levelLabel: '레벨',
+  rankLabel: '순위',
+  nextLevelLabel: '다음 레벨',
+  messagesLabel: '메시지 수',
+  voiceLabel: '누적 음성 시간',
+  earnedXpLabel: '획득 경험치',
+  participantsLabel: '활동 회원 수',
+  serverName: '서버',
+  unranked: '순위 없음',
+  leaderboardTitle: '경험치 순위',
+  emptyLeaderboard: '아직 기록된 활동이 없습니다.',
+  attendanceAlready: '오늘은 이미 출석했습니다.',
+  attendanceTitle: '내 출석 현황',
+  attendanceTotalLabel: '누적 출석',
+  attendanceStreakLabel: '연속 출석',
+  attendanceTotalTitle: '누적 출석 순위',
+  attendanceStreakTitle: '연속 출석 순위',
+  ownRankLabel: '내 순위',
+  xpRankingButton: '경험치 순위',
+  attendanceTotalButton: '누적 출석 순위',
+  attendanceStreakButton: '연속 출석 순위',
+  trackingUnavailable:
+    '아직 이 서버의 활동 기록을 준비하고 있습니다. 잠시 후 다시 시도해 주세요.',
+  commandFailure: '명령어를 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+  dashboardCommand: '대시보드',
+  dashboardDescription: '오프레코드 대시보드 웹페이지를 엽니다.',
+  dashboardIntro: '아래 버튼을 눌러 오프레코드 대시보드를 열어 주세요.',
+  dashboardButton: '대시보드 열기',
+  webShopButton: '웹 상점 열기',
+  shopCommand: '상점',
+  shopDescription: '경험치로 영구 역할 상품을 구매합니다.',
+  giftCommand: '경험치선물',
+  giftDescription:
+    '보내는 경험치에서 선물 차감분을 제외하고 다른 회원에게 전달합니다.',
+  addCommand: '경험치추가',
+  removeCommand: '경험치제거',
+  adjustDescription:
+    '(Admin) 회원의 경험치를 변경합니다. 사유는 선택 입력입니다.',
+  raffleCommand: '경험치추첨',
+  raffleDescription:
+    '시간제 경험치 추첨을 시작합니다. 기본 5분 뒤 당첨자 1명을 뽑습니다.',
+  ordersCommand: '내구매',
+  ordersDescription: '본인의 최근 역할 상품 구매 내역을 확인합니다.',
+  logTitles: Object.freeze({
+    purchase: '역할 구매 완료',
+    refund: '역할 구매 경험치 반환',
+    raffle: '경험치 추첨 결과',
+    cancelled: '경험치 추첨 취소',
+    gift: '경험치 선물',
+    xp: '관리자 경험치 조정',
+  }),
+  logFields: Object.freeze({
+    actorId: '실행자',
+    userId: '대상 회원',
+    winnerId: '당첨자',
+    title: '상품명',
+    roleId: '역할',
+    orderId: '주문 번호',
+    raffleId: '추첨 번호',
+    amountXp: '경험치',
+    refundXp: '돌려받은 경험치',
+    feeXp: '차감분',
+    receivedXp: '전달된 경험치',
+    deltaXp: '실제 변경 경험치',
+    operation: '처리 방식',
+    memberCount: '대상 회원 수',
+    reason: '사유',
+    forfeited: '초기화 이전 경험치 복원 없음',
+  }),
+  logOperations: Object.freeze({ add: '추가', remove: '제거', set: '설정' }),
+  logReasons: Object.freeze({
+    ROLE_UNAVAILABLE: '역할을 지급할 수 없어 사용 경험치를 반환했습니다.',
+    MANUAL_REFUND: '관리자가 사용 경험치를 반환했습니다.',
+    SERVER_CHANGED: '봇의 대상 서버가 변경되었습니다.',
+    ANNOUNCEMENT_FAILED: '추첨 참여 안내를 게시하지 못했습니다.',
+    NO_CANDIDATES: '조건에 맞는 참여자가 없습니다.',
+  }),
+  amountOption: '경험치',
+  amountDescription:
+    '사용하거나 지급·조정할 경험치입니다. 양의 정수를 입력하세요.',
+  reasonOption: '사유',
+  reasonDescription:
+    '관리 기록에 남길 변경 사유입니다. 생략하면 사유 미입력으로 기록합니다.',
+  adjustReasonOmitted: '사유 미입력',
+  winnersOption: '인원',
+  winnersDescription: '중복 없이 추첨할 당첨 인원입니다.',
+  roleOption: '역할',
+  roleDescription: '이 역할을 현재 보유한 회원만 추첨합니다.',
+  choiceOption: '선택',
+  choiceDescription:
+    '맞힐 결과를 선택합니다. 획득 경험치는 사용한 경험치를 포함합니다.',
+  games: Object.freeze({
+    slots: {
+      command: '슬롯',
+      description: '슬롯을 돌립니다. 기본 장기 총 지급률은 94%입니다.',
+    },
+    wheel: {
+      command: '돌림판',
+      description: '돌림판을 돌립니다. 기본 장기 총 지급률은 94%입니다.',
+    },
+    oddEven: {
+      command: '홀짝',
+      description:
+        '서버원과 경험치를 걸고 비공개 홀짝 선택을 맞히는 대결을 시작합니다.',
+    },
+    dice: {
+      command: '주사위',
+      description:
+        '서버원과 주사위 대결을 시작합니다. 무승부에서는 묻고 더블을 선택할 수 있습니다.',
+    },
+  }),
+  gameChoices: Object.freeze({ odd: '홀', even: '짝' }),
+  pvpVersus: '대',
+  pvpCancel: '대결 취소',
+  pvpRoll: '주사위 굴리기',
+  pvpRolling: '주사위 굴리는 중',
+  pvpDouble: '묻고 더블',
+  pvpDraw: '무승부',
+  pvpResult: '결과',
+  pvpCancelled: '대결 취소',
+  pvpDecisionLabel: '무승부 선택',
+  pvpDeadlineLabel: '참여 기한',
+  pvpNetLabel: '경험치 변동',
+  pvpBalanceLabel: '잔여 경험치',
+  pvpBalanceUnknown: '기존 대결의 잔여 경험치 기록이 없습니다.',
+  pvpBalance(userId, xp) {
+    return `${userMention(userId)}: ${xp === undefined ? XP_KO.pvpBalanceUnknown : `${wholeXpNumber(xp)} ${XP_KO.xpUnit}`}`;
+  },
+  pvpDoubleSelected: '묻고 더블 선택 완료',
+  pvpChoiceWaiting: '선택 대기',
+  pvpWaitingAck: '대결방이 열렸습니다. 상대의 참여를 기다립니다.',
+  pvpDecisionAck: '선택을 반영했습니다. 공개 대결 메시지를 확인해 주세요.',
+  pvpCompletedAck:
+    '대결이 종료되어 정산을 완료했습니다. 공개 결과를 확인해 주세요.',
+  pvpCancelledAck: '대결이 취소되었습니다. 환급 결과를 확인해 주세요.',
+  pvpDeliveryPending:
+    '대결 메시지를 표시하지 못해 자동 재시도 중입니다. 미참여 대결은 기한 만료 시 전액 환급되며, 완료된 정산은 유지됩니다.',
+  pvpXpValue: (value) => {
+    if (!Number.isFinite(value)) throw new TypeError('XP must be finite.');
+    return `${new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 3, useGrouping: false }).format(value === 0 ? 0 : value)} ${XP_KO.xpUnit}`;
+  },
+  pvpSelectHelp: (amount) =>
+    `${XP_KO.pvpXpValue(amount)}를 예치했습니다.\n홀 또는 짝을 선택해 주세요. 상대에게는 선택 내용이 공개되지 않습니다.`,
+  pvpWaitingHelp: (userId, amount, game) =>
+    `${userMention(userId)}님이 **${XP_KO.pvpXpValue(amount)}**를 걸었습니다.\n${game === 'dice' ? '같은 경험치를 걸고 주사위를 굴려 큰 숫자를 낸 사람이 승리합니다.' : '같은 경험치를 걸고 호스트의 비공개 홀짝 선택을 맞혀 보세요.'}`,
+  pvpWinFee: (fee) => `승리금 수수료 ${fee}% · 승자 원금은 제외`,
+  pvpDrawFee: (fee) => `무승부 수수료 ${fee}% · 양쪽 동일 반환`,
+  pvpStake: (amount) => `최종 내기 ${XP_KO.pvpXpValue(amount)}`,
+  pvpWaitDeadline: (deadline) =>
+    `<t:${Math.floor(deadline / 1000)}:R>까지 상대가 참여하지 않으면 취소·전액 환급됩니다.`,
+  pvpDrawDeadline: (deadline, fee) =>
+    `<t:${Math.floor(deadline / 1000)}:R>까지 양쪽 모두 묻고 더블을 선택하지 않으면 ${fee}% 차감 후 동일 반환됩니다.`,
+  pvpDrawHelp: (amount, fee) =>
+    `양쪽 모두 묻고 더블을 선택하면 최대 ${XP_KO.pvpXpValue(amount * 2)}로 다시 굴립니다. 자금이 부족하면 적은 사람의 가능한 금액에 맞춥니다.\n한쪽이 무승부를 선택하면 예치금에서 ${fee}%를 차감하고 동일하게 반환합니다.`,
+  pvpDiceFaces: (creator, opponent) => `🎲 ${creator} 대 🎲 ${opponent}`,
+  pvpAnswer: (answer) => `정답은 **${answer}**입니다.`,
+  pvpWinner: (userId) => `🏆 ${userMention(userId)} 승리!`,
+  pvpNet: (userId, amount) =>
+    `${userMention(userId)} ${amount > 0 ? '+' : ''}${XP_KO.pvpXpValue(amount)}`,
+  pvpRefund: (userId, amount) =>
+    `${userMention(userId)} 환급 ${XP_KO.pvpXpValue(amount)}`,
+  pvpCancelReasons: Object.freeze({
+    TIMEOUT: '참여 기한이 만료되었습니다.',
+    MEMBER_CHANGED: '참여자의 서버 가입 상태가 변경되었습니다.',
+    DISABLED: '게임이 비활성화되었습니다.',
+    HOST_CANCELLED: '호스트가 대결을 취소했습니다.',
+    leave: '참여자가 서버를 나가 대결을 취소했습니다.',
+    rejoin: '참여자가 다시 가입해 대결을 취소했습니다.',
+  }),
+  gameOutcomes: Object.freeze({
+    cherry: '체리',
+    lemon: '레몬',
+    seven: '세븐',
+    lose: '꽝',
+    pair: '같은 그림 두 개',
+    triple: '같은 그림 세 개',
+    blank: '꽝',
+    one: '일반 보상',
+    two: '추가 보상',
+    eight: '특별 보상',
+    odd: '홀',
+    even: '짝',
+  }),
+  gameSpinning: '돌리는 중…',
+  gameWon: '당첨!',
+  gameLost: '꽝',
+  wheelLegacyNames: {
+    one: ['첫 번째 칸', '첫 번째 구간'],
+    two: ['두 번째 칸', '두 번째 구간'],
+    eight: ['행운의 칸', '특별 구간'],
+  },
+  slotArtCredit: '-# [출처](<https://github.com/jdecked/twemoji#license>)',
+  gameBetLabel: '참여 경험치',
+  gamePayoutLabel: '획득 경험치 (사용분 포함)',
+  gameNetLabel: '경험치 변동',
+  gameBalanceLabel: '보유 경험치',
+  gameSymbolsLabel: '최종 이모지',
+  slotOddsButton: '확률·보상표',
+  slotOddsTitle: '슬롯 확률·보상표',
+  gameExpectedRtpLabel: '기대수익률',
+  gameExpectedRtp: (value) => {
+    if (!Number.isFinite(value) || value < 0)
+      throw new TypeError('Invalid game return rate.');
+    return `${XP_KO.gameExpectedRtpLabel}: ${Math.round(value)}%`;
+  },
+  gameRecordsCommand: '도박전적',
+  gameRecordsDescription:
+    '지금까지 참여한 모든 게임의 사용 자금·순이익·이익률을 확인합니다.',
+  gameRecordsTotalLabel: '전체 게임 전적',
+  gameRecordsPveLabel: 'PVE',
+  gameRecordsPvpLabel: 'PVP',
+  gameRecordsDivider: '─'.repeat(24),
+  gameRecordsCountLabel: '총 플레이 횟수',
+  gameRecordsCountUnit: '회',
+  gameRecordsWageredLabel: '사용한 총 자금',
+  gameRecordsNetLabel: '순이익',
+  gameRecordsRateLabel: '이익률',
+  gameRecordsHelp: '이익률 = 순이익 ÷ 사용한 총 자금 × 100 · 전체 기간 기준',
+  gameRecordValue: (record) => {
+    if (!Number.isSafeInteger(record.roundCount) || record.roundCount < 0)
+      throw new TypeError('Invalid game round count.');
+    const count = new Intl.NumberFormat('ko-KR').format(record.roundCount);
+    const net = `${record.netXp > 0 ? '+' : ''}${XP_KO.pvpXpValue(record.netXp)}`;
+    const rate = new Intl.NumberFormat('ko-KR', {
+      maximumFractionDigits: 2,
+      signDisplay: 'exceptZero',
+    }).format(record.profitRate);
+    return `${XP_KO.gameRecordsCountLabel}: ${count}${XP_KO.gameRecordsCountUnit}\n${XP_KO.gameRecordsWageredLabel}: ${XP_KO.xpValue(record.wageredXp)}\n${XP_KO.gameRecordsNetLabel}: ${net}\n${XP_KO.gameRecordsRateLabel}: ${rate}%`;
+  },
+  slotTableHeaders: [
+    '모양',
+    '칸별 등장 확률',
+    '2개 일치 보상',
+    '3개 일치 보상',
+  ],
+  slotRewardMultiplier: (value) => `${value}배`,
+  slotTitle: (amount, result) =>
+    `🎰 ${XP_KO.games.slots.command} | ${XP_KO.xpValue(amount).replace(' ', '')} | ${result}`,
+  slotBlankOddsLabel: '꽝 확률',
+  gameCompactResult: (result) =>
+    `${result.game === 'slots' ? XP_KO.slotTitle(result.amountXp, `×${result.multiplierMilli / 1000}`) : `결과: ${result.outcomeLabel ?? XP_KO.gameOutcomes[result.outcome] ?? result.outcome}`}\n경험치 변동 ${XP_KO.xpValue(result.netXp)} · 보유 경험치 ${XP_KO.xpValue(result.profile.xp)}`,
+  gameAnimationInterrupted:
+    '연출이 중단되었지만 결과 확정과 경험치 처리는 완료되었습니다.',
+  orderStates: Object.freeze({
+    pending: '지급 대기',
+    processing: '지급 중',
+    completed: '구매 완료',
+    review: '관리자 확인 필요',
+    refunded: '경험치 반환 완료',
+    refund_forfeited: '초기화 이전 주문 · 경험치 복원 없음',
+  }),
+  shopTitle: '오프레코드 경험치 상점',
+  shopIntro: '상품을 선택하면 설명과 구매 조건을 확인할 수 있습니다.',
+  shopEmpty: '현재 판매 중인 상품이 없습니다.',
+  shopNoAvailable: '현재 구매 가능한 상품이 없습니다.',
+  shopClosed: '현재 상점이 닫혀 있습니다.',
+  shopOptionPrice: (value) => `${value}xp`,
+  shopPlaceholder: '상품을 선택하세요',
+  shopBought: '구매 완료',
+  shopOwned: '보유 중',
+  shopPending: '지급 중',
+  shopUnowned: '구매 가능',
+  shopRoleUnavailable: '역할 지급 불가',
+  shopRoleMissing: '구매 완료 · 역할 확인 필요',
+  shopMissingRole: '확인할 수 없는 역할',
+  buyButton: '구매',
+  confirmButton: '최종 확인',
+  cancelButton: '취소',
+  refreshButton: '상점 새로고침',
+  shopPageButton: (page) => `페이지 ${page}`,
+  moreOrdersButton: '이전 구매 내역',
+  confirmPurchase:
+    '아래 조건으로 구매하시겠습니까? 확인하면 경험치가 차감됩니다.',
+  roleLabel: '지급 역할',
+  priceLabel: '필요 경험치',
+  balanceLabel: '보유 경험치',
+  afterBalanceLabel: '구매 후 예상 경험치',
+  afterLevelLabel: '구매 후 예상 레벨',
+  statusLabel: '상태',
+  ordersTitle: '최근 구매 내역',
+  ordersEmpty: '구매 내역이 없습니다.',
+  raffleTitle: '경험치 추첨 확인',
+  raffleConfirm: '후보와 지급 한도를 확인했습니다. 추첨 실행',
+  xpValue: (value) => {
+    if (!Number.isFinite(value)) throw new TypeError('XP must be finite.');
+    return `${Math.round(value)} ${XP_KO.xpUnit}`;
+  },
+  slotMatchCount: (count) => `${count}개 일치`,
+  slotJackpot: '잭팟',
+  slotPartialReturn: '일부 반환',
+  orderResult: (order) =>
+    `주문 #${order.id} · ${XP_KO.orderStates[order.state] ?? XP_KO.commandFailure}`,
+  orderEntry: (order) =>
+    `#${order.id} ${order.product.title} · ${XP_KO.xpValue(order.amountXp)} · ${XP_KO.orderStates[order.state] ?? XP_KO.commandFailure}`,
+  giftFeeRateUnknown: '비율 확인 불가',
+  giftResult: (result) => {
+    const { feePercent } = result;
+    if (
+      feePercent !== undefined &&
+      (!Number.isFinite(feePercent) || feePercent < 0 || feePercent > 100)
+    )
+      throw new TypeError('Gift fee percentage must be between 0 and 100.');
+    const rate =
+      feePercent === undefined
+        ? XP_KO.giftFeeRateUnknown
+        : `${new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 }).format(feePercent)}%`;
+    return `${memberName(result)}님에게 ${wholeXpNumber(result.receivedXp)}${XP_KO.xpUnit}를 선물했습니다. (보낸 ${wholeXpNumber(result.amountXp)}${XP_KO.xpUnit} · 수수료(${rate}) 차감 ${wholeXpNumber(result.feeXp)}${XP_KO.xpUnit})`;
+  },
+  adjustResult: (result) =>
+    `${memberName(result)}님의 경험치를 ${result.operation === 'set' ? '지정' : result.operation === 'add' ? '추가' : '제거'}했습니다. ${XP_KO.xpValue(result.amountXp)} · 사유: ${result.reason}`,
+  gameResult: (result) =>
+    `결과: ${result.outcomeLabel ?? XP_KO.gameOutcomes[result.outcome] ?? result.outcome}\n참여 경험치 ${XP_KO.xpValue(result.amountXp)} · 획득 경험치(사용분 포함) ${XP_KO.xpValue(result.payoutXp)} · 경험치 변동 ${XP_KO.xpValue(result.netXp)}\n적용 장기 기대 지급률 ${result.rtp}% · 보유 경험치 ${XP_KO.xpValue(result.profile.xp)}`,
+  rafflePreview: (result) =>
+    `현재 후보 ${result.candidateCount}명 중 ${result.winners}명\n1인당 ${XP_KO.xpValue(result.amountXp)} · 총 ${XP_KO.xpValue(result.totalXp)}\n확인 후 실행 시 현재 가입 상태와 역할을 다시 검증합니다.`,
+  raffleResult: (result) =>
+    `추첨 지급이 완료되었습니다. 총 ${XP_KO.xpValue(result.totalXp)}\n${result.winners.map((winner) => `${memberName(winner)} · ${XP_KO.xpValue(winner.amountXp)}`).join('\n')}`,
+  componentExpired: '이 화면은 만료되었습니다. 명령어를 다시 실행해 주세요.',
+  componentOtherUser: '다른 회원의 화면입니다. 본인의 명령어를 실행해 주세요.',
+  profileTitle: (name) => `${name}님의 활동 정보`,
+  rankValue: (rank) => `${rank}위`,
+  remainingXp: (xp) => `${XP_KO.xpValue(xp)} 남음`,
+  voiceTime: (milliseconds) => `${(milliseconds / 3600000).toFixed(2)}시간`,
+  leaderboardEntry: (member) =>
+    `${member.rank}위 ${userMention(member.userId)} | 경험치 ${XP_KO.xpValue(member.xp)} | 레벨 ${member.level}`,
+  statsTitle: (name, days) => `${name} 활동 통계: 최근 ${days}일`,
+  attendanceAward: (xp) =>
+    `출석이 완료되었습니다. 경험치 ${XP_KO.xpValue(xp)}를 받았습니다.`,
+  attendanceCount: (days, rank) =>
+    `${days}일 · ${rank === null ? '순위 없음' : `${rank}위`}`,
+  attendanceEntry: (member, kind) =>
+    `${kind === 'total' ? member.totalRank : member.streakRank}위 ${userMention(member.userId)} | ${kind === 'total' ? member.total : member.streak}일`,
+  errors: XP_ERRORS_KO,
+});

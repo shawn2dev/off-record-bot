@@ -1,0 +1,468 @@
+import {
+  ChannelType,
+  MessageFlags,
+  PermissionFlagsBits,
+  Routes,
+} from 'discord.js';
+import { XpError } from './xp-errors.js';
+import { createHash } from 'node:crypto';
+import { XP_OWNER_ID } from './xp-settings.js';
+import {
+  DEFAULT_BLOCKED_ROLE_PERMISSIONS,
+  blockedRolePermissions,
+  assertSafeShopRole,
+} from './xp-role-policy.js';
+
+export function createXpGuildAdmin(client, applicationId, store) {
+  return {
+    name: (guildId) => client.guilds.cache.get(guildId)?.name ?? guildId,
+    async inspect(guildId) {
+      let guild;
+      try {
+        guild = await client.guilds.fetch({ guild: guildId, force: true });
+        if (!guild.available || !client.isReady())
+          throw new XpError('GUILD_UNAVAILABLE');
+      } catch (error) {
+        if ([10004, 50001, 50013].includes(error.code))
+          throw new XpError('GUILD_UNAVAILABLE');
+        throw error;
+      }
+      let owner;
+      try {
+        owner = await guild.members.fetch({
+          user: XP_OWNER_ID,
+          force: true,
+          cache: false,
+        });
+      } catch (error) {
+        if ([10007, 10013].includes(error.code))
+          throw new XpError('GUILD_OWNER_REQUIRED');
+        throw error;
+      }
+      if (owner.user.bot) throw new XpError('GUILD_OWNER_REQUIRED');
+      return { guildId, guildName: guild.name, memberCount: guild.memberCount };
+    },
+    commands: (guildId, body) =>
+      client.rest.put(Routes.applicationGuildCommands(applicationId, guildId), {
+        body,
+      }),
+    notify: (guildId, row, body) =>
+      createXpDiscord(client, guildId, store).raffleMessage(row, body),
+    logMessage: (guildId, channelId, body, nonce) =>
+      createXpDiscord(client, guildId, store).logMessage(
+        channelId,
+        body,
+        nonce,
+      ),
+  };
+}
+
+export function normalizeDiscordMember(member) {
+  return {
+    userId: member.id,
+    roleIds: [...member.roles.cache.keys()],
+    bot: member.user.bot,
+    joinedAt: member.joinedTimestamp,
+    displayName:
+      member.nickname ??
+      member.displayName ??
+      member.user.globalName ??
+      member.user.username,
+    nickname: member.nickname ?? null,
+    manageable:
+      member.manageable &&
+      Boolean(
+        member.guild.members.me?.permissions.has(
+          PermissionFlagsBits.ManageNicknames,
+        ),
+      ),
+  };
+}
+
+export function createXpDiscord(client, guildId, store) {
+  const readCache = new Map();
+  const readInFlight = new Map();
+  let revision = 0;
+  const invalidateReadCache = (userId) => {
+    revision += 1;
+    const keys =
+      userId === undefined
+        ? new Set([...readCache.keys(), ...readInFlight.keys()])
+        : new Set([`member:${userId}`]);
+    if (userId !== undefined && userId === client.user?.id) {
+      keys.add('roles');
+      keys.add('channels');
+    }
+    for (const key of keys) {
+      const pending = readInFlight.get(key);
+      if (pending) pending.valid = false;
+      readCache.delete(key);
+      readInFlight.delete(key);
+    }
+  };
+  const cacheRead = (key, value) => {
+    if (readCache.size >= 256 && !readCache.has(key))
+      readCache.delete(readCache.keys().next().value);
+    readCache.set(key, {
+      value: structuredClone(value),
+      expiresAt: Date.now() + 5000,
+    });
+  };
+  const bounded = async (action) => {
+    let timer;
+    const controller = new AbortController();
+    try {
+      return await Promise.race([
+        action(controller.signal),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(new Error('Discord request timed out.'));
+          }, 5000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const guild = () => {
+    const value = client.guilds.cache.get(guildId);
+    if (!client.isReady() || !value?.available)
+      throw new Error('Discord guild is unavailable.');
+    return value;
+  };
+  const read = async (key, load, cached) => {
+    guild();
+    if (!cached) return load();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      guild();
+      const existing = readCache.get(key);
+      if (existing?.expiresAt > Date.now())
+        return structuredClone(existing.value);
+      readCache.delete(key);
+      let pending = readInFlight.get(key);
+      if (!pending) {
+        pending = { valid: true, readers: 0, promise: null };
+        readInFlight.set(key, pending);
+        pending.promise = load().then((value) => {
+          guild();
+          if (pending.valid && value !== null) cacheRead(key, value);
+          return value;
+        });
+      }
+      pending.readers += 1;
+      try {
+        const value = await pending.promise;
+        guild();
+        if (pending.valid) return structuredClone(value);
+      } finally {
+        pending.readers -= 1;
+        if (!pending.readers && readInFlight.get(key) === pending)
+          readInFlight.delete(key);
+      }
+    }
+    const latest = readCache.get(key);
+    if (latest?.expiresAt > Date.now()) return structuredClone(latest.value);
+    throw new XpError('UNAVAILABLE');
+  };
+  const fetchMember = async (userId) => {
+    const observedAt = Date.now();
+    const observedRevision = revision;
+    try {
+      const member = normalizeDiscordMember(
+        await bounded(() =>
+          guild().members.fetch({ user: userId, force: true, cache: false }),
+        ),
+      );
+      if (observedRevision === revision)
+        store?.rememberMemberNames(guildId, [member], observedAt);
+      return member;
+    } catch (error) {
+      if (error.code === 10007 || error.code === 10013) return null;
+      throw error;
+    }
+  };
+  const fetchRoles = async () => {
+    const currentGuild = guild();
+    const [roles, self] = await bounded(() =>
+      Promise.all([
+        currentGuild.roles.fetch(),
+        currentGuild.members.fetchMe({ force: true }),
+      ]),
+    );
+    return [...roles.values()].filter(Boolean).map((role) => ({
+      id: role.id,
+      name: role.name,
+      position: role.position,
+      managed: role.managed,
+      permissionBits: role.permissions.bitfield.toString(),
+      manageable:
+        role.id !== guildId &&
+        !role.managed &&
+        self.permissions.has(PermissionFlagsBits.ManageRoles) &&
+        self.roles.highest.comparePositionTo(role) > 0,
+    }));
+  };
+  const logPermissions = [
+    PermissionFlagsBits.ViewChannel,
+    PermissionFlagsBits.SendMessages,
+    PermissionFlagsBits.EmbedLinks,
+  ];
+  const logType = (channel) =>
+    [ChannelType.GuildText, ChannelType.GuildAnnouncement].includes(
+      channel?.type,
+    );
+  const canLog = (channel, self) =>
+    channel?.guildId === guildId &&
+    logType(channel) &&
+    Boolean(channel.permissionsFor(self)?.has(logPermissions));
+  const fetchChannels = async () => {
+    const current = guild();
+    const [channels, self] = await bounded(() =>
+      Promise.all([
+        current.channels.fetch(),
+        current.members.fetchMe({ force: true }),
+      ]),
+    );
+    return [...channels.values()]
+      .filter((channel) => logType(channel))
+      .map((channel) => ({
+        id: channel.id,
+        name: channel.name,
+        type: channel.type,
+        position: channel.rawPosition,
+        categoryName: channel.parent?.name ?? null,
+        categoryPosition: channel.parent?.rawPosition ?? -1,
+        sendable: canLog(channel, self),
+      }))
+      .sort(
+        (a, b) =>
+          a.categoryPosition - b.categoryPosition ||
+          a.position - b.position ||
+          (BigInt(a.id) < BigInt(b.id)
+            ? -1
+            : BigInt(a.id) > BigInt(b.id)
+              ? 1
+              : 0),
+      );
+  };
+  const checkLogChannel = async (channelId) => {
+    try {
+      const [channel, self] = await bounded(() =>
+        Promise.all([
+          client.channels.fetch(channelId, { force: true }),
+          guild().members.fetchMe({ force: true }),
+        ]),
+      );
+      if (!canLog(channel, self)) throw new XpError('LOG_CHANNEL');
+    } catch (error) {
+      if ([10003, 50001, 50013].includes(error.code))
+        throw new XpError('LOG_CHANNEL');
+      throw error;
+    }
+  };
+  return {
+    invalidateReadCache,
+    observeMember(member) {
+      if (member.guild.id !== guildId) throw new XpError('INVALID_MEMBER');
+      const value = normalizeDiscordMember(member);
+      invalidateReadCache(value.userId);
+      // Incomplete Gateway events must not become authorization snapshots.
+      if (member.partial || !Number.isSafeInteger(value.joinedAt)) return null;
+      cacheRead(`member:${value.userId}`, value);
+      return value;
+    },
+    async member(userId, { cached = false } = {}) {
+      return read(`member:${userId}`, () => fetchMember(userId), cached);
+    },
+    async roles({ cached = false } = {}) {
+      const roles = await read('roles', fetchRoles, cached);
+      const blocked = store
+        ? store.settings(guildId, 'rolepolicy').value.blockedPermissions
+        : DEFAULT_BLOCKED_ROLE_PERMISSIONS;
+      return roles.map((role) => ({
+        ...role,
+        dangerous:
+          blockedRolePermissions(role.permissionBits, blocked).length > 0,
+      }));
+    },
+    channels: ({ cached = false } = {}) =>
+      read('channels', fetchChannels, cached),
+    logChannel: checkLogChannel,
+    async logMessage(channelId, body, nonce) {
+      await checkLogChannel(channelId);
+      return bounded((signal) =>
+        client.rest.post(Routes.channelMessages(channelId), {
+          body: {
+            ...body,
+            allowed_mentions: { parse: [], replied_user: false },
+            nonce,
+            enforce_nonce: true,
+          },
+          signal,
+        }),
+      );
+    },
+    async members(roleId) {
+      const observedAt = Date.now();
+      const members = await bounded(() =>
+        guild().members.fetch({ withPresences: false, time: 4000 }),
+      );
+      store?.rememberMemberNames(
+        guildId,
+        [...members.values()].map(normalizeDiscordMember),
+        observedAt,
+      );
+      return [...members.values()]
+        .filter(
+          (member) =>
+            !member.user.bot && (!roleId || member.roles.cache.has(roleId)),
+        )
+        .map(normalizeDiscordMember);
+    },
+    async raffleChannel(channelId) {
+      const channel = await bounded(() => client.channels.fetch(channelId));
+      const permissions = channel?.permissionsFor?.(guild().members.me);
+      if (
+        channel?.guildId !== guildId ||
+        !channel.isTextBased() ||
+        !permissions?.has([
+          PermissionFlagsBits.ViewChannel,
+          PermissionFlagsBits.EmbedLinks,
+          channel.isThread()
+            ? PermissionFlagsBits.SendMessagesInThreads
+            : PermissionFlagsBits.SendMessages,
+        ])
+      )
+        throw new XpError('RAFFLE_CHANNEL');
+      return channel;
+    },
+    async pvpChannel(channelId, game) {
+      try {
+        const channel = await this.raffleChannel(channelId);
+        if (
+          game === 'dice' &&
+          !channel
+            .permissionsFor(guild().members.me)
+            ?.has(PermissionFlagsBits.AttachFiles)
+        )
+          throw new XpError('PVP_DICE_IMAGE_PERMISSION');
+      } catch (error) {
+        if (error instanceof XpError && error.code === 'RAFFLE_CHANNEL')
+          throw new XpError('PVP_CHANNEL');
+        throw error;
+      }
+    },
+    async pvpMessage(match, body, files = []) {
+      guild();
+      const componentsV2 = Boolean(body.flags & MessageFlags.IsComponentsV2);
+      if (match.message_id) {
+        try {
+          return await bounded((signal) =>
+            client.rest.patch(
+              Routes.channelMessage(match.channel_id, match.message_id),
+              {
+                body: componentsV2
+                  ? { ...body, content: null, embeds: [] }
+                  : body,
+                files,
+                signal,
+              },
+            ),
+          );
+        } catch (error) {
+          if (error.code !== 10008) throw error;
+          console.warn('XP PVP message was deleted; posting a replacement.');
+        }
+      }
+      return bounded((signal) =>
+        client.rest.post(Routes.channelMessages(match.channel_id), {
+          body: {
+            ...body,
+            nonce: createHash('sha256')
+              .update(
+                `${match.id}:${match.revision}:${files.some(({ name }) => name.endsWith('.gif')) ? 'animation' : 'message'}${componentsV2 ? ':v2' : ''}`,
+              )
+              .digest('hex')
+              .slice(0, 24),
+            enforce_nonce: true,
+          },
+          signal,
+          files,
+        }),
+      );
+    },
+    async raffleMessage(raffle, body) {
+      guild();
+      if (raffle.message_id) {
+        try {
+          return await bounded((signal) =>
+            client.rest.patch(
+              Routes.channelMessage(raffle.channel_id, raffle.message_id),
+              { body, signal },
+            ),
+          );
+        } catch (error) {
+          if (error.code !== 10008) throw error;
+          console.warn('XP raffle message was deleted; posting a replacement.');
+        }
+      }
+      return bounded((signal) =>
+        client.rest.post(Routes.channelMessages(raffle.channel_id), {
+          body: {
+            ...body,
+            nonce: `${['completed', 'cancelled'].includes(raffle.state) ? 'e' : 'r'}${raffle.id}`,
+            enforce_nonce: true,
+          },
+          signal,
+        }),
+      );
+    },
+    async addRole(userId, roleId, expected = {}) {
+      await bounded(async (signal) => {
+        const member = await guild()
+          .members.fetch({
+            user: userId,
+            force: true,
+            cache: false,
+          })
+          .finally(() => invalidateReadCache(userId));
+        if (
+          expected.joinedAt !== undefined &&
+          member.joinedTimestamp !== expected.joinedAt
+        )
+          throw new XpError('STALE_MEMBER');
+        signal.throwIfAborted();
+        if (expected.role) assertSafeShopRole(expected.role, guildId, store);
+        await client.rest
+          .put(Routes.guildMemberRole(guildId, userId, roleId), {
+            signal,
+          })
+          .finally(() => invalidateReadCache(userId));
+      });
+    },
+    async setNickname(userId, nickname, expected = {}) {
+      await bounded(async (signal) => {
+        const member = await guild()
+          .members.fetch({
+            user: userId,
+            force: true,
+            cache: false,
+          })
+          .finally(() => invalidateReadCache(userId));
+        if (
+          expected.joinedAt !== undefined &&
+          member.joinedTimestamp !== expected.joinedAt
+        )
+          throw new XpError('STALE_MEMBER');
+        signal.throwIfAborted();
+        await client.rest
+          .patch(Routes.guildMember(guildId, userId), {
+            body: { nick: nickname },
+            signal,
+          })
+          .finally(() => invalidateReadCache(userId));
+      });
+    },
+  };
+}

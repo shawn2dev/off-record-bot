@@ -1,0 +1,406 @@
+import { defaultXpSettings } from './xp-settings.js';
+import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
+
+const SCHEMA_VERSION = 11;
+
+function attendanceSummarySql(filter = '') {
+  return `
+    INSERT OR REPLACE INTO xp_attendance_summary
+      (guild_id, user_id, total, last_day, last_streak)
+    SELECT guild_id, user_id, COUNT(*), MAX(day),
+      SUM(CASE WHEN julianday(last_day) - julianday(day) = position - 1
+        THEN 1 ELSE 0 END)
+    FROM (
+      SELECT guild_id, user_id, day,
+        MAX(day) OVER (PARTITION BY guild_id, user_id) AS last_day,
+        ROW_NUMBER() OVER (PARTITION BY guild_id, user_id ORDER BY day DESC) AS position
+      FROM xp_attendance ${filter}
+    ) GROUP BY guild_id, user_id;
+  `;
+}
+
+function refreshAttendanceSql(reference) {
+  const filter = `WHERE guild_id = ${reference}.guild_id AND user_id = ${reference}.user_id`;
+  return `DELETE FROM xp_attendance_summary ${filter}; ${attendanceSummarySql(filter)}`;
+}
+
+export function assertXpSchema(database) {
+  const version = database.prepare('PRAGMA user_version').get().user_version;
+  if (version > SCHEMA_VERSION) {
+    throw new Error('The XP database schema is newer than this application.');
+  }
+}
+
+export function migrateXpDatabase(database) {
+  assertXpSchema(database);
+  const version = database.prepare('PRAGMA user_version').get().user_version;
+  if (version === SCHEMA_VERSION) return;
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    assertXpSchema(database);
+    if (
+      database.prepare('PRAGMA user_version').get().user_version ===
+      SCHEMA_VERSION
+    ) {
+      database.exec('COMMIT');
+      return;
+    }
+    if (version < 1) {
+      database.exec(`
+      ALTER TABLE xp_members ADD COLUMN generation INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE xp_members ADD COLUMN reset_version INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE xp_members ADD COLUMN joined_at INTEGER;
+      CREATE TABLE xp_settings (
+        guild_id TEXT NOT NULL, section TEXT NOT NULL,
+        version INTEGER NOT NULL, value_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL,
+        PRIMARY KEY (guild_id, section)
+      );
+      CREATE TABLE xp_audit (
+        id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL,
+        actor_id TEXT NOT NULL, action TEXT NOT NULL,
+        details_json TEXT NOT NULL, created_at INTEGER NOT NULL
+      );
+      CREATE INDEX xp_audit_guild ON xp_audit (guild_id, id DESC);
+      CREATE TABLE xp_ledger (
+        id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
+        operation_key TEXT NOT NULL, kind TEXT NOT NULL,
+        delta_milli INTEGER NOT NULL,
+        balance_after INTEGER NOT NULL CHECK (balance_after BETWEEN 0 AND 9007199254740991),
+        reset_version INTEGER NOT NULL, request_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE (guild_id, user_id, operation_key)
+      );
+      CREATE INDEX xp_ledger_member ON xp_ledger (guild_id, user_id, id DESC);
+      CREATE TABLE xp_jobs (
+        id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind = 'nickname'),
+        generation INTEGER NOT NULL, reset_version INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'processing', 'completed', 'review', 'cancelled')),
+        attempts INTEGER NOT NULL DEFAULT 0, available_at INTEGER NOT NULL,
+        claimed_until INTEGER, claim_token TEXT, error_code TEXT,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX xp_jobs_due ON xp_jobs (state, available_at, id);
+    `);
+      const invalid = database
+        .prepare(
+          `SELECT 1 FROM xp_members WHERE typeof(xp_milli) != 'integer'
+          OR xp_milli < 0 OR xp_milli > 9007199254740991 LIMIT 1`,
+        )
+        .get();
+      if (invalid)
+        throw new Error('An existing XP balance exceeds the safe range.');
+      database
+        .prepare(
+          `
+        INSERT INTO xp_ledger (
+          guild_id, user_id, operation_key, kind, delta_milli,
+          balance_after, reset_version, request_json, created_at
+        )
+        SELECT guild_id, user_id, 'opening:v1', 'opening', xp_milli,
+          xp_milli, 0, '{}', ? FROM xp_members
+      `,
+        )
+        .run(Date.now());
+    }
+    if (version < 2) {
+      database.exec(`
+        CREATE TABLE xp_requests (
+          guild_id TEXT NOT NULL, user_id TEXT NOT NULL, action TEXT NOT NULL,
+          request_key TEXT NOT NULL, fingerprint TEXT NOT NULL,
+          response_json TEXT NOT NULL, created_at INTEGER NOT NULL,
+          PRIMARY KEY (guild_id, user_id, action, request_key)
+        );
+        CREATE TABLE xp_products (
+          id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, version INTEGER NOT NULL,
+          title TEXT NOT NULL, description TEXT NOT NULL, role_id TEXT NOT NULL,
+          price_xp INTEGER NOT NULL CHECK (price_xp > 0),
+          enabled INTEGER NOT NULL, sort_order INTEGER NOT NULL,
+          role_locked INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX xp_products_list ON xp_products (guild_id, sort_order, id);
+        CREATE UNIQUE INDEX xp_products_active_role ON xp_products (guild_id, role_id) WHERE enabled = 1;
+        CREATE TRIGGER xp_products_immutable_role BEFORE UPDATE OF role_id ON xp_products
+          WHEN OLD.role_locked = 1 AND OLD.role_id != NEW.role_id
+          BEGIN SELECT RAISE(ABORT, 'ROLE_LOCKED'); END;
+        CREATE TRIGGER xp_products_immutable_lock BEFORE UPDATE OF role_locked ON xp_products
+          WHEN OLD.role_locked = 1 AND NEW.role_locked != 1
+          BEGIN SELECT RAISE(ABORT, 'ROLE_LOCKED'); END;
+        CREATE TABLE xp_orders (
+          id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          product_id INTEGER NOT NULL, product_version INTEGER NOT NULL,
+          snapshot_json TEXT NOT NULL, role_id TEXT NOT NULL, amount_milli INTEGER NOT NULL,
+          generation INTEGER NOT NULL, reset_version INTEGER NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('pending','processing','completed','review','refunded','refund_forfeited')),
+          attempts INTEGER NOT NULL DEFAULT 0, available_at INTEGER NOT NULL,
+          claimed_until INTEGER, claim_token TEXT, error_code TEXT,
+          refund_milli INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX xp_orders_due ON xp_orders (guild_id, state, available_at, id);
+        CREATE INDEX xp_orders_member ON xp_orders (guild_id, user_id, id DESC);
+        CREATE TRIGGER xp_orders_immutable_role BEFORE UPDATE OF role_id ON xp_orders
+          WHEN OLD.role_id != NEW.role_id
+          BEGIN SELECT RAISE(ABORT, 'ROLE_LOCKED'); END;
+        CREATE UNIQUE INDEX xp_orders_unique_pending ON xp_orders (guild_id, user_id, role_id)
+          WHERE state IN ('pending','processing','review');
+        CREATE TABLE xp_entitlements (
+          guild_id TEXT NOT NULL, user_id TEXT NOT NULL, role_id TEXT NOT NULL,
+          product_id INTEGER NOT NULL, order_id INTEGER NOT NULL, created_at INTEGER NOT NULL,
+          PRIMARY KEY (guild_id, user_id, role_id)
+        );
+        CREATE TABLE xp_game_rounds (
+          id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          game TEXT NOT NULL, amount_xp INTEGER NOT NULL, payout_milli INTEGER NOT NULL,
+          outcome TEXT NOT NULL, choice TEXT, settings_version INTEGER NOT NULL,
+          snapshot_json TEXT NOT NULL, generation INTEGER NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX xp_games_cooldown ON xp_game_rounds (guild_id, user_id, game, created_at DESC);
+        CREATE TABLE xp_raffles (
+          id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+          role_id TEXT, winners INTEGER NOT NULL, amount_xp INTEGER NOT NULL,
+          candidates_json TEXT NOT NULL, winners_json TEXT, results_json TEXT,
+          settings_version INTEGER NOT NULL, state TEXT NOT NULL,
+          expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL
+        );
+        CREATE INDEX xp_raffles_actor ON xp_raffles (guild_id, actor_id, created_at DESC);
+        CREATE TABLE xp_nicknames (
+          guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          original_nickname TEXT, base_name TEXT NOT NULL, applied_name TEXT,
+          applied_prefix TEXT, desired_name TEXT, generation INTEGER NOT NULL,
+          state TEXT NOT NULL DEFAULT 'pending', error_code TEXT, updated_at INTEGER NOT NULL,
+          PRIMARY KEY (guild_id, user_id)
+        );
+        CREATE TABLE xp_nickname_sweeps (
+          guild_id TEXT PRIMARY KEY, after_user_id TEXT NOT NULL DEFAULT '',
+          active INTEGER NOT NULL DEFAULT 1
+        );
+        INSERT INTO xp_nickname_sweeps (guild_id)
+          SELECT DISTINCT guild_id FROM xp_members WHERE active = 1;
+        CREATE TABLE xp_message_receipts (
+          message_id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, user_id TEXT NOT NULL
+        );
+        INSERT OR IGNORE INTO xp_message_receipts (message_id, guild_id, user_id)
+          SELECT substr(operation_key, 9), guild_id, user_id FROM xp_ledger WHERE kind = 'message';
+      `);
+      if (
+        database
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'xp_messages'",
+          )
+          .get()
+      ) {
+        database.exec(`INSERT OR IGNORE INTO xp_message_receipts (message_id, guild_id, user_id)
+          SELECT message_id, '', '' FROM xp_messages`);
+      }
+    }
+    if (version < 3) {
+      database.exec(`
+        CREATE TABLE xp_attendance_summary (
+          guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          total INTEGER NOT NULL CHECK (total > 0),
+          last_day TEXT NOT NULL,
+          last_streak INTEGER NOT NULL CHECK (last_streak > 0),
+          PRIMARY KEY (guild_id, user_id)
+        );
+        CREATE INDEX xp_attendance_summary_day ON xp_attendance_summary (guild_id, last_day);
+        ${attendanceSummarySql()}
+        CREATE TRIGGER xp_attendance_insert_summary AFTER INSERT ON xp_attendance
+          BEGIN ${refreshAttendanceSql('NEW')} END;
+        CREATE TRIGGER xp_attendance_delete_summary AFTER DELETE ON xp_attendance
+          BEGIN ${refreshAttendanceSql('OLD')} END;
+        CREATE TRIGGER xp_attendance_update_summary AFTER UPDATE ON xp_attendance
+          BEGIN ${refreshAttendanceSql('OLD')} ${refreshAttendanceSql('NEW')} END;
+      `);
+    }
+    if (version < 4) {
+      database.exec(`
+        CREATE TABLE xp_member_names (
+          guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          display_name TEXT NOT NULL CHECK (length(display_name) > 0),
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (guild_id, user_id)
+        );
+        INSERT INTO xp_member_names (guild_id, user_id, display_name, updated_at)
+          SELECT guild_id, user_id,
+            COALESCE(applied_name, original_nickname, base_name), updated_at
+          FROM xp_nicknames
+          WHERE length(COALESCE(applied_name, original_nickname, base_name)) > 0;
+      `);
+    }
+    if (version < 5) {
+      database.exec(`
+        CREATE TABLE xp_timed_raffles (
+          id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, actor_id TEXT NOT NULL,
+          channel_id TEXT NOT NULL, message_id TEXT, state TEXT NOT NULL,
+          amount_xp INTEGER NOT NULL, fee_xp INTEGER NOT NULL,
+          payout_xp INTEGER NOT NULL, deduct_xp INTEGER NOT NULL,
+          generation INTEGER NOT NULL, reset_version INTEGER NOT NULL,
+          role_id TEXT, min_level INTEGER, max_level INTEGER,
+          use_button INTEGER NOT NULL, ends_at INTEGER NOT NULL,
+          result_json TEXT, notify_pending INTEGER NOT NULL DEFAULT 1,
+          next_attempt_at INTEGER NOT NULL DEFAULT 0,
+          error_code TEXT, created_at INTEGER NOT NULL
+        );
+        CREATE INDEX xp_timed_raffles_due ON xp_timed_raffles (guild_id, state, ends_at);
+        CREATE INDEX xp_timed_raffles_notify ON xp_timed_raffles (guild_id, notify_pending, next_attempt_at);
+        CREATE TABLE xp_raffle_entries (
+          raffle_id TEXT NOT NULL REFERENCES xp_timed_raffles(id),
+          user_id TEXT NOT NULL, generation INTEGER NOT NULL,
+          reset_version INTEGER NOT NULL, joined_at INTEGER NOT NULL,
+          PRIMARY KEY (raffle_id, user_id)
+        );
+      `);
+      const update = database.prepare(
+        'UPDATE xp_settings SET value_json = ?, version = version + 1 WHERE guild_id = ? AND section = ?',
+      );
+      for (const row of database
+        .prepare(
+          "SELECT guild_id, value_json FROM xp_settings WHERE section = 'raffle'",
+        )
+        .all()) {
+        const previous = JSON.parse(row.value_json);
+        update.run(
+          JSON.stringify({
+            maxAmountXp: previous.maxAmountXp,
+            maxDurationMinutes: 1440,
+            adminRoleIds: [],
+            feeEnabled: true,
+            feePercent: 15,
+          }),
+          row.guild_id,
+          'raffle',
+        );
+      }
+    }
+    if (version < 6) {
+      database.exec(`
+        CREATE TABLE xp_runtime (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          guild_id TEXT NOT NULL, version INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL
+        );
+        CREATE TABLE xp_guild_cleanup (
+          guild_id TEXT PRIMARY KEY, next_attempt_at INTEGER NOT NULL DEFAULT 0,
+          error_code TEXT
+        );
+      `);
+    }
+    if (version < 7) {
+      database.exec(`
+        ALTER TABLE xp_products ADD COLUMN category_id TEXT NOT NULL DEFAULT 'default'
+          CHECK (length(category_id) BETWEEN 1 AND 80);
+        CREATE INDEX xp_products_category ON xp_products (guild_id, category_id, sort_order, id);
+      `);
+      const update = database.prepare(
+        "UPDATE xp_settings SET value_json = ?, version = version + 1 WHERE guild_id = ? AND section = 'shop'",
+      );
+      for (const row of database
+        .prepare(
+          "SELECT guild_id, value_json FROM xp_settings WHERE section = 'shop'",
+        )
+        .all()) {
+        update.run(
+          JSON.stringify({
+            ...defaultXpSettings('shop'),
+            ...JSON.parse(row.value_json),
+          }),
+          row.guild_id,
+        );
+      }
+    }
+    if (version < 8) {
+      database
+        .prepare(
+          `
+        WITH positions AS MATERIALIZED (
+          SELECT id, ROW_NUMBER() OVER (
+            PARTITION BY guild_id, category_id ORDER BY sort_order, id
+          ) - 1 AS sort_order
+          FROM xp_products
+        )
+        UPDATE xp_products
+        SET sort_order = (SELECT sort_order FROM positions WHERE positions.id = xp_products.id),
+            version = version + 1, updated_at = ?
+        WHERE sort_order != (SELECT sort_order FROM positions WHERE positions.id = xp_products.id)
+      `,
+        )
+        .run(Date.now());
+    }
+    if (version < 9) {
+      database.exec(`
+        CREATE TABLE xp_log_deliveries (
+          id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, kind TEXT NOT NULL,
+          event_key TEXT NOT NULL, channel_id TEXT NOT NULL, payload_json TEXT NOT NULL,
+          created_at INTEGER NOT NULL, next_attempt_at INTEGER NOT NULL DEFAULT 0,
+          attempts INTEGER NOT NULL DEFAULT 0, error_code TEXT,
+          message_id TEXT, delivered_at INTEGER,
+          UNIQUE (guild_id, event_key)
+        );
+        CREATE INDEX xp_log_pending ON xp_log_deliveries (guild_id, delivered_at, next_attempt_at, id);
+      `);
+    }
+    if (version < 10) {
+      database.exec(`
+        CREATE TABLE xp_pvp_matches (
+          id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, channel_id TEXT NOT NULL,
+          game TEXT NOT NULL CHECK (game IN ('oddEven', 'dice')),
+          creator_id TEXT NOT NULL, creator_generation INTEGER NOT NULL,
+          creator_reset_version INTEGER NOT NULL, creator_choice TEXT,
+          opponent_id TEXT, opponent_generation INTEGER, opponent_reset_version INTEGER,
+          amount_xp INTEGER NOT NULL CHECK (amount_xp BETWEEN 1 AND 4503599627370),
+          settings_version INTEGER NOT NULL, snapshot_json TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('selection', 'waiting', 'draw', 'completed', 'cancelled')),
+          deadline INTEGER NOT NULL, round_index INTEGER NOT NULL DEFAULT 1,
+          revision INTEGER NOT NULL DEFAULT 1,
+          creator_double INTEGER NOT NULL DEFAULT 0, opponent_double INTEGER NOT NULL DEFAULT 0,
+          creator_roll INTEGER, opponent_roll INTEGER, rolls_json TEXT NOT NULL DEFAULT '[]',
+          result_json TEXT, message_id TEXT, notify_pending INTEGER NOT NULL DEFAULT 0,
+          next_attempt_at INTEGER NOT NULL DEFAULT 0, error_code TEXT,
+          created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+          CHECK (opponent_id IS NULL OR opponent_id != creator_id)
+        );
+        CREATE INDEX xp_pvp_due ON xp_pvp_matches (guild_id, state, deadline);
+        CREATE INDEX xp_pvp_notify ON xp_pvp_matches (guild_id, notify_pending, next_attempt_at);
+        CREATE INDEX xp_pvp_creator ON xp_pvp_matches (guild_id, creator_id, state);
+        CREATE INDEX xp_pvp_opponent ON xp_pvp_matches (guild_id, opponent_id, state);
+      `);
+      const update = database.prepare(
+        "UPDATE xp_settings SET value_json = ?, version = version + 1 WHERE guild_id = ? AND section = 'games'",
+      );
+      for (const row of database
+        .prepare(
+          "SELECT guild_id, value_json FROM xp_settings WHERE section = 'games'",
+        )
+        .all()) {
+        const value = JSON.parse(row.value_json);
+        for (const game of XP_PVP_GAMES) {
+          const old = value[game] ?? {};
+          const next = defaultXpSettings('games')[game];
+          for (const key of [
+            'enabled',
+            'minBetXp',
+            'maxBetXp',
+            'allowedRoleIds',
+            'allowedChannelIds',
+          ])
+            if (Object.hasOwn(old, key)) next[key] = old[key];
+          value[game] = validateGameSettings(game, next);
+        }
+        update.run(JSON.stringify(value), row.guild_id);
+      }
+    }
+    if (version < 11) {
+      database.exec(`
+        ALTER TABLE xp_pvp_matches ADD COLUMN animation_pending INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE xp_pvp_matches ADD COLUMN animation_until INTEGER NOT NULL DEFAULT 0;
+      `);
+    }
+    database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}

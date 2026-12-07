@@ -1,0 +1,8 @@
+{
+  "name": "off-record-xp-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "dependencies": { "discord.js": "14.28.1", "gifenc": "1.0.3", "pngjs": "7.0.0" }
+}

@@ -1,0 +1,152 @@
+import { expect } from 'chai';
+import { afterEach, describe, it } from 'mocha';
+import sinon from 'sinon';
+import worker from '../src/xp-dashboard-worker.js';
+
+const origin = 'https://off-record-bot.cbycdy2.workers.dev';
+const request = (path, init) => new Request(`${origin}${path}`, init);
+
+describe('Privacy-preserving dashboard Worker', () => {
+  afterEach(() => sinon.restore());
+
+  it('serves the app shell without passing OAuth codes, cookies or headers to asset storage', async () => {
+    const fetch = sinon
+      .stub()
+      .resolves(new Response('<html lang="ko"></html>'));
+    const response = await worker.fetch(
+      request('/dashboard?offrecord_code=one-use&offrecord_error=denied', {
+        headers: {
+          Authorization: 'private-bearer',
+          Cookie: 'private-cookie',
+          'X-Forwarded-Host': 'attacker.test',
+        },
+      }),
+      { ASSETS: { fetch } },
+    );
+    const assetRequest = fetch.firstCall.args[0];
+    expect(assetRequest.url).to.equal(`${origin}/dashboard.html`);
+    expect([...assetRequest.headers]).to.deep.equal([]);
+    expect(response.status).to.equal(200);
+    expect(response.headers.get('Location')).to.equal(null);
+    expect(response.headers.get('Cache-Control')).to.equal('no-store');
+    expect(response.headers.get('Content-Type')).to.equal(
+      'text/html; charset=utf-8',
+    );
+    expect(response.headers.get('Referrer-Policy')).to.equal('no-referrer');
+    expect(response.headers.get('X-Content-Type-Options')).to.equal('nosniff');
+    expect(response.headers.get('X-Frame-Options')).to.equal('DENY');
+    const csp = response.headers.get('Content-Security-Policy');
+    expect(csp).to.include("script-src 'self'");
+    expect(csp).to.include("frame-ancestors 'none'");
+    expect(csp).not.to.include('unsafe-inline');
+  });
+
+  it('only serves allowlisted app modules and CSS, supporting HEAD', async () => {
+    const fetch = sinon.stub().resolves(new Response(null));
+    for (const path of [
+      '/scripts/off-record-auth.js',
+      '/scripts/off-record-config.js',
+      '/scripts/off-record-core.js',
+      '/scripts/off-record-dashboard.js',
+      '/scripts/off-record-error.js',
+      '/scripts/off-record-locale.js',
+      '/scripts/off-record-standalone.js',
+      '/widgets/off-record/off-record.css',
+    ]) {
+      const response = await worker.fetch(request(path, { method: 'HEAD' }), {
+        ASSETS: { fetch },
+      });
+      expect(response.status).to.equal(200);
+      expect(fetch.lastCall.args[0].method).to.equal('HEAD');
+    }
+    expect(fetch.callCount).to.equal(8);
+  });
+
+  it('rejects source files, AEM bootstrap, unknown paths, methods and origins before reading assets', async () => {
+    const fetch = sinon.stub();
+    for (const path of [
+      '/.env',
+      '/.git/config',
+      '/README.md',
+      '/package.json',
+      '/test/core.test.mjs',
+      '/scripts/aem.js',
+      '/scripts/scripts.js',
+      '/dashboard.html',
+      '/api/me',
+      '/auth/callback',
+      '/%2fscripts/off-record-auth.js',
+    ]) {
+      expect(
+        (await worker.fetch(request(path), { ASSETS: { fetch } })).status,
+      ).to.equal(404);
+    }
+    expect(
+      (
+        await worker.fetch(request('/dashboard', { method: 'POST' }), {
+          ASSETS: { fetch },
+        })
+      ).status,
+    ).to.equal(405);
+    expect(
+      (
+        await worker.fetch(new Request('https://other.example/dashboard'), {
+          ASSETS: { fetch },
+        })
+      ).status,
+    ).to.equal(403);
+    expect(
+      (
+        await worker.fetch(request(`/dashboard?${'x'.repeat(4096)}`), {
+          ASSETS: { fetch },
+        })
+      ).status,
+    ).to.equal(414);
+    expect(fetch.called).to.equal(false);
+  });
+
+  it('canonicalizes only the root and trailing slash without leaking callback parameters elsewhere', async () => {
+    for (const path of [
+      '/?offrecord_code=one-use',
+      '/dashboard/?offrecord_code=one-use',
+    ]) {
+      const response = await worker.fetch(request(path), {});
+      expect(response.status).to.equal(302);
+      expect(response.headers.get('Location')).to.equal(
+        `${origin}/dashboard?offrecord_code=one-use`,
+      );
+      expect(response.headers.get('Referrer-Policy')).to.equal('no-referrer');
+    }
+  });
+
+  it('explicitly fails for missing bindings, asset redirects or missing files', async () => {
+    sinon.stub(console, 'error');
+    expect((await worker.fetch(request('/dashboard'), {})).status).to.equal(
+      503,
+    );
+    for (const status of [301, 404, 500]) {
+      const response = await worker.fetch(request('/dashboard'), {
+        ASSETS: {
+          fetch: async () =>
+            new Response(null, {
+              status,
+              headers: { Location: 'https://untrusted.example' },
+            }),
+        },
+      });
+      expect(response.status).to.equal(503);
+      expect(response.headers.get('Location')).to.equal(null);
+    }
+    expect(
+      (
+        await worker.fetch(request('/dashboard'), {
+          ASSETS: {
+            fetch: async () => {
+              throw new Error('unavailable');
+            },
+          },
+        })
+      ).status,
+    ).to.equal(503);
+  });
+});

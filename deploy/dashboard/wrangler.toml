@@ -1,0 +1,15 @@
+name = "off-record-bot"
+main = "../../src/xp-dashboard-worker.js"
+compatibility_date = "2026-11-25"
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = false
+
+[assets]
+directory = "../../storage/dashboard-assets"
+binding = "ASSETS"
+run_worker_first = true
+html_handling = "none"
+not_found_handling = "none"

@@ -1,0 +1,243 @@
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+  escapeMarkdown,
+} from 'discord.js';
+import {
+  GAME_ANIMATION_FRAME_COUNT,
+  SLOT_SYMBOLS,
+  legacySlotReels,
+  slotOdds,
+  validateWheelAnimationFrames,
+} from './xp-games.js';
+import { XP_KO } from './xp-locale-ko.js';
+import { XpError } from './xp-errors.js';
+import {
+  slotAnimationImage,
+  slotImage,
+  slotOddsImage,
+} from './xp-slot-image.js';
+
+function slotReels(result) {
+  if (result.reels) return result.reels;
+  if (!Number.isSafeInteger(result.id) || result.id < 1)
+    throw new Error('Invalid settled slot round.');
+  // Historic results have no stored reels; keep their visual pattern stable.
+  let seed = result.id - 1;
+  return legacySlotReels(result.outcome, result.multiplierMilli, (size) => {
+    const index = seed % size;
+    seed = Math.floor(seed / size);
+    return index;
+  });
+}
+
+function visibleSlotReels(reels, frame) {
+  return reels.map((id, index) =>
+    frame === undefined || frame >= index + 2
+      ? id
+      : SLOT_SYMBOLS[(frame + index) % SLOT_SYMBOLS.length].id,
+  );
+}
+
+function validSlotAttachment(result, attachment) {
+  if (
+    !/^\d{17,20}$/.test(attachment?.id) ||
+    attachment?.name !== `slots-${result.id}-spin.gif` ||
+    typeof attachment?.url !== 'string' ||
+    !URL.canParse(attachment.url)
+  )
+    return false;
+  const url = new URL(attachment.url);
+  return (
+    url.origin === 'https://cdn.discordapp.com' &&
+    !url.username &&
+    !url.password &&
+    !url.hash &&
+    /^\/attachments\/\d{17,20}\//.test(url.pathname) &&
+    url.pathname.split('/').length === 5 &&
+    url.pathname.endsWith(`/${attachment.id}/${attachment.name}`)
+  );
+}
+
+export function uploadedSlotAttachment(result, message) {
+  const url = message.embeds?.[0]?.image?.url;
+  const path =
+    typeof url === 'string' && URL.canParse(url)
+      ? new URL(url).pathname.split('/')
+      : [];
+  const attachment = { id: path[3], name: path[4], url };
+  if (
+    result.game !== 'slots' ||
+    path[2] !== message.channelId ||
+    !validSlotAttachment(result, attachment)
+  )
+    throw new Error('Uploaded slot embed image was not returned.');
+  return attachment;
+}
+
+export function gameReply(
+  result,
+  { frame, interrupted = false, animate = false } = {},
+) {
+  const spinning = frame !== undefined;
+  const won = result.multiplierMilli > 0 && result.payoutXp > 0;
+  const files = [];
+  const embed = new EmbedBuilder()
+    .setColor(spinning ? 0xf0b232 : result.netXp > 0 ? 0x24805a : 0xb44545)
+    .setTitle(
+      result.game === 'slots'
+        ? XP_KO.slotTitle(
+            result.amountXp,
+            spinning ? XP_KO.gameSpinning : `×${result.multiplierMilli / 1000}`,
+          )
+        : `🎡 ${XP_KO.games.wheel.command} | ${spinning ? XP_KO.gameSpinning : won ? `×${result.multiplierMilli / 1000} ${XP_KO.gameWon}` : XP_KO.gameLost}`,
+    );
+  if (result.game === 'slots') {
+    const reels = slotReels(result);
+    embed.setDescription(`<@${result.userId}>`);
+    const visibleReels = visibleSlotReels(reels, frame);
+    const name = animate
+      ? `slots-${result.id}-spin.gif`
+      : `slots-${result.id}-${spinning ? `frame-${frame}` : 'result'}.png`;
+    files.push({
+      attachment: animate
+        ? slotAnimationImage([
+            ...Array.from(
+              { length: GAME_ANIMATION_FRAME_COUNT },
+              (_, index) => ({
+                reels: visibleSlotReels(reels, index),
+                spinning: true,
+                won,
+                moving: reels.map((_, cell) => index < cell + 2),
+              }),
+            ),
+            { reels, spinning: false, won },
+          ])
+        : slotImage(visibleReels, { spinning, won }),
+      name,
+    });
+    embed.setImage(`attachment://${name}`);
+  } else {
+    const items = result.display.items;
+    const winner = items.findIndex((item) => item.id === result.outcome);
+    if (winner < 0) throw new Error('Unknown settled wheel item.');
+    const path =
+      spinning && result.wheelFrames !== undefined
+        ? validateWheelAnimationFrames(result.wheelFrames, items)
+        : null;
+    const active = !spinning
+      ? winner
+      : path === null
+        ? (result.id + frame) % items.length
+        : items.findIndex((item) => item.id === path[frame]);
+    if (active < 0) throw new Error('Unknown settled wheel animation item.');
+    embed.setDescription(
+      `${XP_KO.gameExpectedRtp(result.rtp)}\n\n${items
+        .map((item, index) => {
+          const legacyNames = Object.hasOwn(XP_KO.wheelLegacyNames, item.id)
+            ? XP_KO.wheelLegacyNames[item.id]
+            : [];
+          const stockName =
+            legacyNames.includes(item.name) ||
+            (legacyNames.length > 0 &&
+              item.name === XP_KO.gameOutcomes[item.id]);
+          const line = `${item.emoji}${stockName ? '' : ` ${escapeMarkdown(item.name)}`} · ×${item.multiplierMilli / 1000}`;
+          return index === active ? `▶ **${line}** ◀` : line;
+        })
+        .join('\n')}`,
+    );
+    embed.addFields({
+      name: XP_KO.games.wheel.command,
+      value: `<@${result.userId}>`,
+    });
+  }
+  if (!spinning) {
+    embed.addFields(
+      {
+        name: XP_KO.gameNetLabel,
+        value: `${result.netXp > 0 ? '+' : ''}${XP_KO.xpValue(result.netXp)}`,
+        inline: true,
+      },
+      { name: XP_KO.gameBalanceLabel, value: XP_KO.xpValue(result.profile.xp) },
+    );
+    if (interrupted)
+      embed.setFooter({
+        text: XP_KO.gameAnimationInterrupted,
+      });
+  }
+  return {
+    content: result.game === 'slots' ? XP_KO.slotArtCredit : '',
+    embeds: [embed.toJSON()],
+    files,
+    components:
+      !spinning && result.game === 'slots'
+        ? [
+            new ActionRowBuilder()
+              .addComponents(
+                new ButtonBuilder()
+                  .setCustomId(`xe:slot-table:${result.id}`)
+                  .setLabel(XP_KO.slotOddsButton)
+                  .setStyle(ButtonStyle.Secondary),
+              )
+              .toJSON(),
+          ]
+        : [],
+    attachments: [],
+    allowedMentions: { parse: [] },
+  };
+}
+
+export function slotOddsReply({ id, settingsVersion, amountXp, config }) {
+  const odds = slotOdds(config, amountXp);
+  if (!odds.reels) throw new XpError('INVALID_SETTINGS');
+  const number = new Intl.NumberFormat('ko-KR', {
+    maximumFractionDigits: 2,
+    useGrouping: false,
+  });
+  const percent = (probability) => `${number.format(probability * 100)}%`;
+  const rows = SLOT_SYMBOLS.map((symbol) => {
+    const pair = odds.rows.find(
+      (row) => row.id === symbol.id && row.matches === 2,
+    );
+    const triple = odds.rows.find(
+      (row) => row.id === symbol.id && row.matches === 3,
+    );
+    return {
+      symbol: symbol.id,
+      cells: [
+        XP_KO.gameOutcomes[symbol.id],
+        percent(pair.appearanceProbability),
+        XP_KO.slotRewardMultiplier(number.format(pair.multiplierMilli / 1000)),
+        XP_KO.slotRewardMultiplier(
+          number.format(triple.multiplierMilli / 1000),
+        ),
+      ],
+    };
+  });
+  const name = `slots-odds-${id}-v${settingsVersion}.png`;
+  const embed = new EmbedBuilder()
+    .setColor(0x24805a)
+    .setTitle(XP_KO.slotOddsTitle)
+    .setDescription(
+      `**${XP_KO.slotBlankOddsLabel}: ${percent(odds.blankProbability)}**\n${XP_KO.gameExpectedRtp(odds.theoreticalRtp)}`,
+    )
+    .setImage(`attachment://${name}`);
+  return {
+    content: XP_KO.slotArtCredit,
+    embeds: [embed.toJSON()],
+    files: [{ name, attachment: slotOddsImage(XP_KO.slotTableHeaders, rows) }],
+    attachments: [],
+    components: [],
+    allowedMentions: { parse: [] },
+  };
+}
+
+export function gameAnimationFrames(result) {
+  if (result.game === 'slots')
+    return [gameReply(result, { frame: 0, animate: true })];
+  return Array.from({ length: GAME_ANIMATION_FRAME_COUNT }, (_, frame) =>
+    gameReply(result, { frame }),
+  );
+}

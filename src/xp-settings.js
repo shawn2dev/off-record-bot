@@ -1,0 +1,287 @@
+import process from 'node:process';
+import { XpError } from './xp-errors.js';
+import { DEFAULT_LEVEL_FORMULA, validLevelFormula, XP_SETTINGS } from './xp.js';
+import { XP_KO } from './xp-locale-ko.js';
+import {
+  DEFAULT_BLOCKED_ROLE_PERMISSIONS,
+  ROLE_PERMISSION_CATALOG,
+} from './xp-role-policy.js';
+import {
+  defaultGameSettings,
+  validateGameSettings,
+  XP_GAMES,
+} from './xp-games.js';
+
+export function readXpOwnerId(environment = process.env) {
+  const ownerId = environment.XP_OWNER_ID;
+  if (typeof ownerId !== 'string' || !/^\d{17,20}$/.test(ownerId))
+    throw new Error('Set a valid XP_OWNER_ID in private server configuration.');
+  return ownerId;
+}
+
+export const XP_OWNER_ID = readXpOwnerId();
+export const XP_OWNER_PERMISSIONS = Object.freeze([
+  'access.manage',
+  'rolepolicy.manage',
+]);
+export const XP_PERMISSIONS = Object.freeze([
+  'activity.manage',
+  'attendance.manage',
+  'lifecycle.manage',
+  'access.manage',
+  'gift.manage',
+  'nickname.manage',
+  'games.manage',
+  'raffle.manage',
+  'shop.manage',
+  'rolepolicy.manage',
+  'xp.adjust',
+  'raffle.execute',
+  'orders.manage',
+  'admin.view',
+  'audit.view',
+  'logs.manage',
+]);
+
+const defaults = {
+  activity: {
+    messageXp: XP_SETTINGS.messageXp,
+    messageCooldownMs: XP_SETTINGS.messageCooldownMs,
+    voiceXp: XP_SETTINGS.voiceXp,
+    levelFormula: DEFAULT_LEVEL_FORMULA,
+  },
+  logs: { purchase: null, raffle: null, gift: null, xp: null },
+  rolepolicy: { blockedPermissions: [...DEFAULT_BLOCKED_ROLE_PERMISSIONS] },
+  attendance: { rewardXp: XP_SETTINGS.attendanceXp },
+  lifecycle: { resetOnLeave: true },
+  access: { adminRoles: {} },
+  gift: { enabled: true, feePercent: 15 },
+  nickname: { enabled: false, template: '[lv.{레벨}]', excludedRoleIds: [] },
+  raffle: {
+    maxAmountXp: 10000,
+    maxDurationMinutes: 1440,
+    adminRoleIds: [],
+    feeEnabled: true,
+    feePercent: 15,
+  },
+  shop: {
+    enabled: true,
+    intro: XP_KO.shopHelp,
+    categories: [{ id: 'default', name: XP_KO.defaultShopCategory }],
+  },
+  games: Object.fromEntries(
+    XP_GAMES.map((game) => [game, defaultGameSettings(game)]),
+  ),
+};
+
+function isObject(value) {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
+export function defaultXpSettings(section) {
+  if (typeof section !== 'string' || !Object.hasOwn(defaults, section))
+    throw new XpError('INVALID_SETTINGS');
+  return structuredClone(defaults[section]);
+}
+
+export function validateXpSettings(section, patch, current) {
+  const baseline = defaultXpSettings(section);
+  if (
+    !isObject(patch) ||
+    Object.keys(patch).length === 0 ||
+    Object.keys(patch).some((key) => !Object.hasOwn(baseline, key))
+  ) {
+    throw new XpError('INVALID_SETTINGS');
+  }
+  const value = { ...current, ...patch };
+  if (section === 'activity') {
+    if (
+      !Number.isSafeInteger(value.messageXp) ||
+      value.messageXp < 0 ||
+      value.messageXp > 1000000 ||
+      !Number.isSafeInteger(value.voiceXp) ||
+      value.voiceXp < 0 ||
+      value.voiceXp > 1000000 ||
+      !Number.isSafeInteger(value.messageCooldownMs) ||
+      value.messageCooldownMs < 0 ||
+      value.messageCooldownMs > 86400000 ||
+      !isObject(value.levelFormula) ||
+      Object.keys(value.levelFormula).some(
+        (key) => !Object.hasOwn(DEFAULT_LEVEL_FORMULA, key),
+      )
+    )
+      throw new XpError('INVALID_SETTINGS');
+    value.levelFormula = { ...current.levelFormula, ...value.levelFormula };
+    if (!validLevelFormula(value.levelFormula))
+      throw new XpError('INVALID_SETTINGS');
+  }
+  if (
+    section === 'logs' &&
+    Object.values(value).some(
+      (id) =>
+        id !== null && (typeof id !== 'string' || !/^\d{17,20}$/.test(id)),
+    )
+  )
+    throw new XpError('INVALID_SETTINGS');
+  if (
+    section === 'rolepolicy' &&
+    (!Array.isArray(value.blockedPermissions) ||
+      value.blockedPermissions.length > ROLE_PERMISSION_CATALOG.length ||
+      new Set(value.blockedPermissions).size !==
+        value.blockedPermissions.length ||
+      value.blockedPermissions.some(
+        (id) =>
+          !ROLE_PERMISSION_CATALOG.some((permission) => permission.id === id),
+      ))
+  )
+    throw new XpError('INVALID_SETTINGS');
+  if (
+    section === 'attendance' &&
+    (!Number.isSafeInteger(value.rewardXp) ||
+      value.rewardXp < 0 ||
+      !Number.isSafeInteger(value.rewardXp * 1000))
+  ) {
+    throw new XpError('INVALID_SETTINGS');
+  }
+  if (section === 'lifecycle' && typeof value.resetOnLeave !== 'boolean') {
+    throw new XpError('INVALID_SETTINGS');
+  }
+  if (
+    section === 'gift' &&
+    (typeof value.enabled !== 'boolean' ||
+      !Number.isFinite(value.feePercent) ||
+      value.feePercent < 0 ||
+      value.feePercent > 100 ||
+      Math.abs(value.feePercent * 100 - Math.round(value.feePercent * 100)) >
+        1e-8)
+  )
+    throw new XpError('INVALID_SETTINGS');
+  if (section === 'shop') {
+    if (
+      typeof value.enabled !== 'boolean' ||
+      typeof value.intro !== 'string' ||
+      value.intro.length > 4096 ||
+      !Array.isArray(value.categories) ||
+      value.categories.length < 1 ||
+      value.categories.length > 100 ||
+      value.categories.some(
+        (category) =>
+          !isObject(category) ||
+          Object.keys(category).some((key) => !['id', 'name'].includes(key)) ||
+          typeof category.id !== 'string' ||
+          !/^[A-Za-z0-9_-]{1,80}$/.test(category.id) ||
+          typeof category.name !== 'string' ||
+          !category.name.trim() ||
+          category.name.length > 100,
+      ) ||
+      new Set(value.categories.map((category) => category.id)).size !==
+        value.categories.length ||
+      new Set(value.categories.map((category) => category.name.trim())).size !==
+        value.categories.length ||
+      current.categories.some(
+        (category) => !value.categories.some((next) => next.id === category.id),
+      )
+    )
+      throw new XpError('INVALID_SETTINGS');
+    value.categories = value.categories.map((category) => ({
+      id: category.id,
+      name: category.name.trim(),
+    }));
+  }
+  if (
+    section === 'nickname' &&
+    (typeof value.enabled !== 'boolean' ||
+      typeof value.template !== 'string' ||
+      value.template.split('{레벨}').length !== 2 ||
+      Array.from(value.template.replace('{레벨}', '99999999')).length > 24 ||
+      /[\r\n]/.test(value.template) ||
+      !Array.isArray(value.excludedRoleIds) ||
+      value.excludedRoleIds.length > 100 ||
+      new Set(value.excludedRoleIds).size !== value.excludedRoleIds.length ||
+      value.excludedRoleIds.some((id) => !/^\d{17,20}$/.test(id)))
+  )
+    throw new XpError('INVALID_SETTINGS');
+  if (section === 'raffle') {
+    for (const [field, max] of [
+      ['maxAmountXp', 1000000],
+      ['maxDurationMinutes', 10080],
+    ]) {
+      if (
+        !Number.isSafeInteger(value[field]) ||
+        value[field] < 1 ||
+        value[field] > max
+      )
+        throw new XpError('INVALID_SETTINGS');
+    }
+    if (
+      typeof value.feeEnabled !== 'boolean' ||
+      !Number.isFinite(value.feePercent) ||
+      value.feePercent < 0 ||
+      value.feePercent > 100 ||
+      Math.abs(value.feePercent * 100 - Math.round(value.feePercent * 100)) >
+        1e-8 ||
+      !Array.isArray(value.adminRoleIds) ||
+      value.adminRoleIds.length > 100 ||
+      new Set(value.adminRoleIds).size !== value.adminRoleIds.length ||
+      value.adminRoleIds.some((id) => !/^\d{17,20}$/.test(id))
+    )
+      throw new XpError('INVALID_SETTINGS');
+  }
+  if (section === 'games') {
+    for (const game of XP_GAMES) {
+      if (!isObject(value[game])) throw new XpError('INVALID_SETTINGS');
+      value[game] = validateGameSettings(
+        game,
+        { ...current[game], ...value[game] },
+        current[game],
+      );
+    }
+  }
+  if (section === 'access') {
+    if (
+      !isObject(value.adminRoles) ||
+      Object.keys(value.adminRoles).length > 100 ||
+      Object.entries(value.adminRoles).some(
+        ([roleId, permissions]) =>
+          !/^\d{17,20}$/.test(roleId) ||
+          !Array.isArray(permissions) ||
+          permissions.length > XP_PERMISSIONS.length ||
+          new Set(permissions).size !== permissions.length ||
+          permissions.some(
+            (permission) =>
+              !XP_PERMISSIONS.includes(permission) ||
+              XP_OWNER_PERMISSIONS.includes(permission),
+          ),
+      )
+    ) {
+      throw new XpError('INVALID_SETTINGS');
+    }
+  }
+  return structuredClone(value);
+}
+
+export function canManageXpSettings(userId, roleIds, access, section) {
+  defaultXpSettings(section);
+  return canManage(userId, roleIds, access, `${section}.manage`);
+}
+
+export function canManage(userId, roleIds, access, permission) {
+  if (!XP_PERMISSIONS.includes(permission)) return false;
+  if (userId === XP_OWNER_ID) return true;
+  if (XP_OWNER_PERMISSIONS.includes(permission)) return false;
+  if (
+    !Array.isArray(roleIds) ||
+    roleIds.some(
+      (roleId) => typeof roleId !== 'string' || !/^\d{17,20}$/.test(roleId),
+    )
+  )
+    throw new XpError('INVALID_SETTINGS');
+  return roleIds.some((roleId) =>
+    access?.adminRoles?.[roleId]?.includes(permission),
+  );
+}
