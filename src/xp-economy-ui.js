@@ -521,16 +521,17 @@ export async function economyReply(
   if (name === XP_KO.ordersCommand) {
     return ordersReply(economy, userId, expires);
   }
-  if (name === XP_KO.giftCommand)
-    return payload(
-      XP_KO.giftResult(
-        await namedResult('gift.send', {
-          userId: options.getUser(XP_KO.memberOption).id,
-          amount: readAmount(options),
-          key,
-        }),
-      ),
-    );
+  if (name === XP_KO.giftCommand) {
+    const result = await economy.execute('gift.send', userId, {
+      userId: options.getUser(XP_KO.memberOption).id,
+      amount: readAmount(options),
+      key,
+    });
+    return {
+      ...payload(XP_KO.giftResult(result)),
+      allowedMentions: { ...mentions, users: [result.userId] },
+    };
+  }
   if (name === XP_KO.addCommand || name === XP_KO.removeCommand)
     return payload(
       XP_KO.adjustResult(

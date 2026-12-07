@@ -14,6 +14,7 @@ import {
 } from './xp-settings.js';
 import { readXpApiConfig } from './xp-api-config.js';
 import { ROLE_PERMISSION_CATALOG } from './xp-role-policy.js';
+import { xpDataEpoch } from './xp-data-epoch.js';
 import {
   HOSTING_CHUNK_BYTES,
   hostingChunkPath,
@@ -711,6 +712,7 @@ export class XpApi {
         assertQuery(url, []);
         return {
           guildId,
+          dataEpoch: xpDataEpoch(this.store.database, guildId)?.epoch ?? null,
           user: {
             ...session.user,
             displayName: member.displayName ?? session.user.displayName,

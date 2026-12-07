@@ -127,6 +127,14 @@ export const XP_KO = Object.freeze({
   raffleCommand: '경험치추첨',
   raffleDescription:
     '시간제 경험치 추첨을 시작합니다. 기본 5분 뒤 당첨자 1명을 뽑습니다.',
+  raffleParticipantsLabel: '참여 인원',
+  raffleParticipantsValue: (count) => {
+    if (!Number.isSafeInteger(count) || count < 0)
+      throw new TypeError(
+        'Raffle participant count must be a nonnegative safe integer.',
+      );
+    return `${new Intl.NumberFormat('ko-KR').format(count)}명`;
+  },
   ordersCommand: '내구매',
   ordersDescription: '본인의 최근 역할 상품 구매 내역을 확인합니다.',
   logTitles: Object.freeze({
@@ -391,7 +399,7 @@ export const XP_KO = Object.freeze({
       feePercent === undefined
         ? XP_KO.giftFeeRateUnknown
         : `${new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 }).format(feePercent)}%`;
-    return `${memberName(result)}님에게 ${wholeXpNumber(result.receivedXp)}${XP_KO.xpUnit}를 선물했습니다. (보낸 ${wholeXpNumber(result.amountXp)}${XP_KO.xpUnit} · 수수료(${rate}) 차감 ${wholeXpNumber(result.feeXp)}${XP_KO.xpUnit})`;
+    return `### ${userMention(result.userId)}님에게 ${wholeXpNumber(result.receivedXp)}${XP_KO.xpUnit}를 선물했습니다. (보낸 ${wholeXpNumber(result.amountXp)}${XP_KO.xpUnit} · 수수료(${rate}) 차감 ${wholeXpNumber(result.feeXp)}${XP_KO.xpUnit})`;
   },
   adjustResult: (result) =>
     `${memberName(result)}님의 경험치를 ${result.operation === 'set' ? '지정' : result.operation === 'add' ? '추가' : '제거'}했습니다. ${XP_KO.xpValue(result.amountXp)} · 사유: ${result.reason}`,

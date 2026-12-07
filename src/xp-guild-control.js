@@ -182,8 +182,9 @@ export class XpGuildControl {
       await this.admin.commands(guildId, []);
       const pending = this.store.database
         .prepare(
-          `SELECT * FROM xp_timed_raffles WHERE guild_id = ? AND state = 'cancelled'
-        AND notify_pending = 1 ORDER BY id LIMIT 5`,
+          `SELECT r.*, (SELECT COUNT(*) FROM xp_raffle_entries WHERE raffle_id = r.id) AS participant_count
+        FROM xp_timed_raffles r WHERE r.guild_id = ? AND r.state = 'cancelled'
+        AND r.notify_pending = 1 ORDER BY r.id LIMIT 5`,
         )
         .all(guildId);
       for (const raffle of pending) {

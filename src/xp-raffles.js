@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { XpError } from './xp-errors.js';
 import { XP_OWNER_ID } from './xp-settings.js';
+import { XP_KO } from './xp-locale-ko.js';
 
 const fail = (code) => {
   throw new XpError(code);
@@ -46,6 +47,15 @@ export function raffleMessage(row) {
             : '경험치 추첨 취소',
         description,
         color: 0x24805a,
+        fields: row.use_button
+          ? [
+              {
+                name: XP_KO.raffleParticipantsLabel,
+                value: XP_KO.raffleParticipantsValue(row.participant_count),
+                inline: true,
+              },
+            ]
+          : [],
       },
     ],
     components: active
@@ -86,7 +96,10 @@ export class XpRaffles {
 
   get(id) {
     const row = this.db
-      .prepare('SELECT * FROM xp_timed_raffles WHERE id = ? AND guild_id = ?')
+      .prepare(
+        `SELECT r.*, (SELECT COUNT(*) FROM xp_raffle_entries WHERE raffle_id = r.id) AS participant_count
+         FROM xp_timed_raffles r WHERE r.id = ? AND r.guild_id = ?`,
+      )
       .get(id, this.e.guildId);
     if (!row) fail('INVALID_RAFFLE');
     return row;
@@ -220,7 +233,7 @@ export class XpRaffles {
   }
 
   async join(actor, input) {
-    return this.e.store.transaction(() => {
+    const result = this.e.store.transaction(() => {
       this.e.assertAvailable();
       const row = this.get(input.id);
       if (row.state !== 'active' || row.ends_at <= this.e.clock())
@@ -228,11 +241,14 @@ export class XpRaffles {
       if (!row.use_button || !this.eligible(actor, row))
         fail('RAFFLE_INELIGIBLE');
       const stored = this.e.assertGeneration(actor);
-      this.db
+      const { changes } = this.db
         .prepare(
           `INSERT INTO xp_raffle_entries (raffle_id, user_id, generation, reset_version, joined_at)
         VALUES (?, ?, ?, ?, ?) ON CONFLICT(raffle_id, user_id) DO UPDATE SET
-        generation = excluded.generation, reset_version = excluded.reset_version, joined_at = excluded.joined_at`,
+        generation = excluded.generation, reset_version = excluded.reset_version, joined_at = excluded.joined_at
+        WHERE xp_raffle_entries.generation IS NOT excluded.generation
+          OR xp_raffle_entries.reset_version IS NOT excluded.reset_version
+          OR xp_raffle_entries.joined_at IS NOT excluded.joined_at`,
         )
         .run(
           row.id,
@@ -241,8 +257,16 @@ export class XpRaffles {
           stored.reset_version,
           actor.joinedAt,
         );
+      if (changes)
+        this.db
+          .prepare(
+            'UPDATE xp_timed_raffles SET notify_pending = 1, next_attempt_at = 0 WHERE id = ?',
+          )
+          .run(row.id);
       return { joined: true };
     });
+    await this.publish(input.id);
+    return result;
   }
 
   cancel(row, reason) {
@@ -347,13 +371,15 @@ export class XpRaffles {
         raffleMessage(row),
       );
       this.e.assertAvailable();
-      // Do not acknowledge a result notification using an older start-message write.
+      // Keep later joins and state changes pending when an older message write finishes.
       this.db
         .prepare(
           `UPDATE xp_timed_raffles SET message_id = ?, state = CASE WHEN state = 'announcing' THEN 'active' ELSE state END,
-        notify_pending = CASE WHEN state = ? THEN 0 ELSE 1 END, next_attempt_at = 0, error_code = NULL WHERE id = ?`,
+        notify_pending = CASE WHEN state = ?
+          AND (SELECT COUNT(*) FROM xp_raffle_entries WHERE raffle_id = ?) = ?
+          THEN 0 ELSE 1 END, next_attempt_at = 0, error_code = NULL WHERE id = ?`,
         )
-        .run(message.id, row.state, id);
+        .run(message.id, row.state, id, row.participant_count, id);
     } catch (error) {
       console.error(
         'XP raffle notification failed.',

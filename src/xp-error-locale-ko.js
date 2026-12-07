@@ -1,5 +1,9 @@
 export const XP_ERRORS_KO = Object.freeze({
   STALE_MEMBER: '서버 가입 상태가 변경되었습니다. 잠시 후 다시 시도해 주세요.',
+  STALE_REQUEST:
+    '경험치 이전 전의 요청은 다시 실행할 수 없습니다. 대시보드를 새로고침하거나 봇 명령어를 새로 실행해 주세요.',
+  MIGRATION_PENDING:
+    '경험치 이전이 진행 중입니다. 오너의 이전 완료 승인 후 이용할 수 있습니다.',
   INVALID_RANKING:
     '선택한 순위를 확인할 수 없습니다. 명령어를 다시 실행해 주세요.',
   FORBIDDEN: '이 작업을 실행할 권한이 없습니다.',

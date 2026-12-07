@@ -225,6 +225,35 @@ Unsafe legacy balances and schemas newer than this application are rejected.
 An older application is not a supported rollback path for the upgraded database;
 restore a matching code/database backup together.
 
+An approved legacy-bot migration has a separate offline reset tool:
+`node scripts/reset-experience.mjs MODE DATABASE PROTECTED_DIRECTORY`.
+The separately approved modes are `plan`, `reset`, `verify`, `transfer` and
+`verify-transfer`; do not run the transfer or final verification without their
+own stage approvals. Stage 7 adds `prepare-resume`, which requires the protected
+stage-6 proof, verified epoch-aware dashboard deployment and a fresh pre-stage-7
+backup. It seeds nickname bases, preserves role-excluded nicknames, enables the
+existing nickname policy and releases the migration startup gate atomically.
+It does not lift the global bot pause or start the runtime. Drain and verify
+nickname processing under that pause before resuming through `XpBotControl`;
+do not bypass its voice-session boundary handling with a direct settings write.
+Preparation is one-shot: a repeated invocation refuses the already changed state.
+Run it as root with the existing server-local environment, never by copying that
+environment into an archive. Each destructive stage needs separate operator
+approval. The tool requires the systemd runtime to be stopped, root-only frozen
+snapshots, a matching fresh backup and verified installed guard hashes. It
+preserves other guilds, settings, products, membership identity and configuration
+audits. Current-guild personal histories and logins are cleared atomically;
+reset versions advance exactly once. Reset mode does **not** transfer XP.
+Transfer mode sets the exact frozen balances in one transaction, including
+zero-value migration ledger entries; its execution marker and unique per-member
+operation keys prevent double credits. Neither mode resumes the bot.
+The migration audit blocks runtime startup until separately approved completion.
+After resumption, old dashboard requests and Discord components are rejected;
+new dashboard keys use the epoch returned by `/api/me`. Publish the matching
+dashboard assets before resuming. Rebuild nickname base names from the approved
+source prefix before enabling nicknames; old caches can contain the old level
+prefix and must not be reused unchanged. Never restore the backup automatically.
+
 Message, voice and attendance credits, adjustments, gifts, purchases, games,
 raffles, resets and refunds use the same transactional ledger path.
 Balance, ledger and level-change job writes
@@ -251,9 +280,12 @@ Gifts charge the sender the requested amount; the receiver gets that amount
 minus `floor(amount * feePercent / 100)`. The default fee is 15%, configurable
 from 0-100%. Deliberately splitting small transfers to avoid rounded fees is
 allowed. Gifts cannot target self, bots or inactive/nonmembers.
-Gift confirmations group whole-XP amounts with commas and show the applied
-dashboard fee percentage captured in each new receipt, with no space before `xp`:
-`[Lv.4] 셔니부계님에게 4,250xp를 선물했습니다. (보낸 5,000xp · 수수료(15%) 차감 750xp)`.
+Gift confirmations use a level-three Markdown heading and a native Discord user
+mention for the recipient, with only that recipient allowlisted for mention
+notifications. Other replies retain their no-ping policy. Whole-XP amounts use
+commas and the applied dashboard fee percentage captured in each new receipt,
+with no space before `xp`:
+`### <@USER_ID>님에게 4,250xp를 선물했습니다. (보낸 5,000xp · 수수료(15%) 차감 750xp)`.
 Retries retain that rate
 even after settings change. Legacy receipts without rate metadata explicitly
 show that the rate is unavailable rather than substituting current settings.
@@ -1095,6 +1127,12 @@ HTTP protection is independent of Cloudflare paid features:
   participation buttons default to enabled. Every draw selects one winner and
   excludes its organizer. With buttons disabled, all current eligible members
   are considered. Role and inclusive level limits are ANDed and rechecked at draw.
+- Button-based raffle embeds show a persisted unique-participant counter, starting
+  at zero and updating on accepted entries. Repeated clicks do not increase it.
+  The count remains in results/cancellations; it counts registrations, while
+  eligibility is still rechecked at draw. Button-free draws omit this counter.
+  Failed or overlapping Discord edits retain a pending update for the durable
+  worker to retry, including across restart.
 - The organizer or the owner/configured raffle administrator may draw early.
   Other members can participate but cannot finish someone else's draw.
   Discord displays boolean options to everyone; the server rejects an ordinary

@@ -172,7 +172,7 @@ describe('Guild member display names', () => {
     );
   });
 
-  it('renders ranking user mentions without pings while keeping escaped guild names for other economy results', () => {
+  it('renders ranking and gift user mentions while keeping escaped guild names for adjustments and raffles', () => {
     store.rememberMemberNames(guild, [member(user, name)], 10);
     store.message(guild, user, 'ranking-message', 10);
     store.checkIn(guild, user, 10);
@@ -190,13 +190,14 @@ describe('Guild member display names', () => {
       operation: 'add',
       reason: '보상',
     });
-    expect(XP_KO.giftResult(named)).to.include(escapeMarkdown(name));
+    expect(XP_KO.giftResult(named)).to.include(`### <@${user}>`);
+    expect(XP_KO.giftResult(named)).not.to.include(escapeMarkdown(name));
     expect(XP_KO.adjustResult(named)).not.to.include(user);
     expect(
       XP_KO.raffleResult({ totalXp: 10, winners: [named] }),
     ).not.to.include(user);
     expect(XP_KO.giftResult({ ...named, displayName: null })).to.include(
-      XP_KO.departedMember,
+      `### <@${user}>`,
     );
   });
 

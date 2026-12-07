@@ -15,6 +15,7 @@ import { assertSafeShopRole, isUnsafeShopRole } from './xp-role-policy.js';
 import { XpLogs } from './xp-logs.js';
 import { XpPvp } from './xp-pvp.js';
 import { XpBotControl } from './xp-bot-control.js';
+import { assertXpRequestEpoch } from './xp-data-epoch.js';
 
 const fail = (code) => {
   throw new XpError(code);
@@ -249,6 +250,7 @@ export class XpEconomy {
       !/^[a-zA-Z0-9:_-]{1,120}$/.test(input.key)
     )
       fail('INVALID_KEY');
+    assertXpRequestEpoch(this.db, this.guildId, input.key);
     const { key, ...body } = input;
     const fingerprint = createHash('sha256')
       .update(canonical(body))
@@ -1743,7 +1745,7 @@ export class XpEconomy {
         !isAppliedName(saved, member.nickname) &&
         !isDesiredName(saved, member.nickname) &&
         (member.nickname !== saved.original_nickname ||
-          actualName !== saved.base_name ||
+          (member.nickname === null && actualName !== saved.base_name) ||
           saved.generation !== stored.generation)
       ) {
         this.db

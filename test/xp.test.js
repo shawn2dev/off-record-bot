@@ -685,6 +685,7 @@ describe('Experience display terminology', () => {
     const displayName = '금액 XP 이름';
     expect(
       XP_KO.giftResult({
+        userId: '222222222222222222',
         displayName,
         amountXp: 101,
         feeXp: 15,
@@ -692,7 +693,7 @@ describe('Experience display terminology', () => {
         receivedXp: 86,
       }),
     ).to.equal(
-      `${displayName}님에게 86xp를 선물했습니다. (보낸 101xp · 수수료(15%) 차감 15xp)`,
+      '### <@222222222222222222>님에게 86xp를 선물했습니다. (보낸 101xp · 수수료(15%) 차감 15xp)',
     );
     const reason = '잔액 가격 XP 사유';
     expect(

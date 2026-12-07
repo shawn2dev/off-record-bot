@@ -7,7 +7,6 @@ import {
   ButtonStyle,
   Client,
   Collection,
-  escapeMarkdown,
   Message,
   MessageFlags,
   MessageFlagsBitField,
@@ -880,12 +879,12 @@ describe('XP economy transactions and durable recovery', () => {
     expect(store.profile(guildId, alice).xp).to.equal(900);
   });
 
-  it('renders the requested grouped gift confirmation with the actual configured fee', async () => {
+  it('renders a heading and recipient-only mention with the actual configured gift fee', async () => {
     await credit(alice);
-    const displayName = '[Lv.4] 셔니부계';
+    const displayName = `[Lv.4] @everyone <@&${roleId}> <@${owner}>`;
     members.get(bob).displayName = displayName;
     store.rememberMemberNames(guildId, [members.get(bob)], now);
-    const reply = await economyReply(economy, {
+    const interaction = {
       commandName: XP_KO.giftCommand,
       id: 'gift-message-format',
       user: { id: alice },
@@ -893,12 +892,27 @@ describe('XP economy transactions and durable recovery', () => {
         getUser: () => ({ id: bob }),
         getInteger: (name) => (name === XP_KO.amountOption ? 5000 : null),
       },
-    });
+    };
+    const reply = await economyReply(economy, interaction);
     expect(reply.content).to.equal(
-      `${escapeMarkdown(displayName)}님에게 4,250xp를 선물했습니다. (보낸 5,000xp · 수수료(15%) 차감 750xp)`,
+      `### <@${bob}>님에게 4,250xp를 선물했습니다. (보낸 5,000xp · 수수료(15%) 차감 750xp)`,
     );
+    expect(reply.allowedMentions).to.deep.equal({
+      parse: [],
+      repliedUser: false,
+      users: [bob],
+    });
+    expect(await economyReply(economy, interaction)).to.deep.equal(reply);
     expect(store.profile(guildId, alice).xp).to.equal(5000);
     expect(store.profile(guildId, bob).xp).to.equal(4250);
+    const orders = await economyReply(economy, {
+      commandName: XP_KO.ordersCommand,
+      user: { id: alice },
+    });
+    expect(orders.allowedMentions).to.deep.equal({
+      parse: [],
+      repliedUser: false,
+    });
   });
 
   it('captures fractional configured gift fees in immutable receipts rather than deriving a rounded effective rate', async () => {
@@ -940,13 +954,14 @@ describe('XP economy transactions and durable recovery', () => {
 
   it('shows missing legacy gift rate metadata explicitly and rejects invalid confirmation values', () => {
     const receipt = {
+      userId: bob,
       displayName: '회원',
       amountXp: 5000,
       feeXp: 750,
       receivedXp: 4250,
     };
     expect(XP_KO.giftResult(receipt)).to.equal(
-      '회원님에게 4,250xp를 선물했습니다. (보낸 5,000xp · 수수료(비율 확인 불가) 차감 750xp)',
+      `### <@${bob}>님에게 4,250xp를 선물했습니다. (보낸 5,000xp · 수수료(비율 확인 불가) 차감 750xp)`,
     );
     for (const feePercent of [NaN, Infinity, -1, 101, null])
       expect(() => XP_KO.giftResult({ ...receipt, feePercent })).to.throw(
@@ -4820,6 +4835,46 @@ describe('XP economy transactions and durable recovery', () => {
       );
     }
     expect(store.profile(guildId, alice).xp).to.equal(0);
+  });
+
+  it('passes recipient-only mentions through public deferred gift replies', async () => {
+    await credit(alice);
+    let response,
+      deferred = false;
+    await handleXpInteraction(
+      {
+        guildId,
+        id: '888888888888888888',
+        commandName: XP_KO.giftCommand,
+        user: { id: alice },
+        isChatInputCommand: () => true,
+        options: {
+          getUser: () => ({ id: bob }),
+          getInteger: (name) => (name === XP_KO.amountOption ? 5000 : null),
+        },
+        async deferReply(options) {
+          deferred = true;
+          expect(options).to.equal(undefined);
+        },
+        async editReply(value) {
+          expect(deferred).to.equal(true);
+          response = value;
+        },
+      },
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(response.content).to.equal(
+      `### <@${bob}>님에게 4,250xp를 선물했습니다. (보낸 5,000xp · 수수료(15%) 차감 750xp)`,
+    );
+    expect(response.allowedMentions).to.deep.equal({
+      parse: [],
+      repliedUser: false,
+      users: [bob],
+    });
+    expect(response.flags).to.equal(undefined);
   });
 
   it('defers commands before trusted membership and permission fetches', async () => {

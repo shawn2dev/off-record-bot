@@ -11,11 +11,17 @@ const authTables = [
   'xp_auth_sessions',
 ];
 
-export function invalidateXpAuth(database) {
+export function invalidateXpAuth(database, guildId) {
+  if (
+    guildId !== undefined &&
+    (typeof guildId !== 'string' || !/^\d{17,20}$/.test(guildId))
+  )
+    throw new TypeError('Invalid authentication guild scope.');
   const removed = {};
-  database.exec('BEGIN IMMEDIATE');
+  database.exec('SAVEPOINT invalidate_xp_auth');
   try {
     for (const table of authTables) {
+      if (guildId !== undefined && table === 'xp_auth_states') continue;
       if (
         database
           .prepare(
@@ -23,12 +29,20 @@ export function invalidateXpAuth(database) {
           )
           .get(table)
       ) {
-        removed[table] = database.prepare(`DELETE FROM ${table}`).run().changes;
+        const filter =
+          guildId === undefined
+            ? ''
+            : table === 'xp_auth_sessions'
+              ? ' WHERE guild_id = ?'
+              : ' WHERE session_hash IN (SELECT session_hash FROM xp_auth_sessions WHERE guild_id = ?)';
+        removed[table] = database
+          .prepare(`DELETE FROM ${table}${filter}`)
+          .run(...(guildId === undefined ? [] : [guildId])).changes;
       }
     }
-    database.exec('COMMIT');
+    database.exec('RELEASE invalidate_xp_auth');
   } catch (error) {
-    database.exec('ROLLBACK');
+    database.exec('ROLLBACK TO invalidate_xp_auth; RELEASE invalidate_xp_auth');
     throw error;
   }
   return removed;

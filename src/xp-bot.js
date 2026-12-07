@@ -18,6 +18,10 @@ import {
   SlashCommandBuilder,
 } from 'discord.js';
 import { XpStore } from './xp-store.js';
+import {
+  assertXpMigrationReady,
+  assertXpDiscordEpoch,
+} from './xp-data-epoch.js';
 import { XpTracker } from './xp-tracker.js';
 import { XP_KO } from './xp-locale-ko.js';
 import { gameAnimationFrames, uploadedSlotAttachment } from './xp-game-ui.js';
@@ -340,6 +344,7 @@ export async function handleXpInteraction(
       await interaction.editReply(XP_KO.trackingUnavailable);
       return;
     }
+    assertXpDiscordEpoch(store.database, tracker.guildId, interaction);
     const timestamp = Date.now();
     if (
       economy &&
@@ -487,6 +492,12 @@ export async function runXpRuntime(
     environment = process.env,
   } = {},
 ) {
+  try {
+    assertXpMigrationReady(store.database, config.guildId);
+  } catch (error) {
+    store.close();
+    throw error;
+  }
   const apiConfig = readXpApiConfig(environment, config);
   const hosting =
     config.databasePath && config.databasePath !== ':memory:'
@@ -864,9 +875,11 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  run().catch(() => {
+  run().catch((error) => {
     console.error(
-      'XP startup failed. Check bot/API configuration, listener availability, token and Discord access.',
+      error?.code === 'MIGRATION_PENDING'
+        ? 'XP startup blocked: migration completion and explicit resumption approval are required.'
+        : 'XP startup failed. Check bot/API configuration, listener availability, token and Discord access.',
     );
     process.exitCode = 1;
   });

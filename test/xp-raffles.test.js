@@ -11,6 +11,7 @@ import { economyCommands, economyReply } from '../src/xp-economy-ui.js';
 import { raffleMessage } from '../src/xp-raffles.js';
 import { verifyXpLedger } from '../src/xp-api-maintenance.js';
 import { migrateXpDatabase } from '../src/xp-migrations.js';
+import { XP_KO } from '../src/xp-locale-ko.js';
 
 const GUILD = '111111111111111111';
 const ALICE = '222222222222222222';
@@ -18,6 +19,17 @@ const BOB = '333333333333333333';
 const ROLE = '444444444444444444';
 const CHANNEL = '555555555555555555';
 const ADMIN = '666666666666666666';
+const barrier = () => {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+const counter = (body) =>
+  body.embeds[0].fields.find(
+    (field) => field.name === XP_KO.raffleParticipantsLabel,
+  )?.value;
 const rejects = async (promise, code) => {
   let caught;
   try {
@@ -128,8 +140,17 @@ describe('Durable bot-only timed raffles', () => {
     expect(
       messages[0].body.components[0].components.map((item) => item.label),
     ).to.deep.equal(['참여하기', '추첨 실행']);
+    expect(counter(messages[0].body)).to.equal('0명');
+    await economyReply(economy, {
+      customId: `xe:rjoin:${row.id}`,
+      user: { id: BOB },
+    });
+    expect(counter(messages.at(-1).body)).to.equal('1명');
+    expect(economy.raffles.get(row.id).participant_count).to.equal(1);
+    const edits = messages.length;
     await enter(row);
-    await enter(row);
+    expect(messages).to.have.length(edits);
+    expect(counter(messages.at(-1).body)).to.equal('1명');
     expect(
       store.database
         .prepare('SELECT COUNT(*) AS n FROM xp_raffle_entries')
@@ -139,9 +160,142 @@ describe('Durable bot-only timed raffles', () => {
     expect(JSON.parse(done.result_json).winnerId).to.equal(BOB);
     expect(store.profile(GUILD, BOB).xp).to.equal(4250);
     expect(messages.at(-1).body.components).to.deep.equal([]);
+    expect(counter(messages.at(-1).body)).to.equal('1명');
     expect(verifyXpLedger(store.database).valid).to.equal(true);
     const small = await start({ amount: 101 });
     expect(small.fee_xp).to.equal(15);
+  });
+
+  it('keeps the newest count pending when another participant joins during an embed edit', async () => {
+    const row = await start();
+    const other = await start();
+    const secondActor = await economy.trusted(OWNER);
+    const editing = barrier(),
+      release = barrier();
+    const original = discord.raffleMessage;
+    let hold = true;
+    discord.raffleMessage = async (...args) => {
+      const result = await original(...args);
+      if (hold) {
+        hold = false;
+        editing.resolve();
+        await release.promise;
+      }
+      return result;
+    };
+    const first = enter(row);
+    await editing.promise;
+    const second = economy.raffles.join(secondActor, { id: row.id });
+    try {
+      expect(economy.raffles.get(row.id).participant_count).to.equal(2);
+    } finally {
+      release.resolve();
+    }
+    await Promise.all([first, second]);
+    expect(counter(messages.at(-1).body)).to.equal('1명');
+    expect(economy.raffles.get(row.id).notify_pending).to.equal(1);
+    expect(economy.raffles.get(other.id).participant_count).to.equal(0);
+    await economy.raffles.tick();
+    expect(counter(messages.at(-1).body)).to.equal('2명');
+    expect(economy.raffles.get(row.id).notify_pending).to.equal(0);
+  });
+
+  it('publishes the final result and count after a draw overlaps a participant-counter edit', async () => {
+    const row = await start();
+    const editing = barrier(),
+      release = barrier(),
+      drawn = barrier();
+    const publish = economy.raffles.publish.bind(economy.raffles);
+    economy.raffles.publish = (id) => {
+      const result = publish(id);
+      if (economy.raffles.get(id).state === 'completed') drawn.resolve();
+      return result;
+    };
+    const original = discord.raffleMessage;
+    let hold = true;
+    discord.raffleMessage = async (...args) => {
+      const result = await original(...args);
+      if (hold) {
+        hold = false;
+        editing.resolve();
+        await release.promise;
+      }
+      return result;
+    };
+    const joining = enter(row);
+    await editing.promise;
+    const finishing = finish(row);
+    try {
+      await Promise.race([drawn.promise, finishing]);
+      expect(economy.raffles.get(row.id).state).to.equal('completed');
+    } finally {
+      release.resolve();
+    }
+    await Promise.all([joining, finishing]);
+    expect(economy.raffles.get(row.id).notify_pending).to.equal(1);
+    await economy.raffles.tick();
+    expect(messages.at(-1).body.embeds[0].title).to.equal('경험치 추첨 결과');
+    expect(counter(messages.at(-1).body)).to.equal('1명');
+    expect(messages.at(-1).body.components).to.deep.equal([]);
+    expect(store.profile(GUILD, BOB).xp).to.equal(4250);
+    expect(economy.raffles.get(row.id).notify_pending).to.equal(0);
+  });
+
+  it('updates a returning participant generation without increasing the unique-member count', async () => {
+    const row = await start();
+    await enter(row);
+    store.leave(GUILD, BOB, now);
+    store.activate(GUILD, BOB, now + 1, 2);
+    members.get(BOB).joinedAt = 2;
+    await enter(row);
+    expect(economy.raffles.get(row.id).participant_count).to.equal(1);
+    expect(counter(messages.at(-1).body)).to.equal('1명');
+    expect(JSON.parse((await finish(row)).result_json).winnerId).to.equal(BOB);
+  });
+
+  it('persists accepted entries and retries a failed counter edit after restart without double-counting', async () => {
+    const row = await start();
+    const original = discord.raffleMessage;
+    discord.raffleMessage = async () => {
+      throw new Error('offline');
+    };
+    await enter(row);
+    expect(economy.raffles.get(row.id)).to.include({
+      participant_count: 1,
+      notify_pending: 1,
+      error_code: 'DISCORD_UNAVAILABLE',
+    });
+    await economy.close();
+    store.close();
+    store = new XpStore(join(directory, 'xp.sqlite'));
+    economy = makeEconomy();
+    discord.raffleMessage = original;
+    now += 10000;
+    await economy.raffles.tick();
+    expect(counter(messages.at(-1).body)).to.equal('1명');
+    expect(economy.raffles.get(row.id).notify_pending).to.equal(0);
+    await enter(row);
+    expect(economy.raffles.get(row.id).participant_count).to.equal(1);
+    expect(store.profile(GUILD, ALICE).xp).to.equal(5000);
+    expect(store.profile(GUILD, BOB).xp).to.equal(0);
+  });
+
+  it('rolls back registration when its pending counter update cannot be persisted', async () => {
+    const row = await start();
+    store.database.exec(
+      "CREATE TRIGGER reject_counter BEFORE UPDATE ON xp_timed_raffles WHEN NEW.state='active' AND NEW.notify_pending=1 BEGIN SELECT RAISE(ABORT, 'counter failure'); END;",
+    );
+    await rejects(enter(row), 'counter failure');
+    expect(economy.raffles.get(row.id).participant_count).to.equal(0);
+    expect(counter(messages.at(-1).body)).to.equal('0명');
+    expect(messages).to.have.length(1);
+  });
+
+  it('formats participant counts in Korean and rejects invalid counter data', () => {
+    expect(XP_KO.raffleParticipantsValue(0)).to.equal('0명');
+    expect(XP_KO.raffleParticipantsValue(1234)).to.equal('1,234명');
+    for (const value of [undefined, null, NaN, -1, 0.5])
+      expect(() => XP_KO.raffleParticipantsValue(value)).to.throw(TypeError);
   });
 
   it('keeps start and simultaneous early/end draws idempotent', async () => {
@@ -175,6 +329,7 @@ describe('Durable bot-only timed raffles', () => {
     expect(
       messages[0].body.components[0].components.map((item) => item.label),
     ).to.deep.equal(['추첨 실행']);
+    expect(counter(messages[0].body)).to.equal(undefined);
     await rejects(enter(row), 'RAFFLE_INELIGIBLE');
     now = row.ends_at - 1;
     await economy.tick();
@@ -193,6 +348,8 @@ describe('Durable bot-only timed raffles', () => {
     const row = await start({ roleId: ROLE, minLevel: 2, maxLevel: 30 });
     await rejects(enter(row, ALICE), 'RAFFLE_INELIGIBLE');
     await rejects(enter(row, OWNER), 'RAFFLE_INELIGIBLE');
+    expect(economy.raffles.get(row.id).participant_count).to.equal(0);
+    expect(counter(messages.at(-1).body)).to.equal('0명');
     await enter(row);
     await adjust(BOB, 0);
     const cancelled = await finish(row);
