@@ -16,7 +16,13 @@ import {
   ATTENDANCE_RANKING_SQL,
   CURRENT_ATTENDANCE_RANKING_SQL,
 } from './xp-attendance.js';
-import { advanceVoice, dayKey, levelProgress, splitVoiceDays } from './xp.js';
+import {
+  advanceVoice,
+  dayKey,
+  levelProgress,
+  splitVoiceDays,
+  XP_SETTINGS,
+} from './xp.js';
 import { cancelMemberPvp } from './xp-pvp.js';
 
 export class XpStore {
@@ -153,6 +159,11 @@ export class XpStore {
     const value = row ? JSON.parse(row.value_json) : fallback;
     if (section === 'activity' && !Object.hasOwn(value, 'excludedRoleIds'))
       value.excludedRoleIds = [];
+    if (
+      section === 'activity' &&
+      !Object.hasOwn(value, 'voiceMuteReductionPercent')
+    )
+      value.voiceMuteReductionPercent = fallback.voiceMuteReductionPercent;
     if (section === 'games') {
       value.slots = unifiedSlotSettings(value.slots);
       for (const config of Object.values(value)) delete config.cooldownSeconds;
@@ -273,7 +284,10 @@ export class XpStore {
       }
       if (
         section === 'activity' &&
-        (current.value.voiceXp !== value.voiceXp || roleTransition)
+        (current.value.voiceXp !== value.voiceXp ||
+          current.value.voiceMuteReductionPercent !==
+            value.voiceMuteReductionPercent ||
+          roleTransition)
       ) {
         const sessions = this.database
           .prepare('SELECT user_id FROM xp_voice WHERE guild_id = ?')
@@ -1090,11 +1104,24 @@ export class XpStore {
     if (!this.canUseXp(session.guildId, session.userId))
       return { ...session, updatedAt: timestamp, elapsedMs: 0, weightedMs: 0 };
     const canEarn = this.canEarnActivityXp(session.guildId, session.userId);
+    const activity = this.settings(session.guildId, 'activity').value;
+    if (
+      !Number.isSafeInteger(activity.voiceMuteReductionPercent) ||
+      activity.voiceMuteReductionPercent < 0 ||
+      activity.voiceMuteReductionPercent > 100
+    )
+      throw new XpError('INVALID_SETTINGS');
+    // Keep baseline state weights so a 0% or 100% reduction cannot erase mute state.
+    const multiplier =
+      session.multiplier === XP_SETTINGS.mutedMultiplier
+        ? (100 - activity.voiceMuteReductionPercent) / 100
+        : session.multiplier;
     const result = advanceVoice(
-      session,
+      { ...session, multiplier },
       timestamp,
-      canEarn ? this.settings(session.guildId, 'activity').value.voiceXp : 0,
+      canEarn ? activity.voiceXp : 0,
     );
+    result.session.multiplier = session.multiplier;
     if (!canEarn) {
       result.session.elapsedMs = 0;
       result.session.weightedMs = 0;

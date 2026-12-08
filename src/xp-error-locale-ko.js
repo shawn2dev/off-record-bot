@@ -94,12 +94,14 @@ export const XP_ERRORS_KO = Object.freeze({
     '슬롯을 표시하려면 봇에 이 채널의 링크 첨부·파일 첨부 권한이 필요합니다. 경험치는 사용되지 않았습니다.',
   GAME_TABLE_IMAGE_PERMISSION:
     '확률·보상표를 표시하려면 봇에 이 채널의 링크 첨부·파일 첨부 권한이 필요합니다.',
+  GAME_TABLE_EMBED_PERMISSION:
+    '확률표를 표시하려면 봇에 이 채널의 링크 첨부 권한이 필요합니다.',
   GAME_IN_PROGRESS:
     '진행 중인 게임이 있습니다. 슬롯·돌림판·홀짝·주사위는 한 번에 하나만 진행할 수 있습니다. 결과 표시가 끝난 뒤 다시 실행해 주세요.',
   GAME_TIMEOUT:
     '게임 준비가 지연되어 취소되었습니다. 경험치는 사용되지 않았습니다. 다시 실행해 주세요.',
   INVALID_RANDOM: '추첨을 완료하지 못했습니다. 다시 시도해 주세요.',
-  INVALID_GAME_ROUND: '해당 슬롯 결과의 확률·보상 정보를 찾을 수 없습니다.',
+  INVALID_GAME_ROUND: '해당 게임 결과의 확률 정보를 찾을 수 없습니다.',
   INVALID_GAME_RECORDS:
     '도박전적을 집계하지 못했습니다. 관리자에게 알려 주세요.',
   INVALID_RAFFLE:

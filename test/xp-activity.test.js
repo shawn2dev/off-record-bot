@@ -12,7 +12,12 @@ import {
 } from '../src/xp.js';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
-import { defaultXpSettings, XP_OWNER_ID } from '../src/xp-settings.js';
+import {
+  defaultXpSettings,
+  validateXpSettings,
+  XP_OWNER_ID,
+} from '../src/xp-settings.js';
+import { XpTracker } from '../src/xp-tracker.js';
 import { shopReply } from '../src/xp-economy-ui.js';
 import { XP_KO } from '../src/xp-locale-ko.js';
 
@@ -46,6 +51,7 @@ describe('Configurable activity XP and quadratic level rules', () => {
         messageXp: 4,
         messageCooldownMs: 1000,
         voiceXp: 20,
+        voiceMuteReductionPercent: 50,
         levelFormula: DEFAULT_LEVEL_FORMULA,
         excludedRoleIds: [],
       },
@@ -74,6 +80,175 @@ describe('Configurable activity XP and quadratic level rules', () => {
     expect(store.message(guildId, userId, 'disabled', 3000)).to.equal(0);
     expect(store.message(guildId, userId, 'disabled-again', 3000)).to.equal(0);
     expect(store.profile(guildId, userId)).to.include({ xp: 24, messages: 6 });
+  });
+
+  it('exposes the default reduction on legacy settings without rewriting their row or version', () => {
+    save(store, { voiceXp: 40 });
+    const legacy = store.settings(guildId, 'activity').value;
+    delete legacy.voiceMuteReductionPercent;
+    const raw = JSON.stringify(legacy);
+    store.database
+      .prepare(
+        "UPDATE xp_settings SET value_json = ? WHERE guild_id = ? AND section = 'activity'",
+      )
+      .run(raw, guildId);
+    expect(store.settings(guildId, 'activity')).to.deep.equal({
+      version: 1,
+      value: { ...legacy, voiceMuteReductionPercent: 50 },
+    });
+    expect(
+      store.database
+        .prepare(
+          "SELECT value_json FROM xp_settings WHERE guild_id = ? AND section = 'activity'",
+        )
+        .get(guildId).value_json,
+    ).to.equal(raw);
+    expect(validateXpSettings('activity', { voiceXp: 60 }, legacy)).to.include({
+      voiceMuteReductionPercent: 50,
+    });
+  });
+
+  it('applies integer reductions precisely over multiple intervals without changing normal or ineligible voice rewards', () => {
+    for (const reduction of [0, 25, 33, 50, 67, 100]) {
+      const guild = `reduction-${reduction}`;
+      store.updateSettings(
+        guild,
+        'activity',
+        {
+          voiceMuteReductionPercent: reduction,
+        },
+        0,
+        actor,
+        0,
+      );
+      store.voice(guild, 'muted', 'voice', 0.5, 0);
+      store.voice(guild, 'normal', 'voice', 1, 0);
+      store.voice(guild, 'ineligible', 'voice', 0, 0);
+      store.checkpoint(900000);
+      expect(store.member(guild, 'muted').xp_milli).to.equal(
+        (60000 * (100 - reduction)) / 100,
+      );
+      expect(store.member(guild, 'normal').xp_milli).to.equal(60000);
+      expect(store.member(guild, 'ineligible').xp_milli).to.equal(0);
+      expect(store.session(guild, 'muted').multiplier).to.equal(0.5);
+    }
+  });
+
+  it('weights saved reduction changes prospectively and preserves muted identity through zero and full reductions', () => {
+    save(store, { voiceMuteReductionPercent: 0 });
+    store.voice(guildId, userId, 'voice', 0.5, 0);
+    save(store, { voiceMuteReductionPercent: 100 }, 1, 120000);
+    expect(store.session(guildId, userId)).to.include({
+      elapsedMs: 120000,
+      weightedMs: 120000,
+      multiplier: 0.5,
+    });
+    save(store, { voiceMuteReductionPercent: 25 }, 2, 240000);
+    expect(store.session(guildId, userId)).to.include({
+      elapsedMs: 240000,
+      weightedMs: 120000,
+      multiplier: 0.5,
+    });
+    store.checkpoint(300000);
+    expect(store.member(guildId, userId).xp_milli).to.equal(11000);
+    store.checkpoint(600000);
+    expect(store.member(guildId, userId).xp_milli).to.equal(26000);
+    save(store, { voiceMuteReductionPercent: 0 }, 3, 600000);
+    store.checkpoint(900000);
+    expect(store.member(guildId, userId).xp_milli).to.equal(46000);
+  });
+
+  it('settles mature intervals at the previous reduction and tracks real mute transitions at the configured reduction', () => {
+    store.voice(guildId, userId, 'voice', 0.5, 0);
+    save(store, { voiceMuteReductionPercent: 25 }, 0, 300000);
+    expect(store.member(guildId, userId).xp_milli).to.equal(10000);
+    store.checkpoint(600000);
+    expect(store.member(guildId, userId).xp_milli).to.equal(25000);
+    save(store, { voiceMuteReductionPercent: 75 }, 1, 600000);
+    store.voice(guildId, userId, 'voice', 1, 600000);
+    store.voice(guildId, userId, 'voice', 0.5, 720000);
+    store.checkpoint(900000);
+    expect(store.member(guildId, userId).xp_milli).to.equal(36000);
+  });
+
+  it('retains the existing self-flag scope and minimum occupancy in gateway tracking', () => {
+    save(store, { voiceMuteReductionPercent: 25 });
+    const guild = {
+      id: guildId,
+      afkChannelId: null,
+      voiceStates: { cache: new Map() },
+    };
+    const first = {
+      id: userId,
+      guild,
+      channelId: 'voice',
+      member: { user: { bot: false } },
+      selfMute: true,
+      selfDeaf: true,
+    };
+    const second = {
+      id: XP_OWNER_ID,
+      guild,
+      channelId: 'voice',
+      member: { user: { bot: false } },
+      serverMute: true,
+      serverDeaf: true,
+    };
+    guild.voiceStates.cache.set(userId, first);
+    guild.voiceStates.cache.set(XP_OWNER_ID, second);
+    const tracker = new XpTracker(store, guildId);
+    tracker.start(guild, [userId, XP_OWNER_ID], 0);
+    tracker.checkpoint(300000);
+    expect(store.member(guildId, userId).xp_milli).to.equal(15000);
+    expect(store.member(guildId, XP_OWNER_ID).xp_milli).to.equal(20000);
+    guild.voiceStates.cache.delete(XP_OWNER_ID);
+    tracker.voice(second, { ...second, channelId: null }, 300000);
+    tracker.checkpoint(600000);
+    expect(store.member(guildId, userId).xp_milli).to.equal(15000);
+  });
+
+  it('never bypasses excluded roles even when self-mute reduction is disabled', () => {
+    store.observeMemberRoles(guildId, userId, [roleId], 0);
+    save(store, { excludedRoleIds: [roleId], voiceMuteReductionPercent: 0 });
+    store.voice(guildId, userId, 'voice', 0.5, 0);
+    store.checkpoint(300000);
+    expect(store.member(guildId, userId).xp_milli).to.equal(0);
+  });
+
+  it('rolls back payouts and session progress if saving the new reduction fails', () => {
+    store.voice(guildId, userId, 'voice', 0.5, 0);
+    store.database.exec(
+      "CREATE TRIGGER reject_reduction BEFORE INSERT ON xp_audit WHEN NEW.action = 'settings' BEGIN SELECT RAISE(ABORT, 'settings audit failed'); END;",
+    );
+    expect(() =>
+      save(store, { voiceMuteReductionPercent: 25 }, 0, 300000),
+    ).to.throw('settings audit failed');
+    expect(store.settings(guildId, 'activity').version).to.equal(0);
+    expect(store.member(guildId, userId).xp_milli).to.equal(0);
+    expect(store.session(guildId, userId).updatedAt).to.equal(0);
+    store.checkpoint(300000);
+    expect(store.member(guildId, userId).xp_milli).to.equal(10000);
+  });
+
+  it('rejects corrupt persisted reductions without silently changing voice rewards or progress', () => {
+    save(store, { voiceXp: 20 });
+    const activity = store.settings(guildId, 'activity').value;
+    store.voice(guildId, userId, 'voice', 0.5, 0);
+    const write = store.database.prepare(
+      "UPDATE xp_settings SET value_json = ? WHERE guild_id = ? AND section = 'activity'",
+    );
+    for (const reduction of [null, '50', -1, 101, 12.5]) {
+      write.run(
+        JSON.stringify({ ...activity, voiceMuteReductionPercent: reduction }),
+        guildId,
+      );
+      expect(() => store.checkpoint(300000)).to.throw('INVALID_SETTINGS');
+      expect(store.member(guildId, userId).xp_milli).to.equal(0);
+      expect(store.session(guildId, userId).updatedAt).to.equal(0);
+    }
+    write.run(JSON.stringify(activity), guildId);
+    store.checkpoint(300000);
+    expect(store.member(guildId, userId).xp_milli).to.equal(10000);
   });
 
   it('uses configured voice rewards for full and partially weighted five-minute intervals, including zero rewards', () => {
@@ -151,6 +326,9 @@ describe('Configurable activity XP and quadratic level rules', () => {
       { messageXp: -1 },
       { messageXp: 1.5 },
       { voiceXp: 1000001 },
+      ...[-1, 101, 12.5, null, '50', Number.NaN].map(
+        (voiceMuteReductionPercent) => ({ voiceMuteReductionPercent }),
+      ),
       { messageCooldownMs: 1.5 },
       { messageCooldownMs: 86400001 },
       { levelFormula: '(level) => level * 10' },

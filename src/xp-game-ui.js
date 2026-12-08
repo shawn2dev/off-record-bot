@@ -8,8 +8,10 @@ import {
 import {
   GAME_ANIMATION_FRAME_COUNT,
   SLOT_SYMBOLS,
+  gameItems,
   legacySlotReels,
   slotOdds,
+  validateGameSettings,
   validateWheelAnimationFrames,
 } from './xp-games.js';
 import { XP_KO } from './xp-locale-ko.js';
@@ -92,7 +94,14 @@ export function gameReply(
             result.amountXp,
             spinning ? XP_KO.gameSpinning : `×${result.multiplierMilli / 1000}`,
           )
-        : `🎡 ${XP_KO.games.wheel.command} | ${spinning ? XP_KO.gameSpinning : won ? `×${result.multiplierMilli / 1000} ${XP_KO.gameWon}` : XP_KO.gameLost}`,
+        : XP_KO.wheelTitle(
+            result.amountXp,
+            spinning
+              ? XP_KO.gameSpinning
+              : won
+                ? `×${result.multiplierMilli / 1000} ${XP_KO.gameWon}`
+                : XP_KO.gameLost,
+          ),
     );
   if (result.game === 'slots') {
     const reels = slotReels(result);
@@ -171,19 +180,24 @@ export function gameReply(
     content: '',
     embeds: [embed.toJSON()],
     files,
-    components:
-      !spinning && result.game === 'slots'
-        ? [
-            new ActionRowBuilder()
-              .addComponents(
-                new ButtonBuilder()
-                  .setCustomId(`xe:slot-table:${result.id}`)
-                  .setLabel(XP_KO.slotOddsButton)
-                  .setStyle(ButtonStyle.Secondary),
-              )
-              .toJSON(),
-          ]
-        : [],
+    components: !spinning
+      ? [
+          new ActionRowBuilder()
+            .addComponents(
+              new ButtonBuilder()
+                .setCustomId(
+                  `xe:${result.game === 'slots' ? 'slot' : 'wheel'}-table:${result.id}`,
+                )
+                .setLabel(
+                  result.game === 'slots'
+                    ? XP_KO.slotOddsButton
+                    : XP_KO.wheelOddsButton,
+                )
+                .setStyle(ButtonStyle.Secondary),
+            )
+            .toJSON(),
+        ]
+      : [],
     attachments: [],
     allowedMentions: { parse: [] },
   };
@@ -228,6 +242,36 @@ export function slotOddsReply({ id, settingsVersion, amountXp, config }) {
     content: '',
     embeds: [embed.toJSON()],
     files: [{ name, attachment: slotOddsImage(XP_KO.slotTableHeaders, rows) }],
+    attachments: [],
+    components: [],
+    allowedMentions: { parse: [] },
+  };
+}
+
+export function wheelOddsReply({ config }) {
+  const current = validateGameSettings('wheel', structuredClone(config));
+  const items = gameItems('wheel', current);
+  const total = items.reduce((sum, item) => sum + item.weight, 0);
+  const percent = new Intl.NumberFormat('ko-KR', {
+    style: 'percent',
+    maximumFractionDigits: 4,
+  });
+  const embed = new EmbedBuilder()
+    .setColor(0x24805a)
+    .setTitle(XP_KO.wheelOddsTitle)
+    .setDescription(
+      items
+        .map(
+          (item) =>
+            `${item.emoji} ${escapeMarkdown(item.name)} · ${percent.format(item.weight / total)}`,
+        )
+        .join('\n'),
+    )
+    .setFooter({ text: XP_KO.wheelOddsCurrentSettings });
+  return {
+    content: '',
+    embeds: [embed.toJSON()],
+    files: [],
     attachments: [],
     components: [],
     allowedMentions: { parse: [] },

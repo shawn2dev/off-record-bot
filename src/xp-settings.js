@@ -49,6 +49,7 @@ const defaults = {
     messageXp: XP_SETTINGS.messageXp,
     messageCooldownMs: XP_SETTINGS.messageCooldownMs,
     voiceXp: XP_SETTINGS.voiceXp,
+    voiceMuteReductionPercent: (1 - XP_SETTINGS.mutedMultiplier) * 100,
     levelFormula: DEFAULT_LEVEL_FORMULA,
     excludedRoleIds: [],
   },
@@ -110,6 +111,8 @@ export function validateXpSettings(section, patch, current) {
     throw new XpError('INVALID_SETTINGS');
   if (section === 'activity') {
     if (!Object.hasOwn(value, 'excludedRoleIds')) value.excludedRoleIds = [];
+    if (!Object.hasOwn(value, 'voiceMuteReductionPercent'))
+      value.voiceMuteReductionPercent = baseline.voiceMuteReductionPercent;
     if (
       !Number.isSafeInteger(value.messageXp) ||
       value.messageXp < 0 ||
@@ -117,6 +120,9 @@ export function validateXpSettings(section, patch, current) {
       !Number.isSafeInteger(value.voiceXp) ||
       value.voiceXp < 0 ||
       value.voiceXp > 1000000 ||
+      !Number.isSafeInteger(value.voiceMuteReductionPercent) ||
+      value.voiceMuteReductionPercent < 0 ||
+      value.voiceMuteReductionPercent > 100 ||
       !Number.isSafeInteger(value.messageCooldownMs) ||
       value.messageCooldownMs < 0 ||
       value.messageCooldownMs > 86400000 ||

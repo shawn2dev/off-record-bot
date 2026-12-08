@@ -255,6 +255,7 @@ describe('Persistent owner-controlled bot pause', () => {
     await toggle(true);
     assert.ok(await economy.execute('shop.list', ALICE));
     assert.ok(await economy.execute('game.records', ALICE));
+    assert.ok(await economy.execute('game.records', ALICE, { userId: BOB }));
     assert.ok(store.profile(GUILD, ALICE));
     assert.ok(store.leaderboard(GUILD).length > 0);
     await economy.execute('settings.update', OWNER, {

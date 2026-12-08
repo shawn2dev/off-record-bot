@@ -1109,6 +1109,7 @@ describe('Authenticated HTTP API', () => {
     const path = '/api/settings/activity';
     const patch = {
       voiceXp: 50,
+      voiceMuteReductionPercent: 25,
       messageXp: 8,
       messageCooldownMs: 1250,
       levelFormula: { quadratic: 200 },
@@ -1143,6 +1144,7 @@ describe('Authenticated HTTP API', () => {
     expect(permitted.status, JSON.stringify(permittedBody)).to.equal(200);
     expect(permittedBody.sections.activity.value).to.include({
       voiceXp: 20,
+      voiceMuteReductionPercent: 50,
       messageXp: 4,
       messageCooldownMs: 1000,
     });
@@ -1153,6 +1155,7 @@ describe('Authenticated HTTP API', () => {
     expect(response.status).to.equal(200);
     const saved = await response.json();
     expect(saved.version).to.equal(1);
+    expect(saved.value.voiceMuteReductionPercent).to.equal(25);
     expect(saved.value.levelFormula).to.deep.equal({
       quadratic: 200,
       linear: 0,

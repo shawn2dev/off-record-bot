@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { describe, it } from 'mocha';
+import { escapeMarkdown } from 'discord.js';
 import { PNG } from 'pngjs';
 import {
   basicOutcomes,
@@ -10,11 +11,12 @@ import {
   gameAnimationFrames,
   gameReply,
   slotOddsReply,
+  wheelOddsReply,
 } from '../src/xp-game-ui.js';
 import { XP_KO } from '../src/xp-locale-ko.js';
 import { slotOddsImage } from '../src/xp-slot-image.js';
 
-describe('Compact game results and current slot probability tables', () => {
+describe('Compact game results and current probability tables', () => {
   const reply = (config = defaultGameSettings('slots'), amountXp = 1000) =>
     slotOddsReply({ id: 42, settingsVersion: 7, amountXp, config });
   const table = (config, amountXp) => reply(config, amountXp).embeds[0];
@@ -192,7 +194,7 @@ describe('Compact game results and current slot probability tables', () => {
     expect(() => table(invalid)).to.throw('INVALID_SETTINGS');
   });
 
-  it('keeps only net and balance XP fields in slots/wheel, adds a table button only to settled slots and preserves the result image', () => {
+  it('keeps compact XP fields, adds the matching table button only to settled games and preserves the slot image', () => {
     for (const game of ['slots', 'wheel']) {
       const result = {
         game,
@@ -220,7 +222,14 @@ describe('Compact game results and current slot probability tables', () => {
       expect(names).not.to.include(XP_KO.gameBetLabel);
       expect(names).not.to.include(XP_KO.gamePayoutLabel);
       expect(field(reply.embeds[0], XP_KO.gameNetLabel)).to.equal('-500 xp');
-      expect(reply.components).to.have.length(game === 'slots' ? 1 : 0);
+      expect(reply.components).to.have.length(1);
+      expect(reply.components[0].components[0]).to.include({
+        custom_id: `xe:${game === 'slots' ? 'slot' : 'wheel'}-table:42`,
+        label: game === 'slots' ? XP_KO.slotOddsButton : XP_KO.wheelOddsButton,
+      });
+      expect(gameReply(result, { interrupted: true }).components).to.deep.equal(
+        reply.components,
+      );
       if (game === 'slots')
         expect(reply.embeds[0].title).to.equal('🎰 슬롯 | 1000xp | ×0.5');
       if (game === 'slots')
@@ -259,5 +268,86 @@ describe('Compact game results and current slot probability tables', () => {
       expect(gameReply(result).embeds[0].title).to.equal(expected);
       expect(XP_KO.gameCompactResult(result).split('\n')[0]).to.equal(expected);
     }
+  });
+
+  it('lists only current wheel item names and probabilities, retaining rare items without changing settings', () => {
+    const config = defaultGameSettings('wheel');
+    config.outcomes.forEach((item, index) => {
+      item.name = ['꽝', '2배', '4배', '잭팟'][index];
+      item.emoji = ['💀', '⭐', '🔥', '🎊'][index];
+      item.weight = [7500, 2000, 499, 1][index];
+    });
+    const before = structuredClone(config);
+    const result = wheelOddsReply({ config });
+    expect(result.embeds[0].title).to.equal('돌림판 확률표');
+    expect(result.embeds[0].description).to.equal(
+      '💀 꽝 · 75%\n⭐ 2배 · 20%\n🔥 4배 · 4.99%\n🎊 잭팟 · 0.01%',
+    );
+    expect(result.embeds[0].footer.text).to.equal('현재 설정 기준');
+    expect(result.embeds[0]).not.to.have.property('image');
+    expect(result.embeds[0]).not.to.have.property('fields');
+    expect(result.allowedMentions).to.deep.equal({ parse: [] });
+    for (const key of ['files', 'attachments', 'components'])
+      expect(result[key]).to.deep.equal([]);
+    expect(config).to.deep.equal(before);
+  });
+
+  it('includes disabled wheel items at zero percent and supports all 25 escaped item names', () => {
+    const config = defaultGameSettings('wheel');
+    config.outcomes.forEach((item, index) => {
+      item.weight = index === 0 ? 10000 : 0;
+    });
+    const description = wheelOddsReply({ config }).embeds[0].description;
+    expect(description.split('\n')[0]).to.equal('💀 꽝 · 100%');
+    expect(description.split('\n').slice(1)).to.have.length(3);
+    expect(
+      description
+        .split('\n')
+        .slice(1)
+        .every((line) => line.endsWith(' · 0%')),
+    ).to.equal(true);
+    config.outcomes = Array.from({ length: 25 }, (_, index) => ({
+      id: `item_${index}`,
+      name: '*'.repeat(32),
+      emoji: '⭐',
+      weight: 400,
+      multiplierMilli: 0,
+    }));
+    const full = wheelOddsReply({ config }).embeds[0].description;
+    expect(full.split('\n')).to.have.length(25);
+    expect(full.split('\n')[0]).to.equal(
+      `⭐ ${escapeMarkdown('*'.repeat(32))} · 4%`,
+    );
+    expect(full.length).to.be.lessThan(4096);
+  });
+
+  it('normalizes legacy relative wheel weights without hiding a positive rare-item probability', () => {
+    const config = {
+      ...defaultGameSettings('wheel'),
+      mode: 'advanced',
+      outcomes: [
+        { id: 'blank', weight: 1, multiplierMilli: 0 },
+        { id: 'one', weight: 999999, multiplierMilli: 0 },
+      ],
+    };
+    const before = structuredClone(config);
+    const lines = wheelOddsReply({ config }).embeds[0].description.split('\n');
+    expect(lines[0]).to.equal('💀 꽝 · 0.0001%');
+    expect(lines[1]).to.match(/ · 99\.9999%$/);
+    expect(config).to.deep.equal(before);
+  });
+
+  it('rejects invalid wheel probabilities instead of displaying a misleading table', () => {
+    expect(() => wheelOddsReply({ config: null })).to.throw('INVALID_SETTINGS');
+    for (const weight of [-1, Number.NaN, Number.POSITIVE_INFINITY, 0.5]) {
+      const config = defaultGameSettings('wheel');
+      config.outcomes[0].weight = weight;
+      expect(() => wheelOddsReply({ config })).to.throw('INVALID_SETTINGS');
+    }
+    const config = defaultGameSettings('wheel');
+    config.outcomes.forEach((item) => {
+      item.weight = 0;
+    });
+    expect(() => wheelOddsReply({ config })).to.throw('INVALID_SETTINGS');
   });
 });

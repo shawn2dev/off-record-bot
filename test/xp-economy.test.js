@@ -3980,6 +3980,185 @@ describe('XP economy transactions and durable recovery', () => {
     ).to.equal(1);
   });
 
+  it('opens current wheel probabilities publicly for any member on every click, including while paused, without attachments or XP changes', async () => {
+    await credit(alice);
+    const round = await economy.execute('game.play', alice, {
+      game: 'wheel',
+      amount: 10,
+      key: 'wheel-probabilities',
+    });
+    const settings = store.settings(guildId, 'games');
+    const wheel = settings.value.wheel;
+    wheel.enabled = false;
+    wheel.outcomes[0].name = '현재 꽝';
+    wheel.outcomes.forEach((item, index) => {
+      item.weight = [7000, 2000, 900, 100][index];
+    });
+    await economy.execute('settings.update', owner, {
+      section: 'games',
+      version: settings.version,
+      patch: { wheel },
+    });
+    await economy.botControl.change(owner, { paused: true, version: 0 });
+    economy.rng = economy.visualRng = () => {
+      throw new Error('Viewing odds must not draw another game.');
+    };
+    const snapshot = () =>
+      JSON.stringify(
+        [
+          'xp_members',
+          'xp_game_rounds',
+          'xp_requests',
+          'xp_ledger',
+          'xp_audit',
+          'xp_jobs',
+          'xp_settings',
+        ].map((name) => store.database.prepare(`SELECT * FROM ${name}`).all()),
+      );
+    const before = snapshot();
+    const interaction = shopInteraction({
+      customId: `xe:wheel-table:${round.id}`,
+      userId: bob,
+      message: { id: '987654321098765432' },
+    });
+    interaction.appPermissions = new PermissionsBitField([
+      PermissionFlagsBits.EmbedLinks,
+    ]);
+    await handleXpInteraction(
+      interaction,
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(interaction.responses.deferred).to.deep.equal([undefined]);
+    expect(interaction.responses.updated).to.equal(0);
+    expect(interaction.responses.edited).to.have.length(1);
+    const reply = interaction.responses.edited[0];
+    expect(reply.embeds[0].title).to.equal('돌림판 확률표');
+    expect(reply.embeds[0].description).to.match(/^💀 현재 꽝 · 70%\n/);
+    expect(reply.files).to.deep.equal([]);
+    expect(reply.allowedMentions).to.deep.equal({ parse: [] });
+    const applied = await economy.execute('game.odds', bob, {
+      id: round.id,
+      game: 'wheel',
+    });
+    expect(applied.config).to.deep.equal(
+      store.settings(guildId, 'games').value.wheel,
+    );
+    expect(applied.settingsVersion).to.equal(settings.version + 1);
+    expect(snapshot()).to.equal(before);
+    const oldReply = JSON.stringify(reply);
+    const latest = store.settings(guildId, 'games');
+    latest.value.wheel.outcomes.forEach((item, index) => {
+      item.weight = [9000, 500, 400, 100][index];
+    });
+    await economy.execute('settings.update', owner, {
+      section: 'games',
+      version: latest.version,
+      patch: { wheel: latest.value.wheel },
+    });
+    const beforeNext = snapshot();
+    await handleXpInteraction(
+      interaction,
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(interaction.responses.edited.at(-1).embeds[0].description).to.match(
+      /^💀 현재 꽝 · 90%\n/,
+    );
+    expect(JSON.stringify(reply)).to.equal(oldReply);
+    expect(snapshot()).to.equal(beforeNext);
+    expect(economy.activeGames.size).to.equal(0);
+  });
+
+  it('reports missing wheel table embed permissions without changing XP or charging another wager', async () => {
+    await credit(alice);
+    const round = await economy.execute('game.play', alice, {
+      game: 'wheel',
+      amount: 10,
+      key: 'wheel-table-permissions',
+    });
+    const before = store.profile(guildId, alice).xp;
+    const interaction = shopInteraction({
+      customId: `xe:wheel-table:${round.id}`,
+    });
+    interaction.appPermissions = new PermissionsBitField();
+    await handleXpInteraction(
+      interaction,
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(interaction.responses.edited.at(-1).content).to.equal(
+      XP_KO.errors.GAME_TABLE_EMBED_PERMISSION,
+    );
+    expect(store.profile(guildId, alice).xp).to.equal(before);
+    expect(
+      store.database.prepare('SELECT count(*) n FROM xp_game_rounds').get().n,
+    ).to.equal(1);
+  });
+
+  it('rejects malformed, other-game and other-guild wheel table references and inactive viewers', async () => {
+    await credit(alice);
+    const slot = await economy.execute('game.play', alice, {
+      game: 'slots',
+      amount: 10,
+      key: 'wheel-table-not-slot',
+    });
+    for (const customId of [
+      'xe:wheel-table:0',
+      'xe:wheel-table:abc',
+      'xe:wheel-table:9007199254740992',
+      `xe:wheel-table:${slot.id}`,
+      'xe:wheel-table:99999',
+    ]) {
+      const interaction = shopInteraction({ customId });
+      await handleXpInteraction(
+        interaction,
+        store,
+        { guildId, active: true },
+        () => false,
+        economy,
+      );
+      expect(interaction.responses.edited.at(-1).content).to.equal(
+        XP_KO.errors.INVALID_GAME_ROUND,
+      );
+    }
+    const wheel = await economy.execute('game.play', alice, {
+      game: 'wheel',
+      amount: 10,
+      key: 'wheel-table-invalid',
+    });
+    for (const input of [
+      { id: wheel.id, game: null },
+      { id: wheel.id, game: 'dice' },
+      { id: wheel.id, game: 'wheel', amount: 1 },
+    ])
+      await rejects(
+        economy.execute('game.odds', bob, input),
+        'INVALID_GAME_ROUND',
+      );
+    store.database
+      .prepare('UPDATE xp_game_rounds SET guild_id = ? WHERE id = ?')
+      .run('different-guild', wheel.id);
+    await rejects(
+      economy.execute('game.odds', bob, { id: wheel.id, game: 'wheel' }),
+      'INVALID_GAME_ROUND',
+    );
+    members.delete(bob);
+    await rejects(
+      economy.execute('game.odds', bob, { id: wheel.id, game: 'wheel' }),
+      'INVALID_MEMBER',
+    );
+    expect(
+      store.database.prepare('SELECT count(*) n FROM xp_game_rounds').get().n,
+    ).to.equal(2);
+  });
+
   it('rejects malformed, missing, other-guild and non-slot table IDs and inactive viewers without modifying settlements', async () => {
     await credit(alice);
     const wheel = await economy.execute('game.play', alice, {
@@ -4600,6 +4779,9 @@ describe('XP economy transactions and durable recovery', () => {
       economy,
     );
     expect(attempts).to.equal(2);
+    expect(interaction.responses.edited[0].embeds[0].title).to.equal(
+      '🎡 돌림판 | 10xp | 꽝',
+    );
     expect(interaction.responses.edited[0].embeds[0].footer.text).to.equal(
       XP_KO.gameAnimationInterrupted,
     );
@@ -4640,6 +4822,9 @@ describe('XP economy transactions and durable recovery', () => {
       economy,
     );
     expect(attempts).to.equal(3);
+    expect(interaction.responses.edited[0].content).to.include(
+      '🎡 돌림판 | 10xp | 결과: 직접 설정한 꽝',
+    );
     expect(interaction.responses.edited[0].content).to.include(
       '직접 설정한 꽝',
     );

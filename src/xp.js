@@ -132,7 +132,9 @@ export function advanceVoice(
     weightedMs = 0;
   }
   const completeIntervals = Math.floor(duration / XP_SETTINGS.voiceIntervalMs);
-  xpMilli += completeIntervals * voiceXp * 1000 * session.multiplier;
+  xpMilli += Math.round(
+    completeIntervals * voiceXp * 1000 * session.multiplier,
+  );
   const remainder = duration % XP_SETTINGS.voiceIntervalMs;
   elapsedMs += remainder;
   weightedMs += remainder * session.multiplier;

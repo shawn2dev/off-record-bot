@@ -132,7 +132,7 @@ is in `deploy/xp`.
 | Message | 4 by default, with a 1-second per-user award cooldown |
 | Voice | 20 by default per completed 5-minute interval |
 | Attendance | 500 by default, once per Korean calendar day (UTC+9) |
-| Self mute or self deafen | 50% voice XP, applied once |
+| Self mute or self deafen | Configurable reduction, 50% by default, applied once |
 | Server mute or server deafen | No reduction |
 
 Cumulative default level threshold: `max(0, floor(((10 * level)^2 - 5) / 3 + 1))`.
@@ -153,15 +153,25 @@ it is settled; voice duration is split at Korean midnight.
 
 The dashboard's **서버 운영 → 활동 경험치** page uses versioned
 `GET/PUT /api/settings/activity` settings:
-`messageXp`, `voiceXp`, `messageCooldownMs`, `excludedRoleIds`, and
+`messageXp`, `voiceXp`, `voiceMuteReductionPercent`, `messageCooldownMs`, `excludedRoleIds`, and
 `levelFormula: { quadratic: 100, linear: 0, constant: -2, divisor: 3 }`.
 Rewards are integers from 0 to 1,000,000; zero disables the reward but not
 activity statistics. The message cooldown is 0-86,400,000 milliseconds,
 edited in seconds with 0.001-second precision. The voice interval stays fixed
-at five minutes, with existing eligibility and mute weighting unchanged.
+at five minutes, with existing eligibility unchanged.
 Before a voice reward update, mature intervals are settled at the previous
 rate; pending partial intervals retain their time and use the new rate at
 their next payout.
+
+`voiceMuteReductionPercent` defaults to 50 and accepts integers from 0 to 100.
+Zero removes the self-mute reduction; 100 disables voice XP for self-muted or
+self-deafened time. Server mute/deafen remains unaffected, and combined self
+flags apply the reduction only once. Saving settles elapsed time with the old
+reduction before applying the new reduction to future time, without losing
+partial intervals. Session multipliers retain their baseline state weights
+(0, 0.5 or 1), including at 0%/100%, so rate changes cannot confuse muted
+members with unmuted or ineligible members. Existing settings expose the
+default without rewriting rows or changing the database schema.
 
 `excludedRoleIds` defaults to an empty list and accepts up to 100 distinct
 Discord role IDs. Holding any selected role blocks message/voice XP and
@@ -536,7 +546,14 @@ with horizontal text dividers between them. Both displays show exact total and
 per-game play counts from the existing lifetime `roundCount` aggregate, including
 zero for unused games.
 
-The `/도박전적` command shows the current member's **lifetime** game records:
+The `/도박전적` command shows the current member's **lifetime** game records by
+default. Its optional `대상` member selector lets any current member view another
+current human member's records in the same guild. The public embed identifies
+the selected member without pinging them. Omitting the option preserves the
+existing self view. Re-register guild commands after deployment to expose the
+new option; invalid, bot, departed or stale targets are rejected without
+falling back to the caller or server totals. Reads do not change balances,
+game history or receipts. Record presentation remains unchanged:
 all-game totals first, then slots, wheel, odd/even and dice separately. Each
 section shows play count, total wagered XP, net profit and profit rate. Net profit is gross
 payout minus wagered XP; profit rate is `net profit / wagered XP * 100`, or 0%
@@ -585,6 +602,10 @@ The text-only recovery path follows the same compact XP layout.
 Settled slot titles use `🎰 슬롯 | 1000xp | ×0.96`: the actual bet and result
 multiplier, without match counts, partial-return or jackpot labels. Animation
 titles show the bet and spinning status without exposing the result early.
+Wheel titles likewise include the settled round's actual bet:
+`🎡 돌림판 | 1000xp | 돌리는 중…`, followed by the existing win multiplier
+or loss status after settlement. Interrupted embeds and text-only recovery
+also retain that bet; recovery keeps the settled item's custom name.
 
 Settled slot results include a persistent **확률·보상표** button. Any current
 server member may open it as a **new public message**, without editing the result,
@@ -597,7 +618,16 @@ to at most two decimal places; the default **5.91%** zero-payout probability is
 shown separately above the table. Disabled rewards or positive rewards rounded
 down to zero also count toward zero-payout probability at that round's bet.
 Detailed match probabilities, RTP, explanations and snapshot footers are omitted.
-Animation frames and wheel results have no table button. Financial settlements
+Wheel results have a **확률표** button that opens a new public text embed with
+each current item's emoji, name and appearance probability. It reads current
+dashboard settings on every click, including from older results, rather than
+the original round's snapshot. Probabilities use item weight divided by total
+weight, with up to four decimal places so rare legacy items do not display as
+zero. Zero-weight items remain listed at 0%. The table has no payouts or RTP
+breakdown, requires Embed Links but not Attach Files, and does not change XP.
+Any current server member may view it, including while games or the bot are
+paused. Existing results are not retroactively given a button.
+Animation frames have no table button. Financial settlements
 and historical round snapshots remain unchanged.
 The table reuses bundled slot symbols and a small raster glyph atlas generated
 from Noto Sans KR (SIL OFL 1.1, license included in `src/xp-slot-table-art.js`).

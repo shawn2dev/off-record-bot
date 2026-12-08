@@ -13,7 +13,7 @@ import { XP_KO } from './xp-locale-ko.js';
 import { XpError } from './xp-errors.js';
 import { levelProgress } from './xp.js';
 import { XP_GAMES, XP_PVP_GAMES } from './xp-games.js';
-import { gameReply, slotOddsReply } from './xp-game-ui.js';
+import { gameReply, slotOddsReply, wheelOddsReply } from './xp-game-ui.js';
 import { pvpSelectionReply } from './xp-pvp-ui.js';
 import { readXpDashboardUrl } from './xp-api-config.js';
 
@@ -73,6 +73,11 @@ export function economyCommands() {
   const gameRecords = command(
     XP_KO.gameRecordsCommand,
     XP_KO.gameRecordsDescription,
+  ).addUserOption((option) =>
+    option
+      .setName(XP_KO.memberOption)
+      .setDescription(XP_KO.gameRecordsMemberDescription)
+      .setRequired(false),
   );
   const gift = command(XP_KO.giftCommand, XP_KO.giftDescription)
     .addUserOption(targetOption)
@@ -402,10 +407,14 @@ export async function economyReply(
     );
   }
   if (interaction.commandName === XP_KO.gameRecordsCommand) {
-    const records = await economy.execute('game.records', userId);
+    const target =
+      interaction.options.getUser(XP_KO.memberOption) ?? interaction.user;
+    const records = await economy.execute('game.records', userId, {
+      userId: target.id,
+    });
     const embed = new EmbedBuilder()
       .setTitle(XP_KO.gameRecordsCommand)
-      .setDescription(`<@${userId}>`)
+      .setDescription(`<@${target.id}>`)
       .setColor(0x24805a)
       .addFields(
         {
@@ -432,12 +441,24 @@ export async function economyReply(
       .setFooter({ text: XP_KO.gameRecordsHelp });
     return payload('', [], [embed.toJSON()]);
   }
-  if (interaction.customId?.startsWith('xe:slot-table:')) {
-    const match = /^xe:slot-table:([1-9]\d{0,15})$/.exec(interaction.customId);
+  if (
+    interaction.customId?.startsWith('xe:slot-table:') ||
+    interaction.customId?.startsWith('xe:wheel-table:')
+  ) {
+    const match = /^xe:(slot|wheel)-table:([1-9]\d{0,15})$/.exec(
+      interaction.customId,
+    );
     if (!match) throw new XpError('INVALID_GAME_ROUND');
+    const wheel = match[1] === 'wheel';
     const result = await economy.execute('game.odds', userId, {
-      id: Number(match[1]),
+      id: Number(match[2]),
+      ...(wheel ? { game: 'wheel' } : {}),
     });
+    if (wheel) {
+      if (!interaction.appPermissions?.has(PermissionFlagsBits.EmbedLinks))
+        throw new XpError('GAME_TABLE_EMBED_PERMISSION');
+      return wheelOddsReply(result);
+    }
     if (!canUploadGameImage(interaction))
       throw new XpError('GAME_TABLE_IMAGE_PERMISSION');
     return slotOddsReply(result);

@@ -292,6 +292,9 @@ export const XP_KO = Object.freeze({
   gameSymbolsLabel: '최종 이모지',
   slotOddsButton: '확률·보상표',
   slotOddsTitle: '슬롯 확률·보상표',
+  wheelOddsButton: '확률표',
+  wheelOddsTitle: '돌림판 확률표',
+  wheelOddsCurrentSettings: '현재 설정 기준',
   gameExpectedRtpLabel: '기대수익률',
   gameExpectedRtp: (value) => {
     if (!Number.isFinite(value) || value < 0)
@@ -300,7 +303,9 @@ export const XP_KO = Object.freeze({
   },
   gameRecordsCommand: '도박전적',
   gameRecordsDescription:
-    '지금까지 참여한 모든 게임의 사용 자금·순이익·이익률을 확인합니다.',
+    '본인 또는 선택한 회원의 게임별 사용 자금·순이익·이익률을 확인합니다.',
+  gameRecordsMemberDescription:
+    '전적을 확인할 회원입니다. 선택하지 않으면 본인을 조회합니다.',
   gameRecordsTotalLabel: '전체 게임 전적',
   gameRecordsPveLabel: 'PVE',
   gameRecordsPvpLabel: 'PVP',
@@ -331,9 +336,19 @@ export const XP_KO = Object.freeze({
   slotRewardMultiplier: (value) => `${value}배`,
   slotTitle: (amount, result) =>
     `🎰 ${XP_KO.games.slots.command} | ${XP_KO.xpValue(amount).replace(' ', '')} | ${result}`,
+  wheelTitle: (amount, result) =>
+    `🎡 ${XP_KO.games.wheel.command} | ${XP_KO.xpValue(amount).replace(' ', '')} | ${result}`,
   slotBlankOddsLabel: '꽝 확률',
-  gameCompactResult: (result) =>
-    `${result.game === 'slots' ? XP_KO.slotTitle(result.amountXp, `×${result.multiplierMilli / 1000}`) : `결과: ${result.outcomeLabel ?? XP_KO.gameOutcomes[result.outcome] ?? result.outcome}`}\n경험치 변동 ${XP_KO.xpValue(result.netXp)} · 보유 경험치 ${XP_KO.xpValue(result.profile.xp)}`,
+  gameCompactResult: (result) => {
+    const outcome = `결과: ${result.outcomeLabel ?? XP_KO.gameOutcomes[result.outcome] ?? result.outcome}`;
+    const title =
+      result.game === 'slots'
+        ? XP_KO.slotTitle(result.amountXp, `×${result.multiplierMilli / 1000}`)
+        : result.game === 'wheel'
+          ? XP_KO.wheelTitle(result.amountXp, outcome)
+          : outcome;
+    return `${title}\n경험치 변동 ${XP_KO.xpValue(result.netXp)} · 보유 경험치 ${XP_KO.xpValue(result.profile.xp)}`;
+  },
   gameAnimationInterrupted:
     '연출이 중단되었지만 결과 확정과 경험치 처리는 완료되었습니다.',
   orderStates: Object.freeze({

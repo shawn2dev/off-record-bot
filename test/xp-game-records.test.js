@@ -231,12 +231,8 @@ describe('Lifetime game records', () => {
     });
   });
 
-  it('restricts personal reads to the actor and server totals to delegated admin.view, without any database mutations', async () => {
+  it('allows selecting current members while restricting server totals to delegated admin.view, without any database mutations', async () => {
     history();
-    await expectRejected(
-      economy.execute('game.records', userId, { userId: otherId }),
-      'INVALID_TRANSACTION',
-    );
     await expectRejected(economy.execute('admin.summary', userId), 'FORBIDDEN');
     store.updateSettings(
       guildId,
@@ -253,6 +249,20 @@ describe('Lifetime game records', () => {
     expect(
       (await economy.execute('admin.summary', userId)).gameRecords,
     ).to.deep.equal(store.gameRecords(guildId));
+    const selected = await economy.execute('game.records', userId, {
+      userId: otherId,
+    });
+    expect(selected).to.deep.equal(store.gameRecords(guildId, otherId));
+    expect(selected.total).to.include({
+      roundCount: 1,
+      wageredXp: 100,
+      payoutXp: 5000,
+      netXp: 4900,
+      profitRate: 4900,
+    });
+    expect(await economy.execute('game.records', userId)).to.deep.equal(
+      store.gameRecords(guildId, userId),
+    );
     await economy.execute('game.records', otherId);
     expect(
       store.database.prepare('SELECT total_changes() AS n').get().n,
@@ -260,6 +270,50 @@ describe('Lifetime game records', () => {
     members.delete(otherId);
     await expectRejected(
       economy.execute('game.records', otherId),
+      'INVALID_MEMBER',
+    );
+  });
+
+  it('rejects invalid overrides, invalid targets, bots and departed or stale members instead of falling back to self or server totals', async () => {
+    history();
+    for (const input of [
+      { guildId: '999999999999999999' },
+      { userId: otherId, guildId: '999999999999999999' },
+      { targetUserId: otherId },
+      { userId: otherId, after: 1 },
+    ])
+      await expectRejected(
+        economy.execute('game.records', userId, input),
+        'INVALID_TRANSACTION',
+      );
+    for (const target of [undefined, null, '', 'invalid', 123, {}, otherId]) {
+      if (target === otherId) members.get(otherId).bot = true;
+      await expectRejected(
+        economy.execute('game.records', userId, { userId: target }),
+        'INVALID_MEMBER',
+      );
+    }
+    members.get(otherId).bot = false;
+    members.get(otherId).joinedAt = 2;
+    await expectRejected(
+      economy.execute('game.records', userId, { userId: otherId }),
+      'STALE_MEMBER',
+    );
+    members.get(otherId).joinedAt = 1;
+    store.leave(guildId, otherId, 3000);
+    await expectRejected(
+      economy.execute('game.records', userId, { userId: otherId }),
+      'STALE_MEMBER',
+    );
+    members.delete(otherId);
+    store.activate('999999999999999999', otherId, 4000, 1);
+    await expectRejected(
+      economy.execute('game.records', userId, { userId: otherId }),
+      'INVALID_MEMBER',
+    );
+    members.delete(userId);
+    await expectRejected(
+      economy.execute('game.records', userId, { userId: XP_OWNER_ID }),
       'INVALID_MEMBER',
     );
   });
@@ -300,7 +354,13 @@ describe('Lifetime game records', () => {
       name: '도박전적',
       description: XP_KO.gameRecordsDescription,
     });
-    expect(command.options ?? []).to.deep.equal([]);
+    expect(command.options).to.have.length(1);
+    expect(command.options[0]).to.include({
+      name: '대상',
+      description: XP_KO.gameRecordsMemberDescription,
+      type: 6,
+      required: false,
+    });
     expect(isEconomyCommand('도박전적')).to.equal(true);
     expect(xpCommands().some((item) => item.name === '도박전적')).to.equal(
       true,
@@ -310,6 +370,7 @@ describe('Lifetime game records', () => {
       commandName: '도박전적',
       guildId,
       user: { id: userId },
+      options: { getUser: () => null },
       isChatInputCommand: () => true,
       isButton: () => false,
       async deferReply(options) {
@@ -328,6 +389,7 @@ describe('Lifetime game records', () => {
     );
     expect(responses).to.have.length(1);
     const reply = responses[0];
+    expect(reply.embeds[0].description).to.equal(`<@${userId}>`);
     expect(reply.allowedMentions.parse).to.deep.equal([]);
     expect(reply.embeds[0].fields.map(({ name }) => name)).to.deep.equal([
       '전체 게임 전적',
@@ -365,6 +427,7 @@ describe('Lifetime game records', () => {
     const empty = await economyReply(economy, {
       commandName: '도박전적',
       user: { id: XP_OWNER_ID },
+      options: { getUser: () => null },
     });
     expect(
       empty.embeds[0].fields.every((field) =>
@@ -376,6 +439,65 @@ describe('Lifetime game records', () => {
         field.value.includes('총 플레이 횟수: 0회'),
       ),
     ).to.equal(true);
+  });
+
+  it('dispatches selected members, explicit self and empty records through the public interaction handler without pinging anyone', async () => {
+    history();
+    const before = store.database
+      .prepare('SELECT total_changes() AS n')
+      .get().n;
+    for (const targetId of [otherId, userId, XP_OWNER_ID]) {
+      const responses = [];
+      await handleXpInteraction(
+        {
+          commandName: '도박전적',
+          guildId,
+          user: { id: userId },
+          options: {
+            getUser(name) {
+              expect(name).to.equal('대상');
+              return { id: targetId, username: '@everyone **같은 이름**' };
+            },
+          },
+          isChatInputCommand: () => true,
+          isButton: () => false,
+          async deferReply(options) {
+            expect(options).to.equal(undefined);
+          },
+          async editReply(reply) {
+            responses.push(reply);
+          },
+        },
+        store,
+        { guildId, active: true },
+        () => false,
+        economy,
+      );
+      expect(responses).to.have.length(1);
+      const reply = responses[0];
+      expect(reply.allowedMentions).to.deep.equal({
+        parse: [],
+        repliedUser: false,
+      });
+      expect(reply.embeds[0].description).to.equal(`<@${targetId}>`);
+      const records = store.gameRecords(guildId, targetId);
+      expect(reply.embeds[0].fields[0].value).to.equal(
+        `${XP_KO.gameRecordValue(records.total)}\n\n${XP_KO.gameRecordsDivider}`,
+      );
+      for (const record of records.games)
+        expect(
+          reply.embeds[0].fields
+            .slice(1)
+            .some((field) =>
+              field.value.includes(
+                `**${XP_KO.games[record.game].command}**\n${XP_KO.gameRecordValue(record)}`,
+              ),
+            ),
+        ).to.equal(true);
+    }
+    expect(
+      store.database.prepare('SELECT total_changes() AS n').get().n,
+    ).to.equal(before);
   });
 
   it('formats exact integer game counts with grouping and rejects missing, negative or fractional counts', () => {

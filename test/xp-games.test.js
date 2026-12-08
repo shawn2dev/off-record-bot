@@ -747,6 +747,42 @@ describe('Manual game probabilities and immutable visual results', () => {
     );
   });
 
+  for (const [ticket, status] of [
+    [0, '꽝'],
+    [8000, '×1.88 당첨!'],
+  ]) {
+    it(`shows the settled wager beside the wheel title in spinning, ${status} and interrupted states`, () => {
+      for (const amount of [1, 100, 333, 1000]) {
+        const drawn = drawGame(
+          'wheel',
+          defaultGameSettings('wheel'),
+          amount,
+          null,
+          () => ticket,
+        );
+        const value = {
+          ...result('wheel'),
+          ...drawn,
+          amountXp: amount,
+          payoutXp: drawn.payoutMilli / 1000,
+          netXp: drawn.payoutMilli / 1000 - amount,
+        };
+        const snapshot = structuredClone(value);
+        for (const frame of gameAnimationFrames(value)) {
+          expect(frame.embeds[0].title).to.equal(
+            `🎡 돌림판 | ${amount}xp | 돌리는 중…`,
+          );
+        }
+        for (const options of [{}, { interrupted: true }]) {
+          expect(gameReply(value, options).embeds[0].title).to.equal(
+            `🎡 돌림판 | ${amount}xp | ${status}`,
+          );
+        }
+        expect(value).to.deep.equal(snapshot);
+      }
+    });
+  }
+
   it('places integer theoretical wheel RTP before items in every animation, final and interrupted embed using snapshot weights', () => {
     const value = result('wheel');
     const before = structuredClone(value);

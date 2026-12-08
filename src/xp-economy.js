@@ -346,11 +346,18 @@ export class XpEconomy {
       case 'pvp.decide':
       case 'pvp.cancel':
         return this.pvp.execute(action, actor, input);
-      case 'game.records':
-        if (Object.keys(input).length) fail('INVALID_TRANSACTION');
-        return this.store.gameRecords(this.guildId, actor.userId);
+      case 'game.records': {
+        if (Object.keys(input).some((key) => key !== 'userId'))
+          fail('INVALID_TRANSACTION');
+        const targetId = Object.hasOwn(input, 'userId')
+          ? input.userId
+          : actor.userId;
+        if (targetId !== actor.userId)
+          await this.trusted(targetId, { cached: true });
+        return this.store.gameRecords(this.guildId, targetId);
+      }
       case 'game.odds':
-        return this.slotOdds(input);
+        return this.gameOdds(input);
       case 'shop.list':
         return this.shop(actor, input);
       case 'shop.menu':
@@ -392,24 +399,26 @@ export class XpEconomy {
     }
   }
 
-  slotOdds(input) {
+  gameOdds(input) {
+    const { game = 'slots' } = input;
     if (
       !integer(input.id, 1, Number.MAX_SAFE_INTEGER) ||
-      Object.keys(input).some((key) => key !== 'id')
+      !['slots', 'wheel'].includes(game) ||
+      Object.keys(input).some((key) => !['id', 'game'].includes(key))
     )
       fail('INVALID_GAME_ROUND');
     const round = this.db
       .prepare(
         'SELECT id, amount_xp FROM xp_game_rounds WHERE guild_id = ? AND id = ? AND game = ?',
       )
-      .get(this.guildId, input.id, 'slots');
+      .get(this.guildId, input.id, game);
     if (!round) fail('INVALID_GAME_ROUND');
     const settings = this.store.settings(this.guildId, 'games');
     return {
       id: round.id,
       amountXp: round.amount_xp,
       settingsVersion: settings.version,
-      config: settings.value.slots,
+      config: settings.value[game],
     };
   }
 
