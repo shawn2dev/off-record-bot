@@ -352,7 +352,6 @@ export async function handleXpInteraction(
     ) {
       const response = await economyReply(economy, interaction, {
         onGame: async (result, signal) => {
-          settledGame = result;
           let stage = 'render';
           try {
             for (const frame of gameAnimationFrames(result)) {
@@ -373,7 +372,7 @@ export async function handleXpInteraction(
             }
             return true;
           } catch (error) {
-            console.error('XP game animation failed. Settlement retained.', {
+            console.error('XP game animation interrupted before reveal.', {
               game: result.game,
               stage,
               code: error.code ?? error.name,

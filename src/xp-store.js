@@ -36,6 +36,7 @@ export class XpStore {
     this.activityPolicyChangedAt = new Map();
     this.activityRoleRevision = 0;
     this.missingActivityRoles = new Set();
+    this.gameReservations = new Map();
     try {
       assertXpSchema(this.database);
       this.database.exec(`
@@ -584,6 +585,7 @@ export class XpStore {
       timestamp,
       expectedResetVersion = null,
       expectedGeneration = null,
+      gameLease = null,
     },
   ) {
     if (!this.transactionDepth)
@@ -678,6 +680,12 @@ export class XpStore {
       !Number.isSafeInteger(balance + reserved)
     )
       throw new XpError('INVALID_BALANCE');
+    const game = this.gameReservation(guildId, userId, member);
+    if (game && game.lease !== gameLease && kind !== 'reset') {
+      if (balance < game.stakeMilli) throw new XpError('GAME_FUNDS_RESERVED');
+      if (!Number.isSafeInteger(balance + reserved + game.gainMilli))
+        throw new XpError('INVALID_BALANCE');
+    }
     this.database
       .prepare(
         'UPDATE xp_members SET xp_milli = ? WHERE guild_id = ? AND user_id = ?',
@@ -741,6 +749,47 @@ export class XpStore {
       .get(guildId, userId, resetVersion, userId, resetVersion).amount;
   }
 
+  gameReservation(guildId, userId, member = this.member(guildId, userId)) {
+    const reservation = this.gameReservations.get(`${guildId}:${userId}`);
+    return reservation &&
+      !reservation.signal.aborted &&
+      member?.active &&
+      member.generation === reservation.generation &&
+      member.reset_version === reservation.resetVersion
+      ? reservation
+      : null;
+  }
+
+  reserveGameXp(guildId, userId, member, stakeMilli, payoutMilli, lease) {
+    const reserved = this.reservedPvpMilli(
+      guildId,
+      userId,
+      member.reset_version,
+    );
+    const gainMilli = Math.max(0, payoutMilli - stakeMilli);
+    if (
+      member.xp_milli < stakeMilli ||
+      !Number.isSafeInteger(member.xp_milli + reserved + gainMilli)
+    )
+      throw new XpError('INVALID_BALANCE');
+    if (this.gameReservation(guildId, userId, member))
+      throw new XpError('GAME_IN_PROGRESS');
+    this.gameReservations.set(`${guildId}:${userId}`, {
+      lease,
+      signal: lease.controller.signal,
+      generation: member.generation,
+      resetVersion: member.reset_version,
+      stakeMilli,
+      gainMilli,
+    });
+  }
+
+  releaseGameXp(guildId, userId, lease) {
+    const key = `${guildId}:${userId}`;
+    if (this.gameReservations.get(key)?.lease === lease)
+      this.gameReservations.delete(key);
+  }
+
   resetBalance(guildId, userId, timestamp, reason) {
     cancelMemberPvp(this, guildId, userId, timestamp, reason);
     const member = this.member(guildId, userId);
@@ -795,13 +844,15 @@ export class XpStore {
       );
   }
 
-  claimJob(guildId, timestamp, leaseMs = 30000) {
+  claimJob(guildId, timestamp, leaseMs = 30000, excludedUserIds = []) {
     if (
       !Number.isSafeInteger(timestamp) ||
       !Number.isSafeInteger(leaseMs) ||
       !Number.isSafeInteger(timestamp + leaseMs) ||
       leaseMs < 1 ||
-      leaseMs > 300000
+      leaseMs > 300000 ||
+      !Array.isArray(excludedUserIds) ||
+      excludedUserIds.some((id) => typeof id !== 'string')
     )
       throw new XpError('INVALID_JOB');
     return this.transaction(() => {
@@ -821,10 +872,11 @@ export class XpStore {
         WHERE j.guild_id = ? AND m.active = 1 AND m.generation = j.generation AND m.reset_version = j.reset_version
           AND ((j.state = 'pending' AND j.available_at <= ?)
             OR (j.state = 'processing' AND j.claimed_until <= ?))
+          ${excludedUserIds.length ? `AND j.user_id NOT IN (${excludedUserIds.map(() => '?').join(',')})` : ''}
           AND j.attempts < 3 ORDER BY j.id LIMIT 1
       `,
         )
-        .get(guildId, timestamp, timestamp);
+        .get(guildId, timestamp, timestamp, ...excludedUserIds);
       if (!job) return null;
       const token = randomUUID();
       return this.database

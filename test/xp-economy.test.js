@@ -2190,6 +2190,339 @@ describe('XP economy transactions and durable recovery', () => {
     expect(tickets).to.have.length(0);
   });
 
+  for (const { game, tickets, expectedXp, level } of [
+    { game: 'slots', tickets: [0, 0, 0], expectedXp: 1600, level: 6 },
+    { game: 'slots', tickets: [0, 6000, 9999], expectedXp: 0, level: 0 },
+    { game: 'wheel', tickets: [8000], expectedXp: 1880, level: 7 },
+    { game: 'wheel', tickets: [0], expectedXp: 0, level: 0 },
+  ])
+    it(`keeps actual XP, levels, records, receipts and nicknames unchanged throughout ${game} animation before ${expectedXp} XP`, async () => {
+      await credit(alice, 1000);
+      await enableNicknames();
+      for (let index = 0; index < 5; index += 1) await economy.tick();
+      const before = store.profile(guildId, alice);
+      const nickname = members.get(alice).nickname;
+      const ledgerCount = store.database
+        .prepare('SELECT COUNT(*) n FROM xp_ledger')
+        .get().n;
+      const input = { game, amount: 1000, key: `reveal-${game}` };
+      let drawn = 0;
+      const draws = [...tickets];
+      economy.rng = () => {
+        drawn += 1;
+        return draws.shift();
+      };
+      const result = await economy.execute(
+        'game.play',
+        alice,
+        input,
+        async (preview, signal, reveal) => {
+          expect(signal.aborted).to.equal(false);
+          expect(preview.game).to.equal(game);
+          expect(store.profile(guildId, alice)).to.deep.equal(before);
+          expect(
+            store.database.prepare('SELECT COUNT(*) n FROM xp_ledger').get().n,
+          ).to.equal(ledgerCount);
+          expect(store.gameRecords(guildId, alice).total.roundCount).to.equal(
+            0,
+          );
+          expect(
+            store.database
+              .prepare(
+                "SELECT COUNT(*) n FROM xp_requests WHERE action='game.play'",
+              )
+              .get().n,
+          ).to.equal(0);
+          await economy.tick();
+          expect(members.get(alice).nickname).to.equal(nickname);
+          const settled = reveal();
+          expect(reveal()).to.deep.equal(settled);
+          expect(store.profile(guildId, alice).xp).to.equal(expectedXp);
+          expect(store.gameRecords(guildId, alice).total.roundCount).to.equal(
+            1,
+          );
+          const job = store.database
+            .prepare(
+              "SELECT * FROM xp_jobs WHERE user_id=? AND state='pending' ORDER BY id DESC LIMIT 1",
+            )
+            .get(alice);
+          expect(job.attempts).to.equal(0);
+          await economy.tick();
+          expect(members.get(alice).nickname).to.equal(nickname);
+          expect(
+            store.database
+              .prepare('SELECT attempts FROM xp_jobs WHERE id=?')
+              .get(job.id).attempts,
+          ).to.equal(0);
+        },
+      );
+      expect(store.gameReservations.size).to.equal(0);
+      await economy.tick();
+      expect(members.get(alice).nickname).to.match(
+        new RegExp(`^\\[lv\\.${level}\\] `),
+      );
+      const calls = drawn;
+      expect(await economy.execute('game.play', alice, input)).to.deep.equal(
+        result,
+      );
+      expect(drawn).to.equal(calls);
+      expect(store.gameRecords(guildId, alice).total.roundCount).to.equal(1);
+    });
+
+  it('reserves the unspent stake across gifts, purchases and administrative removals while preserving concurrent earned XP', async () => {
+    await credit(alice, 1000);
+    const { product: item } = await product();
+    const result = await economy.execute(
+      'game.play',
+      alice,
+      {
+        game: 'wheel',
+        amount: 1000,
+        key: 'reserved-stake',
+      },
+      async (_preview, _signal, reveal) => {
+        expect(store.member(guildId, alice).xp_milli).to.equal(1000000);
+        await rejects(
+          economy.execute('gift.send', alice, {
+            userId: bob,
+            amount: 1,
+            key: 'cannot-gift-reserved',
+          }),
+          'GAME_FUNDS_RESERVED',
+        );
+        await rejects(
+          economy.execute('xp.adjust', owner, {
+            userId: alice,
+            amount: 1,
+            operation: 'remove',
+            reason: '시험',
+            key: 'cannot-remove-reserved',
+          }),
+          'GAME_FUNDS_RESERVED',
+        );
+        await rejects(
+          economy.execute('purchase', alice, {
+            productId: item.id,
+            version: item.version,
+            key: 'cannot-purchase-reserved',
+          }),
+          'GAME_FUNDS_RESERVED',
+        );
+        await credit(alice, 20);
+        const settled = reveal();
+        expect(settled.profile.xp).to.equal(20);
+      },
+    );
+    expect(result.profile.xp).to.equal(20);
+    expect(store.profile(guildId, bob).xp).to.equal(0);
+    expect(roleCalls).to.deep.equal([]);
+    expect(store.gameReservations.size).to.equal(0);
+  });
+
+  it('cancels an unrevealed failed presentation without writing a wager, payout or receipt and releases the stake', async () => {
+    await credit(alice, 1000);
+    const input = { game: 'slots', amount: 1000, key: 'unrevealed-failure' };
+    await rejects(
+      economy.execute('game.play', alice, input, async () => {
+        throw new XpError('DISCORD_UNAVAILABLE');
+      }),
+      'DISCORD_UNAVAILABLE',
+    );
+    expect(store.profile(guildId, alice).xp).to.equal(1000);
+    expect(store.gameRecords(guildId, alice).total.roundCount).to.equal(0);
+    expect(
+      store.database
+        .prepare("SELECT COUNT(*) n FROM xp_requests WHERE action='game.play'")
+        .get().n,
+    ).to.equal(0);
+    expect(store.gameReservations.size).to.equal(0);
+    expect(
+      (await economy.execute('game.play', alice, input)).profile.xp,
+    ).to.equal(1600);
+  });
+
+  it('protects payout headroom against concurrent incoming gifts without changing the displayed wallet during animation', async () => {
+    await credit(bob, 1000);
+    store.transaction(() =>
+      store.applyXp(guildId, alice, Number.MAX_SAFE_INTEGER - 6000, {
+        key: 'near-maximum',
+        kind: 'adjust',
+        timestamp: now,
+      }),
+    );
+    await economy.execute(
+      'game.play',
+      alice,
+      {
+        game: 'slots',
+        amount: 10,
+        key: 'reserved-payout-headroom',
+      },
+      async (_preview, _signal, reveal) => {
+        expect(store.member(guildId, alice).xp_milli).to.equal(
+          Number.MAX_SAFE_INTEGER - 6000,
+        );
+        await rejects(
+          economy.execute('gift.send', bob, {
+            userId: alice,
+            amount: 1,
+            key: 'cannot-overfill-payout',
+          }),
+          'INVALID_BALANCE',
+        );
+        expect(store.profile(guildId, bob).xp).to.equal(1000);
+        reveal();
+      },
+    );
+    expect(store.member(guildId, alice).xp_milli).to.equal(
+      Number.MAX_SAFE_INTEGER,
+    );
+    expect(store.gameReservations.size).to.equal(0);
+  });
+
+  it('cancels an uncommitted animation on shutdown and rejects its late reveal without charging XP', async () => {
+    await credit(alice, 1000);
+    let resume, started;
+    const ready = new Promise((resolve) => {
+      started = resolve;
+    });
+    const running = economy.execute(
+      'game.play',
+      alice,
+      {
+        game: 'slots',
+        amount: 1000,
+        key: 'shutdown-before-reveal',
+      },
+      async (_preview, signal) => {
+        started();
+        await new Promise((resolve) => {
+          resume = resolve;
+        });
+        expect(signal.aborted).to.equal(true);
+      },
+    );
+    await ready;
+    await economy.close();
+    expect(store.gameReservations.size).to.equal(0);
+    resume();
+    await rejects(running, 'UNAVAILABLE');
+    expect(store.profile(guildId, alice).xp).to.equal(1000);
+    expect(store.gameRecords(guildId, alice).total.roundCount).to.equal(0);
+  });
+
+  it('defers a nickname job already fetching a member when animation starts without consuming retry attempts', async () => {
+    await credit(owner, 1000);
+    await enableNicknames();
+    let resumeNickname, started, finishGame;
+    const ready = new Promise((resolve) => {
+      started = resolve;
+    });
+    const member = discord.member;
+    discord.member = async (id) => {
+      discord.member = member;
+      return new Promise((resolve) => {
+        resumeNickname = () => resolve(structuredClone(members.get(id)));
+      });
+    };
+    const job = store.claimJob(guildId, now);
+    const runningNickname = economy.runNickname(job);
+    await credit(alice, 1000);
+    const runningGame = economy.execute(
+      'game.play',
+      job.user_id,
+      {
+        game: 'slots',
+        amount: 10,
+        key: 'nickname-lookup-race',
+      },
+      async () => {
+        started();
+        await new Promise((resolve) => {
+          finishGame = resolve;
+        });
+      },
+    );
+    await ready;
+    resumeNickname();
+    await runningNickname;
+    expect(
+      store.database
+        .prepare('SELECT state,attempts FROM xp_jobs WHERE id=?')
+        .get(job.id),
+    ).to.include({ state: 'pending', attempts: job.attempts - 1 });
+    expect(nicknameCalls).to.deep.equal([]);
+    finishGame();
+    await runningGame;
+  });
+
+  it('does not settle a prepared result after a reset or leave/rejoin and never resurrects the old balance', async () => {
+    for (const leave of [false, true]) {
+      await credit(alice, 1000);
+      await rejects(
+        economy.execute(
+          'game.play',
+          alice,
+          {
+            game: 'slots',
+            amount: 1000,
+            key: `reset-before-reveal-${leave}`,
+          },
+          async () => {
+            if (leave) {
+              store.leave(guildId, alice, now);
+              store.activate(guildId, alice, now, 2);
+              members.get(alice).joinedAt = 2;
+            } else
+              store.transaction(() =>
+                store.resetBalance(guildId, alice, now, 'test'),
+              );
+          },
+        ),
+        'STALE_MEMBER',
+      );
+      expect(store.profile(guildId, alice).xp).to.equal(0);
+      expect(store.gameRecords(guildId, alice).total.roundCount).to.equal(0);
+      expect(store.gameReservations.size).to.equal(0);
+    }
+  });
+
+  it('retains the original drawn result and settings across edits during animation without rerolling at reveal', async () => {
+    await credit(alice, 1000);
+    let calls = 0;
+    economy.rng = () => {
+      calls += 1;
+      return 8000;
+    };
+    const result = await economy.execute(
+      'game.play',
+      alice,
+      {
+        game: 'wheel',
+        amount: 1000,
+        key: 'immutable-prepared-result',
+      },
+      async (preview, _signal, reveal) => {
+        expect(calls).to.equal(1);
+        const frames = [...preview.wheelFrames];
+        preview.wheelFrames.fill('not-the-prepared-animation');
+        const wheel = store.settings(guildId, 'games').value.wheel;
+        wheel.enabled = false;
+        await economy.execute('settings.update', owner, {
+          section: 'games',
+          patch: { wheel },
+          version: 0,
+        });
+        const settled = reveal();
+        expect(settled.settingsVersion).to.equal(0);
+        expect(settled.payoutXp).to.equal(1880);
+        expect(settled.wheelFrames).to.deep.equal(frames);
+      },
+    );
+    expect(result.profile.xp).to.equal(1880);
+    expect(calls).to.equal(1);
+  });
+
   it('blocks all game types during one user presentation, allows other users, and releases immediately at completion', async () => {
     await credit(alice);
     await credit(bob);
@@ -2224,7 +2557,7 @@ describe('XP economy transactions and durable recovery', () => {
       amount: 10,
       key: 'other-user',
     });
-    expect(store.profile(guildId, alice).xp).to.equal(10006);
+    expect(store.profile(guildId, alice).xp).to.equal(10000);
     expect(economy.activeGames.size).to.equal(1);
     finish();
     await first;
@@ -2361,7 +2694,7 @@ describe('XP economy transactions and durable recovery', () => {
       );
       await secondReady;
       firstFinish();
-      await first;
+      await rejects(first, 'GAME_TIMEOUT');
       await rejects(
         economy.execute('game.play', alice, {
           game: 'wheel',
@@ -2373,7 +2706,7 @@ describe('XP economy transactions and durable recovery', () => {
       secondFinish();
       await second;
       expect(economy.activeGames.size).to.equal(0);
-      expect(store.profile(guildId, alice).xp).to.equal(10012);
+      expect(store.profile(guildId, alice).xp).to.equal(10006);
     } finally {
       firstFinish?.();
       secondFinish?.();
@@ -2523,7 +2856,7 @@ describe('XP economy transactions and durable recovery', () => {
     expect(members.get(bob).nickname).to.equal('[lv.7] 기존 별명');
     await enableNicknames();
     for (let index = 0; index < 3; index += 1) await economy.tick();
-    expect(members.get(alice).nickname).to.equal('[lv.5] [Lv.9] 기존 별명');
+    expect(members.get(alice).nickname).to.equal('[lv.5] 기존 별명');
   });
 
   it('preserves original names, limits Unicode code points and restores only applied prefixes', async () => {
@@ -2547,6 +2880,71 @@ describe('XP economy transactions and durable recovery', () => {
     for (let index = 0; index < 5; index += 1) await economy.tick();
     expect(members.get(alice).nickname).to.equal('😀'.repeat(32));
     expect(members.get(bob).nickname).to.equal(null);
+  });
+
+  it('replaces retained and duplicated prefixes after a manual rename and restores the edited base on disable', async () => {
+    await enableNicknames();
+    await credit(alice, 1000);
+    for (let index = 0; index < 5; index += 1) await economy.tick();
+    for (const edited of ['[lv.5] 새 이름', '[lv.5] [lv.3] [Lv.2] 새 이름']) {
+      const previous = structuredClone(members.get(alice));
+      members.get(alice).nickname = edited;
+      economy.memberUpdated(previous, structuredClone(members.get(alice)));
+      await economy.tick();
+      expect(members.get(alice).nickname).to.equal('[lv.5] 새 이름');
+      const saved = store.database
+        .prepare('SELECT * FROM xp_nicknames WHERE guild_id=? AND user_id=?')
+        .get(guildId, alice);
+      expect(saved.base_name).to.equal('새 이름');
+      expect(saved.original_nickname).to.equal('새 이름');
+    }
+    await economy.execute('settings.update', owner, {
+      section: 'nickname',
+      version: 1,
+      patch: { enabled: false },
+    });
+    for (let index = 0; index < 5; index += 1) await economy.tick();
+    expect(members.get(alice).nickname).to.equal('새 이름');
+  });
+
+  it('recognizes escaped custom templates and the previous applied prefix during offline renames and template replacement', async () => {
+    await economy.execute('settings.update', owner, {
+      section: 'nickname',
+      version: 0,
+      patch: { enabled: true, template: '[L+({레벨})]' },
+    });
+    members.get(alice).nickname = '[L+(99)] 이름 [lv.7] 중간';
+    for (let index = 0; index < 5; index += 1) await economy.tick();
+    expect(members.get(alice).nickname).to.equal('[L+(0)] 이름 [lv.7] 중간');
+    members.get(alice).nickname = '[L+(0)] 새 이름';
+    await economy.execute('settings.update', owner, {
+      section: 'nickname',
+      version: 1,
+      patch: { template: '등급{레벨}' },
+    });
+    for (let index = 0; index < 5; index += 1) await economy.tick();
+    expect(members.get(alice).nickname).to.equal('등급0 새 이름');
+    await credit(alice, 1000);
+    await economy.tick();
+    expect(members.get(alice).nickname).to.equal('등급5 새 이름');
+  });
+
+  it('repairs previously saved duplicated bases without requiring a new nickname edit', async () => {
+    await enableNicknames();
+    for (let index = 0; index < 5; index += 1) await economy.tick();
+    members.get(alice).nickname = '[lv.0] [lv.9] 중복';
+    store.database
+      .prepare(
+        `
+      UPDATE xp_nicknames SET base_name='[lv.9] 중복', original_nickname='[lv.9] 중복',
+        applied_name='[lv.0] [lv.9] 중복', applied_prefix='[lv.0]'
+      WHERE guild_id=? AND user_id=?
+    `,
+      )
+      .run(guildId, alice);
+    store.enqueueNickname(guildId, alice, now);
+    await economy.tick();
+    expect(members.get(alice).nickname).to.equal('[lv.0] 중복');
   });
 
   it('pauses nickname changes and restorations durably without advancing sweeps, then resumes', async () => {
@@ -2628,7 +3026,7 @@ describe('XP economy transactions and durable recovery', () => {
     await enableNicknames();
     members.get(alice).nickname = '[lv.9] 원래이름';
     for (let index = 0; index < 3; index += 1) await economy.tick();
-    expect(members.get(alice).nickname).to.equal('[lv.0] [lv.9] 원래이름');
+    expect(members.get(alice).nickname).to.equal('[lv.0] 원래이름');
     let previous = structuredClone(members.get(alice));
     members.get(alice).nickname = '새이름';
     economy.memberUpdated(previous, structuredClone(members.get(alice)));
@@ -4372,11 +4770,14 @@ describe('XP economy transactions and durable recovery', () => {
         }),
         'GAME_IN_PROGRESS',
       );
-      expect(store.profile(guildId, alice).xp).to.equal(10006);
+      const spinning = reply.embeds[0].title.includes(XP_KO.gameSpinning);
+      expect(store.profile(guildId, alice).xp).to.equal(
+        spinning ? 10000 : 10006,
+      );
       expect(
         store.database.prepare('SELECT COUNT(*) AS n FROM xp_game_rounds').get()
           .n,
-      ).to.equal(1);
+      ).to.equal(spinning ? 0 : 1);
       return original(reply);
     };
     await handleXpInteraction(
@@ -5237,7 +5638,8 @@ describe('Renamed experience command options', () => {
             previewId: 'preview',
             expiresAt: Date.now() + 600000,
           };
-          if (present) await present(result, new AbortController().signal);
+          if (present)
+            await present(result, new AbortController().signal, () => result);
           return result;
         },
       };

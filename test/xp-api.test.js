@@ -149,6 +149,12 @@ describe('Dashboard API configuration and admission limits', () => {
     expect(busy.status).to.equal(409);
     expect(busy.body.error.message).to.include('결과 표시가 끝난 뒤');
     expect(busy.body.error.message).not.to.match(/\d+초/);
+    const reserved = xpApiError(new XpError('GAME_FUNDS_RESERVED'));
+    expect(reserved.status).to.equal(409);
+    expect(reserved.body.error.message).to.include('결과가 나올 때까지');
+    expect(reserved.body.error.message).to.include(
+      '다른 거래에 사용할 수 없습니다',
+    );
     const timeout = xpApiError(new XpError('GAME_TIMEOUT'));
     expect(timeout.status).to.equal(504);
     expect(timeout.body.error.message).to.include(

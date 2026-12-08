@@ -62,6 +62,30 @@ const isDesiredName = (saved, nickname) =>
     (saved.desired_name !== null || saved.state === 'processing') &&
     saved.desired_name === nickname,
   );
+const escapePattern = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const nicknameBase = (name, template, appliedPrefix = null) => {
+  const templates = [template, '[lv.{레벨}]'];
+  const patterns = templates.map(
+    (value) =>
+      new RegExp(
+        `^${value.split('{레벨}').map(escapePattern).join('[0-9]+')}(?:\\s+|$)`,
+        'iu',
+      ),
+  );
+  if (appliedPrefix)
+    patterns.push(
+      new RegExp(`^${escapePattern(appliedPrefix)}(?:\\s+|$)`, 'u'),
+    );
+  let base = name;
+  for (;;) {
+    const next = patterns.reduce(
+      (value, pattern) => value.replace(pattern, ''),
+      base,
+    );
+    if (next === base) return base;
+    base = next;
+  }
+};
 const canonical = (value) => JSON.stringify(normalize(value));
 function normalize(value) {
   if (Array.isArray(value)) return value.map(normalize);
@@ -309,13 +333,14 @@ export class XpEconomy {
     }, actor.userId);
   }
 
-  change(userId, deltaMilli, kind, key, expected = null) {
+  change(userId, deltaMilli, kind, key, expected = null, gameLease = null) {
     return this.store.applyXp(this.guildId, userId, deltaMilli, {
       key,
       kind,
       timestamp: this.clock(),
       expectedGeneration: expected?.generation ?? null,
       expectedResetVersion: expected?.reset_version ?? null,
+      gameLease,
     });
   }
 
@@ -441,6 +466,7 @@ export class XpEconomy {
     this.activeGames.set(userId, lease);
     lease.timer = setTimeout(() => {
       lease.controller.abort();
+      this.store.releaseGameXp(this.guildId, userId, lease);
       if (this.activeGames.get(userId) === lease)
         this.activeGames.delete(userId);
     }, GAME_EXECUTION_TIMEOUT_MS);
@@ -453,11 +479,31 @@ export class XpEconomy {
         this.activeGames.get(userId) !== lease
       )
         fail('GAME_TIMEOUT');
-      const result = this.game(actor, input, lease);
-      if (present) await present(result, lease.controller.signal);
-      return result;
+      const prepared = this.prepareGame(actor, input, lease);
+      let result = prepared.receipt;
+      const reveal = () => {
+        if (result !== undefined) return result;
+        this.assertAvailable();
+        if (
+          lease.controller.signal.aborted ||
+          this.clock() >= lease.expiresAt ||
+          this.activeGames.get(userId) !== lease
+        )
+          fail('GAME_TIMEOUT');
+        result = this.game(actor, input, lease, prepared);
+        this.store.releaseGameXp(this.guildId, userId, lease);
+        return result;
+      };
+      if (present)
+        await present(
+          result ?? prepared.preview,
+          lease.controller.signal,
+          reveal,
+        );
+      return reveal();
     } finally {
       clearTimeout(lease.timer);
+      this.store.releaseGameXp(this.guildId, userId, lease);
       if (this.activeGames.get(userId) === lease)
         this.activeGames.delete(userId);
     }
@@ -1210,10 +1256,19 @@ export class XpEconomy {
     });
   }
 
-  game(actor, input, lease = null) {
+  prepareGame(actor, input, lease = null) {
     if (!XP_GAMES.includes(input.game) || !integer(input.amount))
       fail('INVALID_BET');
-    return this.request('game.play', actor, input, () => {
+    return this.store.transaction(() => {
+      this.assertAvailable();
+      this.store.assertXpActive(this.guildId, actor.userId);
+      this.assertGeneration(actor);
+      const { previous: receipt } = this.requestRecord(
+        'game.play',
+        actor,
+        input,
+      );
+      if (receipt !== undefined) return { receipt };
       if (XP_PVP_GAMES.includes(input.game)) fail('PVP_DISCORD_ONLY');
       this.assertGameIdle(actor.userId, lease);
       const settings = this.store.settings(this.guildId, 'games');
@@ -1255,6 +1310,47 @@ export class XpEconomy {
         previousWheelFirst,
       );
       const member = this.assertGeneration(actor);
+      if (lease)
+        this.store.reserveGameXp(
+          this.guildId,
+          actor.userId,
+          member,
+          input.amount * 1000,
+          result.payoutMilli,
+          lease,
+        );
+      return {
+        member,
+        config,
+        settingsVersion: settings.version,
+        result,
+        preview: {
+          id: randomInt(1, 2 ** 48 - 1),
+          game: input.game,
+          amountXp: input.amount,
+          ...structuredClone(result),
+          display: { items: gameItems(input.game, config) },
+          payoutXp: result.payoutMilli / 1000,
+          netXp: result.payoutMilli / 1000 - input.amount,
+          rtp: gameRtp(input.game, config, input.choice),
+          settingsVersion: settings.version,
+          profile: this.store.profile(this.guildId, actor.userId),
+        },
+      };
+    });
+  }
+
+  game(
+    actor,
+    input,
+    lease = null,
+    prepared = this.prepareGame(actor, input, lease),
+  ) {
+    if (prepared.receipt !== undefined) return prepared.receipt;
+    return this.request('game.play', actor, input, () => {
+      this.assertGameIdle(actor.userId, lease);
+      const member = this.assertGeneration(actor, prepared.member);
+      const { config, result, settingsVersion } = prepared;
       const id = Number(
         this.db
           .prepare(
@@ -1268,7 +1364,7 @@ export class XpEconomy {
             result.payoutMilli,
             result.outcome,
             input.choice ?? null,
-            settings.version,
+            settingsVersion,
             JSON.stringify({
               ...config,
               ...(result.reels ? { reels: result.reels } : {}),
@@ -1289,6 +1385,7 @@ export class XpEconomy {
         'game_bet',
         `game:${id}:bet`,
         member,
+        lease,
       );
       this.change(
         actor.userId,
@@ -1296,6 +1393,7 @@ export class XpEconomy {
         'game_payout',
         `game:${id}:payout`,
         member,
+        lease,
       );
       return {
         id,
@@ -1309,7 +1407,7 @@ export class XpEconomy {
         payoutXp: result.payoutMilli / 1000,
         netXp: result.payoutMilli / 1000 - input.amount,
         rtp: gameRtp(input.game, config, input.choice),
-        settingsVersion: settings.version,
+        settingsVersion,
         profile: this.store.profile(this.guildId, actor.userId),
       };
     });
@@ -1683,6 +1781,14 @@ export class XpEconomy {
           'SELECT * FROM xp_nicknames WHERE guild_id = ? AND user_id = ?',
         )
         .get(this.guildId, member.userId);
+      const settings = this.store.settings(this.guildId, 'nickname').value;
+      const base = settings.enabled
+        ? nicknameBase(
+            member.nickname ?? member.displayName,
+            settings.template,
+            saved?.applied_prefix,
+          )
+        : (member.nickname ?? member.displayName);
       if (
         previous.nickname !== member.nickname &&
         saved &&
@@ -1694,8 +1800,8 @@ export class XpEconomy {
             'UPDATE xp_nicknames SET original_nickname = ?, base_name = ?, applied_name = NULL, applied_prefix = NULL, desired_name = NULL, updated_at = ? WHERE guild_id = ? AND user_id = ?',
           )
           .run(
-            member.nickname ?? null,
-            member.nickname ?? member.displayName,
+            member.nickname === null ? null : base || null,
+            base,
             this.clock(),
             this.guildId,
             member.userId,
@@ -1719,6 +1825,18 @@ export class XpEconomy {
     let retryAfterMs = 0;
     try {
       const member = await this.trusted(job.user_id);
+      if (this.activeGames.has(job.user_id)) {
+        this.db
+          .prepare(
+            `
+          UPDATE xp_jobs SET state = 'pending', attempts = attempts - 1,
+            claim_token = NULL, claimed_until = NULL, available_at = ?
+          WHERE id = ? AND state = 'processing' AND claim_token = ?
+        `,
+          )
+          .run(this.clock(), job.id, job.claim_token);
+        return;
+      }
       const stored = this.assertGeneration(member, job);
       const settings = this.store.settings(this.guildId, 'nickname');
       const enabled =
@@ -1732,6 +1850,19 @@ export class XpEconomy {
         )
         .get(this.guildId, job.user_id);
       const actualName = member.nickname ?? member.displayName;
+      const baseName = enabled
+        ? nicknameBase(
+            actualName,
+            settings.value.template,
+            saved?.applied_prefix,
+          )
+        : actualName;
+      const originalNickname =
+        member.nickname === null
+          ? null
+          : enabled
+            ? baseName || null
+            : member.nickname;
       if (!saved) {
         this.db
           .prepare(
@@ -1740,8 +1871,8 @@ export class XpEconomy {
           .run(
             this.guildId,
             job.user_id,
-            member.nickname ?? null,
-            actualName,
+            originalNickname,
+            baseName,
             stored.generation,
             this.clock(),
           );
@@ -1762,8 +1893,8 @@ export class XpEconomy {
             'UPDATE xp_nicknames SET original_nickname = ?, base_name = ?, applied_name = NULL, applied_prefix = NULL, desired_name = NULL, generation = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?',
           )
           .run(
-            member.nickname ?? null,
-            actualName,
+            originalNickname,
+            baseName,
             stored.generation,
             this.clock(),
             this.guildId,
@@ -1775,12 +1906,37 @@ export class XpEconomy {
           )
           .get(this.guildId, job.user_id);
       }
+      if (enabled) {
+        const base = nicknameBase(
+          saved.base_name,
+          settings.value.template,
+          saved.applied_prefix,
+        );
+        const original =
+          saved.original_nickname === null
+            ? null
+            : nicknameBase(
+                saved.original_nickname,
+                settings.value.template,
+                saved.applied_prefix,
+              ) || null;
+        if (base !== saved.base_name || original !== saved.original_nickname) {
+          this.db
+            .prepare(
+              'UPDATE xp_nicknames SET base_name = ?, original_nickname = ? WHERE guild_id = ? AND user_id = ?',
+            )
+            .run(base, original, this.guildId, job.user_id);
+          saved = { ...saved, base_name: base, original_nickname: original };
+        }
+      }
       const prefix = settings.value.template.replace(
         '{레벨}',
         String(this.store.progress(this.guildId, stored.xp_milli).level),
       );
       const target = enabled
-        ? Array.from(`${prefix} ${saved.base_name}`).slice(0, 32).join('')
+        ? Array.from([prefix, saved.base_name].filter(Boolean).join(' '))
+            .slice(0, 32)
+            .join('')
         : isAppliedName(saved, member.nickname) ||
             isDesiredName(saved, member.nickname)
           ? saved.original_nickname
@@ -1900,7 +2056,9 @@ export class XpEconomy {
       .get(this.guildId, this.clock(), this.clock());
     if (order) await this.processOrder(order.id);
     if (!this.nicknamePaused && !this.closed && this.isAvailable()) {
-      const job = this.store.claimJob(this.guildId, this.clock());
+      const job = this.store.claimJob(this.guildId, this.clock(), 30000, [
+        ...this.activeGames.keys(),
+      ]);
       if (job) {
         this.nicknameRunning = true;
         try {
@@ -1928,9 +2086,10 @@ export class XpEconomy {
 
   async close() {
     this.closed = true;
-    for (const lease of this.activeGames.values()) {
+    for (const [userId, lease] of this.activeGames) {
       clearTimeout(lease.timer);
       lease.controller.abort();
+      this.store.releaseGameXp(this.guildId, userId, lease);
     }
     this.activeGames.clear();
     await this.idle();

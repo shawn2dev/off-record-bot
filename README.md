@@ -673,9 +673,15 @@ and interrupted state, calculated from the settled round's snapshot item weights
 and multipliers. The defaults display 94%. This display-only rounding does not
 change wagers, payouts or the dashboard's detailed theoretical/rounded RTP preview.
 
-The wheel remains a list, not a generated circular image. Settlement happens once
-before animation, and visual frames use that immutable result and item
-snapshot rather than rerolling or rereading settings. Interrupted animation
+The wheel remains a list, not a generated circular image. The outcome and settings
+are prepared once, but animation does not change actual XP, level, ledger entries,
+game records or financial receipts. The stake and payout headroom are reserved
+in memory while other transactions may use only unreserved funds. Animation
+uses the immutable prepared result rather than rerolling or rereading settings.
+At the reveal boundary, the wager and payout are committed atomically against
+the current balance and original membership/reset generation. Nickname jobs wait
+until the final response finishes, so level prefixes cannot reveal a result early.
+API-only requests settle immediately because they have no animation. Interrupted animation
 is logged and explicitly marked on the final result. Reel IDs are retained
 in the round snapshot and idempotent request response. Legacy slots use a
 separate visual RNG to shuffle six distinct losing patterns and vary paid
@@ -700,8 +706,11 @@ One user can run only one solo PVE game across slots and wheel until its
 result response finishes. The shared bot/API guard expires after 10 seconds
 if work stalls. Late member lookups cannot settle expired wagers, and late
 completion cannot unlock a newer game. Failures release the guard; API-only
-rounds finish at settlement/response generation. Restarting does not retain
-stuck presentation guards, while financial receipts remain durable.
+rounds finish at settlement/response generation. An expired or stopped presentation
+cannot settle an uncommitted prepared result. A restart cancels uncharged,
+in-memory preparations and reservations; committed financial receipts remain
+durable and replay without another draw or payment. A failed final result edit
+retains its committed settlement and uses the existing text recovery path.
 Legacy cooldown fields are removed from settings reads without rewriting
 saved rows; new settings writes no longer accept that retired field.
 
@@ -742,7 +751,13 @@ Level nickname prefixes are disabled by default and require an explicit opt-in
 in dashboard settings. When enabled, the one-second durable worker updates
 prefixes on both level increases and decreases, including spending.
 The default template is `[lv.{레벨}]`; template and
-excluded roles are configurable. Original names are preserved, and disabling
+excluded roles are configurable. Leading prefixes matching the current template,
+the default level template (case-insensitive), or the last applied prefix are
+replaced rather than incorporated into the base name, including repeated
+prefixes left by manual/offline edits or previously duplicated saved bases.
+Prefix-like text inside a name is preserved, as are names while the feature is
+disabled. Disabling restores the edited, prefix-free base after a managed rename.
+Original names are otherwise preserved, and disabling
 or excluding restores only a bot-applied nickname. Full-server synchronization
 queues 50 members per batch and automatically continues a persisted sweep;
 clients must not loop over the sync endpoint. Manual synchronization is available

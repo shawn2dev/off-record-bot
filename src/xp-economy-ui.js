@@ -598,10 +598,11 @@ export async function economyReply(
         key,
         channelId: interaction.channelId,
       },
-      async (result, signal) => {
-        const displayResult = { ...result, userId };
+      async (result, signal, reveal) => {
+        let displayResult = { ...result, userId };
         if (['slots', 'wheel'].includes(game)) {
           const animation = onGame ? await onGame(displayResult, signal) : true;
+          displayResult = { ...reveal(), userId };
           response = gameReply(displayResult, {
             interrupted: animation === false,
           });
