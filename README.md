@@ -276,7 +276,7 @@ recreating reset XP. A forfeited refund records a zero-value ledger entry.
 With reset disabled, a valid refund can credit a preserved inactive balance
 without reactivating the member.
 
-Versioned settings cover activity XP, attendance, lifecycle, access, gifts, nicknames,
+Versioned settings cover activity XP, attendance, lifecycle, access, gifts, nicknames, level-range roles,
 shop availability, all four games and raffle limits. Updates require the
 expected version and save an audit record atomically. Owner
 The owner configured privately with `XP_OWNER_ID` alone controls delegation; delegated roles receive only
@@ -771,6 +771,57 @@ page links to an authenticated JSON log viewer for `GET /api/jobs` rather than
 showing individual jobs inline. Role and nickname jobs have
 leases, stale-worker fencing, bounded retries and visible review states.
 
+#### Level-range roles
+
+The dashboard's **레벨 역할** page (`#/admin/levelroles`) requires
+`levelroles.manage`, independently of nickname management. The owner can delegate
+this permission through the existing access settings. Defaults are disabled with
+no rules. Configure up to 100 distinct roles, each with a starting level and an
+optional removal level:
+
+```json
+{
+  "enabled": true,
+  "rules": [
+    { "roleId": "123456789012345678", "fromLevel": 0, "removeLevel": 10 },
+    { "roleId": "234567890123456789", "fromLevel": 20, "removeLevel": null }
+  ]
+}
+```
+
+The first role is present at levels 0–9 and removed on reaching level 10.
+An empty removal field is stored as `null`, so the second role has no upper
+limit. Falling below a starting level removes its role; falling back into a
+range grants it again. Multiple matching roles apply together. Levels use the
+current XP balance and level formula, not lifetime earned XP, so earning,
+spending, gifts, games, adjustments, resets and formula changes all reconcile
+the roles. Joins and member role updates also trigger reconciliation.
+
+Saving automatically starts a durable, 50-member-per-batch sweep over existing
+active members. Disabling the feature or deleting a rule removes the affected
+role, including roles previously assigned manually; use dedicated roles for this
+feature. Retired-role cleanup survives subsequent saves, retries and restarts.
+Once disabled cleanup completes, future member updates no longer manage that
+role. Permanent shop roles and delegated/raffle administrator roles cannot also
+be level roles, including while retired-role cleanup is outstanding. Roles must
+be safe, below the bot's highest role and not Discord-managed.
+
+Role jobs use their own queue kind, current settings/balance checks, membership
+and reset fencing, bounded retries and review status. One role mutation per
+claim keeps processing bounded. Active game presentations defer role changes
+until the result is revealed. Operational bot pauses preserve pending work;
+the nickname-only environment pause does not pause level roles. The page shows
+sync/review counts and offers a confirmed full retry after correcting permissions
+or role order. Its authenticated endpoints are `GET /api/levelroles/jobs` and
+`POST /api/levelroles/sync` (empty JSON object).
+
+Schema v12 atomically extends `xp_jobs` with the `levelrole` kind and
+`role_ids_json`, and adds `xp_level_role_sweeps`. Existing jobs and all financial
+rows are preserved. Back up before upgrading: schema-v11 code cannot open v12.
+Deploy the backend before the corresponding dashboard. The offline experience
+migration's strict reset inventory includes level-role sweeps as operational
+personal state; it still rejects unknown tables.
+
 For an operational pause without changing any current nicknames, set
 `XP_NICKNAME_PAUSED=true` in the private bot environment and restart the bot.
 This freezes nickname job processing and automatic sweep advancement, including
@@ -1124,6 +1175,7 @@ restart, environment change or database migration.
 | Dashboard role adjustment | `POST /api/xp/adjust/role/preview`, `POST /api/xp/adjust/role` |
 | Raffles | `POST /api/raffles/preview`, `/api/raffles` |
 | Nickname jobs | `GET /api/jobs`, `POST /api/jobs/sync` |
+| Level-role jobs | `GET /api/levelroles/jobs`, `POST /api/levelroles/sync` |
 | Administration | `GET /api/admin/summary`, `GET /api/audit` |
 | Owner server selection | `GET /api/owner/guild`, `POST /api/owner/guild/preview`, `POST /api/owner/guild` |
 | Liveness | `GET /health` (no member/configuration data) |

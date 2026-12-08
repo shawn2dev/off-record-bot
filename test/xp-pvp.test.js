@@ -729,7 +729,7 @@ describe('Actual two-player games, escrow and durable settlement', () => {
     const version = store.settings(guildId, 'games').version;
     db.exec('DROP TABLE xp_pvp_matches; PRAGMA user_version=9;');
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 11);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 12);
     assert.deepEqual(
       tables.map(({ name }) => db.prepare(`SELECT * FROM "${name}"`).all()),
       before,
@@ -1527,7 +1527,7 @@ describe('Actual two-player games, escrow and durable settlement', () => {
       db.prepare(`SELECT * FROM "${name}"`).all(),
     );
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 11);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 12);
     const migrated = db.prepare('SELECT * FROM xp_pvp_matches').all();
     assert.deepEqual(
       migrated.map((person) => {

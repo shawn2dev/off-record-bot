@@ -433,11 +433,30 @@ export function createXpDiscord(client, guildId, store) {
         )
           throw new XpError('STALE_MEMBER');
         signal.throwIfAborted();
+        expected.guard?.();
         if (expected.role) assertSafeShopRole(expected.role, guildId, store);
         await client.rest
           .put(Routes.guildMemberRole(guildId, userId, roleId), {
             signal,
           })
+          .finally(() => invalidateReadCache(userId));
+      });
+    },
+    async removeRole(userId, roleId, expected = {}) {
+      await bounded(async (signal) => {
+        const member = await guild()
+          .members.fetch({ user: userId, force: true, cache: false })
+          .finally(() => invalidateReadCache(userId));
+        if (
+          expected.joinedAt !== undefined &&
+          member.joinedTimestamp !== expected.joinedAt
+        )
+          throw new XpError('STALE_MEMBER');
+        signal.throwIfAborted();
+        expected.guard?.();
+        if (expected.role) assertSafeShopRole(expected.role, guildId, store);
+        await client.rest
+          .delete(Routes.guildMemberRole(guildId, userId, roleId), { signal })
           .finally(() => invalidateReadCache(userId));
       });
     },

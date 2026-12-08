@@ -4,6 +4,12 @@ import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { assertXpSchema, migrateXpDatabase } from './xp-migrations.js';
 import { XpError } from './xp-errors.js';
+import { assertSafeShopRole } from './xp-role-policy.js';
+import {
+  enqueueLevelRoles,
+  pendingLevelRoleIds,
+  scheduleLevelRoleSync,
+} from './xp-level-roles.js';
 import { XP_GAMES, unifiedSlotSettings } from './xp-games.js';
 import { memberIds, withMemberNames } from './xp-member-names.js';
 import {
@@ -246,6 +252,27 @@ export class XpStore {
       if (current.version !== expectedVersion)
         throw new XpError('SETTINGS_CONFLICT');
       const value = validateXpSettings(section, patch, current.value);
+      if (section === 'levelroles') {
+        for (const rule of value.rules) {
+          if (
+            value.enabled ||
+            !current.value.rules.some((old) => old.roleId === rule.roleId)
+          )
+            assertSafeShopRole(
+              actor.roles?.find((role) => role.id === rule.roleId),
+              guildId,
+              this,
+            );
+          if (
+            this.database
+              .prepare(
+                'SELECT 1 FROM xp_products WHERE guild_id=? AND role_id=?',
+              )
+              .get(guildId, rule.roleId)
+          )
+            throw new XpError('LEVEL_ROLE_CONFLICT');
+        }
+      }
       if (
         section === 'activity' &&
         (current.value.excludedRoleIds.length !==
@@ -264,6 +291,13 @@ export class XpStore {
             ? Object.keys(value.adminRoles)
             : value.adminRoleIds;
         for (const roleId of roleIds) {
+          if (
+            this.settings(guildId, 'levelroles').value.rules.some(
+              (rule) => rule.roleId === roleId,
+            ) ||
+            pendingLevelRoleIds(this, guildId).includes(roleId)
+          )
+            throw new XpError('LEVEL_ROLE_CONFLICT');
           const role = actor.roles?.find((item) => item.id === roleId);
           if (
             this.database
@@ -324,6 +358,12 @@ export class XpStore {
           JSON.stringify(value),
           timestamp,
           actor.userId,
+        );
+      if (section === 'levelroles')
+        scheduleLevelRoleSync(
+          this,
+          guildId,
+          current.value.rules.map((rule) => rule.roleId),
         );
       if (
         section === 'nickname' ||
@@ -791,6 +831,7 @@ export class XpStore {
   }
 
   resetBalance(guildId, userId, timestamp, reason) {
+    const levelRoleIds = pendingLevelRoleIds(this, guildId, userId);
     cancelMemberPvp(this, guildId, userId, timestamp, reason);
     const member = this.member(guildId, userId);
     this.applyXp(guildId, userId, -member.xp_milli, {
@@ -814,9 +855,11 @@ export class XpStore {
     `,
       )
       .run(guildId, userId);
+    enqueueLevelRoles(this, guildId, userId, timestamp, levelRoleIds);
   }
 
   enqueueNickname(guildId, userId, timestamp) {
+    enqueueLevelRoles(this, guildId, userId, timestamp);
     const member = this.member(guildId, userId);
     const pending = this.database
       .prepare(
@@ -844,7 +887,13 @@ export class XpStore {
       );
   }
 
-  claimJob(guildId, timestamp, leaseMs = 30000, excludedUserIds = []) {
+  claimJob(
+    guildId,
+    timestamp,
+    leaseMs = 30000,
+    excludedUserIds = [],
+    kind = 'nickname',
+  ) {
     if (
       !Number.isSafeInteger(timestamp) ||
       !Number.isSafeInteger(leaseMs) ||
@@ -855,28 +904,30 @@ export class XpStore {
       excludedUserIds.some((id) => typeof id !== 'string')
     )
       throw new XpError('INVALID_JOB');
+    if (!['nickname', 'levelrole'].includes(kind))
+      throw new XpError('INVALID_JOB');
     return this.transaction(() => {
       this.database
         .prepare(
           `
         UPDATE xp_jobs SET state = 'review', claim_token = NULL, claimed_until = NULL
-        WHERE guild_id = ? AND state = 'processing' AND claimed_until <= ? AND attempts >= 3
+        WHERE guild_id = ? AND kind = ? AND state = 'processing' AND claimed_until <= ? AND attempts >= 3
       `,
         )
-        .run(guildId, timestamp);
+        .run(guildId, kind, timestamp);
       const job = this.database
         .prepare(
           `
         SELECT j.* FROM xp_jobs j JOIN xp_members m
           ON m.guild_id = j.guild_id AND m.user_id = j.user_id
-        WHERE j.guild_id = ? AND m.active = 1 AND m.generation = j.generation AND m.reset_version = j.reset_version
+        WHERE j.guild_id = ? AND j.kind = ? AND m.active = 1 AND m.generation = j.generation AND m.reset_version = j.reset_version
           AND ((j.state = 'pending' AND j.available_at <= ?)
             OR (j.state = 'processing' AND j.claimed_until <= ?))
           ${excludedUserIds.length ? `AND j.user_id NOT IN (${excludedUserIds.map(() => '?').join(',')})` : ''}
           AND j.attempts < 3 ORDER BY j.id LIMIT 1
       `,
         )
-        .get(guildId, timestamp, timestamp, ...excludedUserIds);
+        .get(guildId, kind, timestamp, timestamp, ...excludedUserIds);
       if (!job) return null;
       const token = randomUUID();
       return this.database

@@ -431,7 +431,7 @@ describe('Durable configured Discord logs', () => {
     migrateXpDatabase(store.database);
     expect(
       store.database.prepare('PRAGMA user_version').get().user_version,
-    ).to.equal(11);
+    ).to.equal(12);
     expect(snapshot()).to.deep.equal(before);
     expect(records()).to.have.length(0);
   });

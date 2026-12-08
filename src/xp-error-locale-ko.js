@@ -1,4 +1,7 @@
 export const XP_ERRORS_KO = Object.freeze({
+  LEVEL_ROLE_CONFLICT:
+    '레벨 역할은 상점 상품이나 관리자·추첨 관리자 역할과 함께 사용할 수 없습니다. 진행 중인 역할 회수도 완료해야 합니다.',
+  LEVEL_ROLE_STALE: '레벨 또는 설정이 변경되어 역할 동기화를 다시 시도합니다.',
   STALE_MEMBER: '서버 가입 상태가 변경되었습니다. 잠시 후 다시 시도해 주세요.',
   STALE_REQUEST:
     '경험치 이전 전의 요청은 다시 실행할 수 없습니다. 대시보드를 새로고침하거나 봇 명령어를 새로 실행해 주세요.',

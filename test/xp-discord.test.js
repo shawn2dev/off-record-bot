@@ -13,6 +13,7 @@ import {
 } from '../src/xp-discord.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
 import { XpStore } from '../src/xp-store.js';
+import { XpError } from '../src/xp-errors.js';
 import { DEFAULT_BLOCKED_ROLE_PERMISSIONS } from '../src/xp-role-policy.js';
 
 describe('Owner guild administration Discord adapter', () => {
@@ -191,6 +192,11 @@ function fixture(store) {
       async put(route, { signal }) {
         signal.throwIfAborted();
         calls.push(['addRole', route.split('/').at(-1)]);
+      },
+      async delete(route, { signal }) {
+        signal.throwIfAborted();
+        calls.push(['removeRole', route.split('/').at(-1)]);
+        member.roles.cache.delete(route.split('/').at(-1));
       },
       async patch(route, { body, signal }) {
         signal.throwIfAborted();
@@ -889,6 +895,7 @@ describe('Trusted Discord economy adapter', () => {
     const { discord, calls } = fixture();
     for (const action of [
       () => discord.addRole(userId, roleId, { joinedAt: 1 }),
+      () => discord.removeRole(userId, roleId, { joinedAt: 1 }),
       () => discord.setNickname(userId, '이름', { joinedAt: 1 }),
     ]) {
       let caught;
@@ -906,6 +913,39 @@ describe('Trusted Discord economy adapter', () => {
       ['addRole', roleId],
       ['nickname', null],
     ]);
+  });
+
+  it('fences role removals after member lookup, uses the role DELETE endpoint and invalidates cached membership', async () => {
+    const { discord, calls, client } = fixture();
+    expect((await discord.member(userId)).roleIds).to.deep.equal([roleId]);
+    let guardCalls = 0;
+    const guard = () => {
+      guardCalls += 1;
+      throw new XpError('LEVEL_ROLE_STALE');
+    };
+    for (const action of ['addRole', 'removeRole']) {
+      let caught;
+      try {
+        await discord[action](userId, roleId, { joinedAt: 12, guard });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught?.message).to.equal('LEVEL_ROLE_STALE');
+    }
+    expect(guardCalls).to.equal(2);
+    expect(calls.filter(Array.isArray)).to.have.length(0);
+    const original = client.rest.delete;
+    let path;
+    client.rest.delete = (route, options) => {
+      path = route;
+      return original(route, options);
+    };
+    await discord.removeRole(userId, roleId, { joinedAt: 12 });
+    expect(path).to.equal(
+      `/guilds/${guildId}/members/${userId}/roles/${roleId}`,
+    );
+    expect(calls.filter(Array.isArray)).to.deep.equal([['removeRole', roleId]]);
+    expect((await discord.member(userId)).roleIds).to.deep.equal([]);
   });
 
   it('reports nickname permission failures and refuses disconnected guild calls', async () => {

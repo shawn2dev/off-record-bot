@@ -88,7 +88,7 @@ describe('Guild member display names', () => {
     expect(store.attendanceProfile(guild, user, 1)).to.deep.equal(attendance);
     expect(
       store.database.prepare('PRAGMA user_version').get().user_version,
-    ).to.equal(11);
+    ).to.equal(12);
     expect(
       store.database.prepare('PRAGMA integrity_check').get().integrity_check,
     ).to.equal('ok');

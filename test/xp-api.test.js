@@ -910,6 +910,105 @@ describe('Authenticated HTTP API', () => {
       redirect: 'manual',
     });
 
+  it('protects level-role settings, history and sync with their own delegatable permission', async () => {
+    expect(
+      (await request(base, config, token, '/api/levelroles/jobs')).status,
+    ).to.equal(403);
+    expect(
+      (await request(base, config, token, '/api/settings/levelroles')).status,
+    ).to.equal(403);
+    expect(
+      (
+        await request(base, config, token, '/api/levelroles/sync', {
+          method: 'POST',
+          body: '{}',
+        })
+      ).status,
+    ).to.equal(403);
+    const adminRole = '333333333333333333';
+    store.updateSettings(
+      GUILD,
+      'access',
+      { adminRoles: { [adminRole]: ['levelroles.manage'] } },
+      0,
+      {
+        userId: XP_OWNER_ID,
+        roleIds: [],
+      },
+      Date.now(),
+    );
+    membership.roleIds = [adminRole];
+    token = (await login(running.api.auth, config)).accessToken;
+    const settings = await request(
+      base,
+      config,
+      token,
+      '/api/settings/levelroles',
+    );
+    expect(settings.status).to.equal(200);
+    expect((await settings.json()).value).to.deep.equal({
+      enabled: false,
+      rules: [],
+    });
+    const history = await request(
+      base,
+      config,
+      token,
+      '/api/levelroles/jobs?limit=5&before=10',
+    );
+    expect(history.status).to.equal(200);
+    expect((await history.json()).action).to.equal('levelroles.status');
+    const synced = await request(base, config, token, '/api/levelroles/sync', {
+      method: 'POST',
+      body: '{}',
+    });
+    expect(synced.status).to.equal(200);
+    expect((await synced.json()).action).to.equal('levelroles.sync');
+    expect((await request(base, config, token, '/api/jobs')).status).to.equal(
+      403,
+    );
+  });
+
+  it('validates level-role sync bodies and history cursors without invoking the worker for malformed requests', async () => {
+    identity = XP_OWNER_ID;
+    token = (await login(running.api.auth, config)).accessToken;
+    for (const path of [
+      '/api/levelroles/jobs?guildId=other',
+      '/api/levelroles/jobs?before=bad',
+      '/api/levelroles/jobs?limit=0',
+    ]) {
+      expect((await request(base, config, token, path)).status).to.equal(400);
+    }
+    for (const body of ['[]', '{"after":"0"}', '{"guildId":"other"}'])
+      expect(
+        (
+          await request(base, config, token, '/api/levelroles/sync', {
+            method: 'POST',
+            body,
+          })
+        ).status,
+      ).to.equal(400);
+    expect(calls).to.have.length(0);
+    const saved = await request(
+      base,
+      config,
+      token,
+      '/api/settings/levelroles',
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          version: 0,
+          patch: { enabled: false, rules: [] },
+        }),
+      },
+    );
+    expect(saved.status).to.equal(200);
+    expect(store.settings(GUILD, 'levelroles').version).to.equal(1);
+    expect(
+      (await request(base, config, token, '/api/levelroles/jobs')).status,
+    ).to.equal(200);
+  });
+
   it('protects every hosting surface with authenticated owner identity before reading raw bodies', async () => {
     const hosting = {
       status: sinon.stub().returns({ items: [] }),

@@ -31,6 +31,7 @@ export const XP_PERMISSIONS = Object.freeze([
   'access.manage',
   'gift.manage',
   'nickname.manage',
+  'levelroles.manage',
   'games.manage',
   'raffle.manage',
   'shop.manage',
@@ -60,6 +61,7 @@ const defaults = {
   access: { adminRoles: {} },
   gift: { enabled: true, feePercent: 15 },
   nickname: { enabled: false, template: '[lv.{레벨}]', excludedRoleIds: [] },
+  levelroles: { enabled: false, rules: [] },
   raffle: {
     maxAmountXp: 10000,
     maxDurationMinutes: 1440,
@@ -102,6 +104,28 @@ export function validateXpSettings(section, patch, current) {
     throw new XpError('INVALID_SETTINGS');
   }
   const value = { ...current, ...patch };
+  if (
+    section === 'levelroles' &&
+    (typeof value.enabled !== 'boolean' ||
+      !Array.isArray(value.rules) ||
+      value.rules.length > 100 ||
+      new Set(value.rules.map((rule) => rule?.roleId)).size !==
+        value.rules.length ||
+      value.rules.some(
+        (rule) =>
+          !isObject(rule) ||
+          Object.keys(rule).sort().join(',') !==
+            'fromLevel,removeLevel,roleId' ||
+          typeof rule.roleId !== 'string' ||
+          !/^\d{17,20}$/.test(rule.roleId) ||
+          !Number.isSafeInteger(rule.fromLevel) ||
+          rule.fromLevel < 0 ||
+          (rule.removeLevel !== null &&
+            (!Number.isSafeInteger(rule.removeLevel) ||
+              rule.removeLevel <= rule.fromLevel)),
+      ))
+  )
+    throw new XpError('INVALID_SETTINGS');
   if (
     section === 'bot' &&
     (typeof value.paused !== 'boolean' ||

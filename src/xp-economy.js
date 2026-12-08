@@ -1,5 +1,11 @@
 import { randomInt, randomUUID, createHash } from 'node:crypto';
 import { XpError } from './xp-errors.js';
+import {
+  pendingLevelRoleIds,
+  scheduleLevelRoleSync,
+  sweepLevelRoles,
+  runLevelRoleJob,
+} from './xp-level-roles.js';
 import { canManage, validateXpSettings } from './xp-settings.js';
 import {
   drawGame,
@@ -31,6 +37,7 @@ const readActions = new Set([
   'shop.list',
   'orders.list',
   'nickname.status',
+  'levelroles.status',
   'admin.summary',
   'game.odds',
   'game.records',
@@ -415,6 +422,14 @@ export class XpEconomy {
         return this.nicknameSync(actor, input);
       case 'nickname.status':
         return this.nicknameStatus(actor, input);
+      case 'levelroles.sync':
+        this.allowed(actor, 'levelroles.manage');
+        return this.store.transaction(() => {
+          scheduleLevelRoleSync(this.store, this.guildId);
+          return { scheduled: true };
+        });
+      case 'levelroles.status':
+        return this.nicknameStatus(actor, input, 'levelrole');
       case 'admin.summary':
         return this.summary(actor);
       case 'settings.update':
@@ -800,6 +815,13 @@ export class XpEconomy {
     actor = await this.trusted(actor.userId);
     const save = () => {
       this.allowed(actor, 'shop.manage');
+      if (
+        this.store
+          .settings(this.guildId, 'levelroles')
+          .value.rules.some((rule) => rule.roleId === product.roleId) ||
+        pendingLevelRoleIds(this.store, this.guildId).includes(product.roleId)
+      )
+        fail('LEVEL_ROLE_CONFLICT');
       this.assertCategory(product.categoryId);
       const previous = id
         ? this.db
@@ -1449,26 +1471,29 @@ export class XpEconomy {
     });
   }
 
-  nicknameStatus(actor, input) {
-    this.allowed(actor, 'nickname.manage');
+  nicknameStatus(actor, input, kind = 'nickname') {
+    this.allowed(
+      actor,
+      kind === 'nickname' ? 'nickname.manage' : 'levelroles.manage',
+    );
     const before = cursor(input.before) ?? Number.MAX_SAFE_INTEGER;
     const items = this.db
       .prepare(
         `SELECT id, user_id AS userId, generation, reset_version AS resetVersion,
       state, attempts, error_code AS errorCode, created_at AS createdAt FROM xp_jobs
-      WHERE guild_id = ? AND id < ? ORDER BY id DESC LIMIT 50`,
+      WHERE guild_id = ? AND kind = ? AND id < ? ORDER BY id DESC LIMIT 50`,
       )
-      .all(this.guildId, before);
+      .all(this.guildId, kind, before);
     const sweep = this.db
       .prepare(
-        'SELECT active, after_user_id AS after FROM xp_nickname_sweeps WHERE guild_id = ?',
+        `SELECT active, after_user_id AS after FROM ${kind === 'nickname' ? 'xp_nickname_sweeps' : 'xp_level_role_sweeps'} WHERE guild_id = ?`,
       )
       .get(this.guildId);
     const counts = this.db
       .prepare(
-        'SELECT state, COUNT(*) AS count FROM xp_jobs WHERE guild_id = ? GROUP BY state',
+        'SELECT state, COUNT(*) AS count FROM xp_jobs WHERE guild_id = ? AND kind = ? GROUP BY state',
       )
-      .all(this.guildId);
+      .all(this.guildId, kind);
     return {
       items,
       sweep: { active: Boolean(sweep?.active), after: sweep?.after ?? null },
@@ -1503,7 +1528,7 @@ export class XpEconomy {
       .all(this.guildId);
     const jobs = this.db
       .prepare(
-        'SELECT state, COUNT(*) AS count FROM xp_jobs WHERE guild_id = ? GROUP BY state',
+        "SELECT state, COUNT(*) AS count FROM xp_jobs WHERE guild_id = ? AND kind = 'nickname' GROUP BY state",
       )
       .all(this.guildId);
     return {
@@ -2017,6 +2042,7 @@ export class XpEconomy {
 
   async runTick() {
     await this.pvp.tick();
+    if (!this.closed && this.isAvailable()) sweepLevelRoles(this);
     if (this.activeOrders.size) {
       await Promise.all(this.activeOrders.values());
       await this.raffles.tick();
@@ -2055,6 +2081,16 @@ export class XpEconomy {
       )
       .get(this.guildId, this.clock(), this.clock());
     if (order) await this.processOrder(order.id);
+    if (!this.closed && this.isAvailable()) {
+      const roleJob = this.store.claimJob(
+        this.guildId,
+        this.clock(),
+        30000,
+        [...this.activeGames.keys()],
+        'levelrole',
+      );
+      if (roleJob) await runLevelRoleJob(this, roleJob);
+    }
     if (!this.nicknamePaused && !this.closed && this.isAvailable()) {
       const job = this.store.claimJob(this.guildId, this.clock(), 30000, [
         ...this.activeGames.keys(),

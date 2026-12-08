@@ -31,6 +31,7 @@ const settingsSections = [
   'access',
   'gift',
   'nickname',
+  'levelroles',
   'games',
   'raffle',
   'shop',
@@ -866,6 +867,14 @@ export class XpApi {
           limit: pageSize(url),
         });
       }
+      if (path === '/api/levelroles/jobs') {
+        assertQuery(url, ['before', 'limit']);
+        requirePermission('levelroles.manage');
+        return execute('levelroles.status', {
+          before: cursor(url),
+          limit: pageSize(url),
+        });
+      }
       if (path === '/api/admin/summary') {
         assertQuery(url, []);
         if (!permissions.length) throw new XpApiError('FORBIDDEN', 403);
@@ -1012,6 +1021,11 @@ export class XpApi {
         requirePermission('nickname.manage');
         assertBody(body, ['after']);
         return execute('nickname.sync', body);
+      }
+      if (path === '/api/levelroles/sync') {
+        requirePermission('levelroles.manage');
+        assertBody(body, []);
+        return execute('levelroles.sync', body);
       }
     }
     throw new XpApiError('NOT_FOUND', 404);

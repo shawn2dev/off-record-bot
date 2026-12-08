@@ -295,7 +295,7 @@ describe('DB-only owner hosting service', function () {
       fs.rmSync(backup);
       store.database.prepare('VACUUM INTO ?').run(backup);
       await prepare();
-      expect(hosting.job.preview.schemaVersion).to.equal(11);
+      expect(hosting.job.preview.schemaVersion).to.equal(12);
     });
   });
 

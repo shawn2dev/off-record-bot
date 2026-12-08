@@ -1,7 +1,7 @@
 import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -397,6 +397,49 @@ export function migrateXpDatabase(database) {
         ALTER TABLE xp_pvp_matches ADD COLUMN animation_pending INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE xp_pvp_matches ADD COLUMN animation_until INTEGER NOT NULL DEFAULT 0;
       `);
+    }
+    if (version < 12) {
+      const jobColumns = database
+        .prepare('PRAGMA table_info(xp_jobs)')
+        .all()
+        .map((column) => column.name);
+      const fields =
+        'id,guild_id,user_id,kind,generation,reset_version,state,attempts,available_at,claimed_until,claim_token,error_code,created_at';
+      if (
+        jobColumns.some(
+          (name) =>
+            !fields.split(',').includes(name) && name !== 'role_ids_json',
+        )
+      )
+        throw new Error('The XP job schema contains unsupported columns.');
+      database.exec(`
+        CREATE TABLE xp_jobs_next (
+          id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('nickname', 'levelrole')),
+          generation INTEGER NOT NULL, reset_version INTEGER NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('pending', 'processing', 'completed', 'review', 'cancelled')),
+          attempts INTEGER NOT NULL DEFAULT 0, available_at INTEGER NOT NULL,
+          claimed_until INTEGER, claim_token TEXT, error_code TEXT,
+          created_at INTEGER NOT NULL, role_ids_json TEXT NOT NULL DEFAULT '[]'
+        );
+        INSERT INTO xp_jobs_next SELECT ${fields}, ${jobColumns.includes('role_ids_json') ? 'role_ids_json' : "'[]'"} FROM xp_jobs;
+        DROP TABLE xp_jobs;
+        ALTER TABLE xp_jobs_next RENAME TO xp_jobs;
+        CREATE INDEX xp_jobs_due ON xp_jobs (guild_id, kind, state, available_at, id);
+      `);
+      if (
+        !database
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='xp_level_role_sweeps'",
+          )
+          .get()
+      )
+        database.exec(`
+          CREATE TABLE xp_level_role_sweeps (
+            guild_id TEXT PRIMARY KEY, after_user_id TEXT NOT NULL DEFAULT '',
+            active INTEGER NOT NULL DEFAULT 1, role_ids_json TEXT NOT NULL
+          );
+        `);
     }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {
