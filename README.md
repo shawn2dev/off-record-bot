@@ -593,7 +593,8 @@ content remains available.
 
 ### Discord game presentation
 
-Discord slots and wheel commands use four spinning frames and a final result.
+Discord slots use three spin segments, fixing one reel after each segment.
+Wheel commands retain four spinning frames and a final result.
 Slots upload one non-looping, fixed-canvas GIF (224×80 pixels) during animation.
 The final embed replaces it with one same-sized PNG of the settled colored cells
 and explicitly removes the old GIF attachment. Both uploads use an
@@ -636,9 +637,9 @@ from Noto Sans KR (SIL OFL 1.1, license included in `src/xp-slot-table-art.js`).
 It needs no production fonts, browser, runtime font downloads or new dependencies.
 The table shares the original slot illustrations and has no artwork credit link.
 
-The four 750 ms spin segments each contain a 450 ms sharp frame and two 150 ms
+The three 750 ms slot spin segments each contain a 450 ms sharp frame and two 150 ms
 vertical glyph-only motion-blur frames. Total time until the settled frame is
-exactly 3 seconds. Reels stop progressively at 1.5, 2.25 and 3 seconds; stopped
+exactly 2.25 seconds. Reels stop progressively at 0.75, 1.5 and 2.25 seconds; stopped
 symbols, colored cells, transparency and the 224×80 canvas never blur or resize.
 The final frame has no delay and does not loop. Slot attachment descriptions
 are omitted to avoid Discord's ALT/alternative-text badge. Existing messages keep their old
@@ -729,8 +730,8 @@ a system font. No external icon files or image services are required.
 New slot messages and probability tables contain no source-credit text, links,
 attachment descriptions or attribution footers. Existing Discord messages are
 not retroactively edited. Wagering, payouts, symbol IDs, canvas sizes, match
-colors, motion blur, progressive stops and the exact three-second animation
-timeline are unchanged. The separate probability-table font atlas retains
+colors and motion blur are unchanged. Slots use the three-step, 2.25-second
+animation timeline described above. The separate probability-table font atlas retains
 its bundled SIL OFL license.
 
 ### Compatible game deployment

@@ -4825,7 +4825,7 @@ describe('XP economy transactions and durable recovery', () => {
     expect(economy.activeGames.size).to.equal(0);
   }).timeout(10000);
 
-  it('waits three seconds for an SDK embed-only GIF response before removing it in the static result', async () => {
+  it('settles after the 2.25-second three-spin GIF before replacing its SDK embed-only response with the static result', async () => {
     await credit(alice);
     const interaction = shopInteraction();
     interaction.commandName = XP_KO.games.slots.command;
@@ -4860,7 +4860,7 @@ describe('XP economy transactions and durable recovery', () => {
           type: 0,
         });
       }
-      expect(performance.now() - uploadedAt).to.be.at.least(2950);
+      expect(performance.now() - uploadedAt).to.be.within(2200, 2900);
       expect(reply.files).to.have.length(1);
       expect(reply.files[0].name).to.match(/-result\.png$/);
       expect(reply.embeds[0].image.url).to.equal(

@@ -4,7 +4,8 @@ import { describe, it } from 'mocha';
 import { PNG } from 'pngjs';
 import { GifReader } from 'omggif';
 import artwork from '../src/xp-slot-art.js';
-import { slotAnimationImage, slotImage } from '../src/xp-slot-image.js';
+import { slotImage } from '../src/xp-slot-image.js';
+import { gameAnimationFrames } from '../src/xp-game-ui.js';
 
 const symbols = ['cherry', 'lemon', 'seven'];
 
@@ -48,15 +49,18 @@ describe('Original slot artwork and unchanged image contracts', () => {
           const won = new Set(reels).size < 3;
           const png = slotImage(reels, { won });
           const settled = PNG.sync.read(png);
-          const frames = Array.from({ length: 4 }, (_, frame) => ({
-            reels: reels.map((id, cell) =>
-              frame >= cell + 2 ? id : symbols[(frame + cell) % symbols.length],
-            ),
-            spinning: true,
-            won,
-            moving: reels.map((_, cell) => frame < cell + 2),
-          }));
-          const animated = slotAnimationImage([...frames, { reels, won }]);
+          const [animation] = gameAnimationFrames({
+            id: 1,
+            game: 'slots',
+            userId: '222222222222222222',
+            reels,
+            amountXp: 1000,
+            multiplierMilli: won ? 1000 : 0,
+            payoutXp: won ? 1000 : 0,
+            netXp: won ? 0 : -1000,
+            profile: { xp: 1000 },
+          });
+          const animated = animation.files[0].attachment;
           const gif = new GifReader(animated);
           expect([
             settled.width,
@@ -67,13 +71,13 @@ describe('Original slot artwork and unchanged image contracts', () => {
           expect(png.length).to.be.lessThan(65536);
           expect(animated.length).to.be.lessThan(65536);
           expect(gif.loopCount()).to.equal(null);
-          expect(gif.numFrames()).to.equal(13);
+          expect(gif.numFrames()).to.equal(10);
           expect(
             Array.from(
               { length: gif.numFrames() },
               (_, frame) => gif.frameInfo(frame).delay,
             ),
-          ).to.deep.equal([45, 15, 15, 45, 15, 15, 45, 15, 15, 45, 15, 15, 0]);
+          ).to.deep.equal([45, 15, 15, 45, 15, 15, 45, 15, 15, 0]);
         });
       }
     }

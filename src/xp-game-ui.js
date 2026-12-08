@@ -7,6 +7,7 @@ import {
 } from 'discord.js';
 import {
   GAME_ANIMATION_FRAME_COUNT,
+  SLOT_ANIMATION_FRAME_COUNT,
   SLOT_SYMBOLS,
   gameItems,
   legacySlotReels,
@@ -37,7 +38,7 @@ function slotReels(result) {
 
 function visibleSlotReels(reels, frame) {
   return reels.map((id, index) =>
-    frame === undefined || frame >= index + 2
+    frame === undefined || frame >= index + 1
       ? id
       : SLOT_SYMBOLS[(frame + index) % SLOT_SYMBOLS.length].id,
   );
@@ -114,12 +115,12 @@ export function gameReply(
       attachment: animate
         ? slotAnimationImage([
             ...Array.from(
-              { length: GAME_ANIMATION_FRAME_COUNT },
+              { length: SLOT_ANIMATION_FRAME_COUNT },
               (_, index) => ({
                 reels: visibleSlotReels(reels, index),
                 spinning: true,
                 won,
-                moving: reels.map((_, cell) => index < cell + 2),
+                moving: reels.map((_, cell) => index < cell + 1),
               }),
             ),
             { reels, spinning: false, won },

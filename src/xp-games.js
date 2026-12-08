@@ -5,6 +5,7 @@ import { XP_KO } from './xp-locale-ko.js';
 export const XP_GAMES = Object.freeze(['slots', 'wheel', 'oddEven', 'dice']);
 export const XP_PVP_GAMES = Object.freeze(['oddEven', 'dice']);
 export const GAME_ANIMATION_FRAME_COUNT = 4;
+export const SLOT_ANIMATION_FRAME_COUNT = 3;
 export const GAME_ANIMATION_INTERVAL_MS = 750;
 export const GAME_EXECUTION_TIMEOUT_MS = 10000;
 export const SLOT_SYMBOLS = Object.freeze([

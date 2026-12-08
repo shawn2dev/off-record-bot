@@ -26,8 +26,8 @@ import { XpTracker } from './xp-tracker.js';
 import { XP_KO } from './xp-locale-ko.js';
 import { gameAnimationFrames, uploadedSlotAttachment } from './xp-game-ui.js';
 import {
-  GAME_ANIMATION_FRAME_COUNT,
   GAME_ANIMATION_INTERVAL_MS,
+  SLOT_ANIMATION_FRAME_COUNT,
   XP_PVP_GAMES,
 } from './xp-games.js';
 import { XpError } from './xp-errors.js';
@@ -365,7 +365,7 @@ export async function handleXpInteraction(
               stage = 'wait';
               await delay(
                 GAME_ANIMATION_INTERVAL_MS *
-                  (result.game === 'slots' ? GAME_ANIMATION_FRAME_COUNT : 1),
+                  (result.game === 'slots' ? SLOT_ANIMATION_FRAME_COUNT : 1),
                 undefined,
                 { signal },
               );

@@ -10,8 +10,7 @@ import {
   drawGame,
   gameItems,
   gameRtp,
-  GAME_ANIMATION_FRAME_COUNT,
-  GAME_ANIMATION_INTERVAL_MS,
+  SLOT_ANIMATION_FRAME_COUNT,
   legacySlotReels,
   validateGameSettings,
   validateWheelAnimationFrames,
@@ -374,7 +373,7 @@ describe('Manual game probabilities and immutable visual results', () => {
       display: { items: gameItems(game, config) },
     };
   };
-  it('uploads one fixed-canvas GIF with four sharp states, vertical motion frames and an exact three-second timeline', () => {
+  it('stops one reel after each of three spins in a fixed-canvas GIF lasting exactly 2.25 seconds', () => {
     const value = result('slots');
     const snapshot = structuredClone(value);
     const frames = gameAnimationFrames(value);
@@ -384,22 +383,21 @@ describe('Manual game probabilities and immutable visual results', () => {
     expect(animated.embeds[0]).not.to.have.property('fields');
     const gif = new GifReader(animated.files[0].attachment);
     expect([gif.width, gif.height]).to.deep.equal([224, 80]);
-    expect(gif.numFrames()).to.equal(GAME_ANIMATION_FRAME_COUNT * 3 + 1);
+    expect(gif.numFrames()).to.equal(SLOT_ANIMATION_FRAME_COUNT * 3 + 1);
     expect(gif.loopCount()).to.equal(null);
     expect(
       Array.from(
         { length: gif.numFrames() },
         (_, index) => gif.frameInfo(index).delay,
       ).reduce((sum, delay) => sum + delay * 10, 0),
-    ).to.equal(GAME_ANIMATION_FRAME_COUNT * GAME_ANIMATION_INTERVAL_MS);
+    ).to.equal(2250);
     const expected = [
       ['cherry', 'lemon', 'seven'],
-      ['lemon', 'seven', 'cherry'],
-      ['seven', 'cherry', 'lemon'],
-      ['seven', 'seven', 'seven'],
+      ['seven', 'seven', 'cherry'],
+      ['seven', 'seven', 'lemon'],
     ];
     for (let index = 0; index < gif.numFrames(); index += 1) {
-      const finalFrame = index === GAME_ANIMATION_FRAME_COUNT * 3;
+      const finalFrame = index === SLOT_ANIMATION_FRAME_COUNT * 3;
       const step = Math.floor(index / 3);
       const motionBlur = [0, 6, 12][index % 3];
       expect(gif.frameInfo(index)).to.include({
@@ -432,7 +430,7 @@ describe('Manual game probabilities and immutable visual results', () => {
               spinning: true,
               won: true,
               motionBlur,
-              moving: [0, 1, 2].map((cell) => step < cell + 2),
+              moving: [0, 1, 2].map((cell) => step < cell + 1),
             }),
       );
       if (!finalFrame && motionBlur === 0)
