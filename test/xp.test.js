@@ -84,23 +84,25 @@ describe('XP rules', () => {
   });
 
   it('reduces self mute or self deafen once and ignores server mute', () => {
-    expect(
-      voiceMultiplier({ channelId: 'voice', serverMute: true }, 2),
-    ).to.equal(1);
-    expect(voiceMultiplier({ channelId: 'voice', selfMute: true }, 2)).to.equal(
-      0.5,
-    );
-    expect(voiceMultiplier({ channelId: 'voice', selfDeaf: true }, 2)).to.equal(
-      0.5,
-    );
-    expect(
-      voiceMultiplier(
-        { channelId: 'voice', selfMute: true, selfDeaf: true },
-        2,
-      ),
-    ).to.equal(0.5);
-    expect(voiceMultiplier({ channelId: 'voice' }, 1)).to.equal(0);
-    expect(voiceMultiplier({ channelId: 'voice' }, 2, true)).to.equal(0);
+    for (const humans of [1, 2]) {
+      expect(
+        voiceMultiplier(
+          { channelId: 'voice', serverMute: true, serverDeaf: true },
+          humans,
+        ),
+      ).to.equal(1);
+      for (const flags of [
+        { selfMute: true },
+        { selfDeaf: true },
+        { selfMute: true, selfDeaf: true },
+      ])
+        expect(
+          voiceMultiplier({ channelId: 'voice', ...flags }, humans),
+        ).to.equal(0.5);
+      expect(voiceMultiplier({ channelId: 'voice' }, humans, true)).to.equal(0);
+    }
+    expect(voiceMultiplier({ channelId: 'voice' }, 0)).to.equal(0);
+    expect(voiceMultiplier({ channelId: null }, 1)).to.equal(0);
   });
 
   it('settles mute transitions without applying the final state retroactively', () => {
@@ -169,7 +171,7 @@ describe('XP gateway tracking', () => {
     }
   }
 
-  it('recomputes eligibility for the remaining member when a human leaves voice', () => {
+  it('continues paying the remaining member normally when a human leaves voice', () => {
     withTracker(({ store, guild, tracker, state }) => {
       state('first', 'voice');
       const previous = state('second', 'voice');
@@ -177,12 +179,40 @@ describe('XP gateway tracking', () => {
       tracker.voice(previous, state('second', null), 120000);
       tracker.checkpoint(300000);
       expect(store.profile('guild', 'first')).to.include({
-        xp: 8,
+        xp: 20,
         voiceMs: 300000,
       });
       expect(store.profile('guild', 'second')).to.include({
         xp: 0,
         voiceMs: 120000,
+      });
+    });
+  });
+
+  it('pays solo intervals across joins, leaves and mute changes without resetting progress or paying disconnected time', () => {
+    withTracker(({ store, guild, tracker, state }) => {
+      const first = state('first', 'voice');
+      tracker.start(guild, ['first', 'second'], 0);
+      const second = state('second', 'voice');
+      tracker.voice({ channelId: null }, second, 60000);
+      tracker.voice(second, state('second', null), 120000);
+      const muted = state('first', 'voice', { selfMute: true });
+      tracker.voice(first, muted, 180000);
+      tracker.checkpoint(300000);
+      expect(store.profile('guild', 'first')).to.include({
+        xp: 16,
+        voiceMs: 300000,
+      });
+      tracker.voice(muted, state('first', null), 420000);
+      tracker.checkpoint(600000);
+      expect(store.profile('guild', 'first')).to.include({
+        xp: 16,
+        voiceMs: 420000,
+      });
+      expect(store.session('guild', 'first')).to.equal(undefined);
+      expect(store.profile('guild', 'second')).to.include({
+        xp: 0,
+        voiceMs: 60000,
       });
     });
   });
@@ -206,7 +236,7 @@ describe('XP gateway tracking', () => {
     });
   });
 
-  it('does not count bots towards occupancy and excludes AFK and configured channels', () => {
+  it('pays a lone human even with a bot present, but excludes bots, AFK and configured channels', () => {
     withTracker(
       ({ store, guild, tracker, state }) => {
         state('solo', 'voice');
@@ -228,7 +258,8 @@ describe('XP gateway tracking', () => {
           0,
         );
         tracker.checkpoint(300000);
-        for (const userId of ['solo', 'bot', 'afk-first', 'excluded-first']) {
+        expect(store.profile('guild', 'solo').xp).to.equal(20);
+        for (const userId of ['bot', 'afk-first', 'excluded-first']) {
           expect(store.profile('guild', userId).xp).to.equal(0);
         }
         expect(store.session('guild', 'bot')).to.equal(undefined);
@@ -281,7 +312,7 @@ describe('XP gateway tracking', () => {
     });
   });
 
-  it('resets departing members and immediately updates remaining voice eligibility', () => {
+  it('resets departing members while continuing normal voice rewards for the remaining member', () => {
     withTracker(({ store, guild, tracker, state }) => {
       const first = state('first', 'voice');
       state('second', 'voice');
@@ -290,7 +321,7 @@ describe('XP gateway tracking', () => {
       tracker.leave({ id: 'first', guild, user: first.member.user }, 120000);
       tracker.checkpoint(300000);
       expect(store.profile('guild', 'first')).to.include({ xp: 0, rank: null });
-      expect(store.profile('guild', 'second').xp).to.equal(8);
+      expect(store.profile('guild', 'second').xp).to.equal(20);
     });
   });
 });

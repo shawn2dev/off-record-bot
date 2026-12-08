@@ -5,7 +5,7 @@ export const XP_SETTINGS = Object.freeze({
   voiceIntervalMs: 300000,
   attendanceXp: 500,
   mutedMultiplier: 0.5,
-  minimumVoiceMembers: 2,
+  minimumVoiceMembers: 1,
 });
 
 export const DEFAULT_LEVEL_FORMULA = Object.freeze({

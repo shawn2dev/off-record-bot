@@ -143,12 +143,14 @@ Level numbering starts at 0. Fractional XP is stored in milli-XP; displayed XP
 is rounded down. All distinct messages count in statistics, including messages
 inside the award cooldown. Bots and webhooks are ignored.
 
-Voice XP requires at least two human members in a channel. The server AFK
+Voice XP is awarded even when a human is alone in a channel; no second member
+is required. The same configurable self-mute reduction applies to solo and
+shared channels. The server AFK
 channel and explicitly excluded channels earn no XP. State changes weight the
 elapsed parts of each interval: 2 minutes unmuted plus 3 minutes self-muted
 earns 14 XP. Moving channels preserves interval progress; disconnecting from
 voice discards an incomplete interval. Voice statistics include connected time,
-even when the user is solo or in an excluded channel. XP is booked on the day
+even when the user is in an excluded channel. XP is booked on the day
 it is settled; voice duration is split at Korean midnight.
 
 The dashboard's **서버 운영 → 활동 경험치** page uses versioned

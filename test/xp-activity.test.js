@@ -171,7 +171,7 @@ describe('Configurable activity XP and quadratic level rules', () => {
     expect(store.member(guildId, userId).xp_milli).to.equal(36000);
   });
 
-  it('retains the existing self-flag scope and minimum occupancy in gateway tracking', () => {
+  it('retains the existing self-flag scope and muted reduction when a voice member becomes solo', () => {
     save(store, { voiceMuteReductionPercent: 25 });
     const guild = {
       id: guildId,
@@ -204,8 +204,37 @@ describe('Configurable activity XP and quadratic level rules', () => {
     guild.voiceStates.cache.delete(XP_OWNER_ID);
     tracker.voice(second, { ...second, channelId: null }, 300000);
     tracker.checkpoint(600000);
-    expect(store.member(guildId, userId).xp_milli).to.equal(15000);
+    expect(store.member(guildId, userId).xp_milli).to.equal(30000);
   });
+
+  for (const reduction of [0, 25, 50, 100])
+    it(`applies ${reduction}% reduction to a self-muted solo member from gateway bootstrap`, () => {
+      save(store, { voiceMuteReductionPercent: reduction });
+      const guild = {
+        id: guildId,
+        afkChannelId: null,
+        voiceStates: { cache: new Map() },
+      };
+      guild.voiceStates.cache.set(userId, {
+        id: userId,
+        guild,
+        channelId: 'voice',
+        member: { user: { bot: false } },
+        selfMute: true,
+        selfDeaf: true,
+      });
+      const tracker = new XpTracker(store, guildId);
+      tracker.start(guild, [userId], 0);
+      tracker.checkpoint(300000);
+      expect(store.member(guildId, userId).xp_milli).to.equal(
+        (20000 * (100 - reduction)) / 100,
+      );
+      tracker.checkpoint(600000);
+      expect(store.member(guildId, userId).xp_milli).to.equal(
+        (40000 * (100 - reduction)) / 100,
+      );
+      expect(store.session(guildId, userId).multiplier).to.equal(0.5);
+    });
 
   it('never bypasses excluded roles even when self-mute reduction is disabled', () => {
     store.observeMemberRoles(guildId, userId, [roleId], 0);

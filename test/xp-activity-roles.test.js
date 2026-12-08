@@ -344,14 +344,14 @@ describe('Activity reward role exclusions', () => {
     expect(store.checkIn(guildId, userId, now).awarded).to.equal(true);
   });
 
-  it('bootstraps roles, preserves excluded humans in voice occupancy and clears roles on suspension', () => {
+  it('bootstraps solo voice rewards without bypassing excluded roles and clears roles on suspension', () => {
     save({ excludedRoleIds: [roleId] });
     const excluded = member([roleId]);
     const eligible = member([], XP_OWNER_ID);
     const states = [excluded, eligible].map((item) => ({
       id: item.id,
       member: item,
-      channelId: 'voice',
+      channelId: `voice-${item.id}`,
       selfMute: false,
       serverMute: false,
     }));
