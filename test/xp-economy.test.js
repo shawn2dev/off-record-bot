@@ -4336,9 +4336,15 @@ describe('XP economy transactions and durable recovery', () => {
     const latest = latestReply.embeds[0];
     expect(latest.description).to.match(/^\*\*꽝 확률: 12%\*\*/);
     const expectedImage = slotOddsImage(XP_KO.slotTableHeaders, [
-      { symbol: 'cherry', cells: ['체리', '50%', '0.5배', '1.6배'] },
-      { symbol: 'lemon', cells: ['레몬', '40%', '0.96배', '2.1배'] },
-      { symbol: 'seven', cells: ['세븐', '10%', '4배', '30배'] },
+      {
+        symbol: 'cherry',
+        cells: ['체리', '50%', '0.5배 (37.5%)', '1.6배 (12.5%)'],
+      },
+      {
+        symbol: 'lemon',
+        cells: ['레몬', '40%', '0.96배 (28.8%)', '2.1배 (6.4%)'],
+      },
+      { symbol: 'seven', cells: ['세븐', '10%', '4배 (2.7%)', '30배 (0.1%)'] },
     ]);
     expect(latestReply.files[0].attachment.equals(expectedImage)).to.equal(
       true,

@@ -179,9 +179,9 @@ export function slotOddsImage(headers, rows) {
   )
     throw new Error('Invalid slot probability table.');
   tableFont ??= PNG.sync.read(Buffer.from(encodedTableFont.image, 'base64'));
-  const columns = [120, 200, 200, 200];
+  const columns = [120, 200, 280, 280];
   const rowHeight = 64;
-  const image = new PNG({ width: 720, height: rowHeight * 4 });
+  const image = new PNG({ width: 880, height: rowHeight * 4 });
   const background = [26, 27, 29];
   const border = [57, 58, 60];
   for (let offset = 0; offset < image.data.length; offset += 4) {
@@ -191,7 +191,7 @@ export function slotOddsImage(headers, rows) {
   const pixel = (x, y, color) =>
     image.data.set([...color, 255], (y * image.width + x) * 4);
   for (let y = 0; y < image.height; y += 1) {
-    for (const x of [0, 1, 119, 120, 319, 320, 519, 520, 718, 719])
+    for (const x of [0, 1, 119, 120, 319, 320, 599, 600, 878, 879])
       pixel(x, y, border);
   }
   for (const y of [0, 1, 63, 64, 127, 128, 191, 192, 254, 255]) {

@@ -616,11 +616,14 @@ placing another wager or changing XP. It validates the guild-scoped slot round
 and reads **current dashboard settings each time the button is clicked**, including
 when it belongs to an older result. Already-posted tables are not auto-edited.
 The simple four-column PNG table lists symbol, per-cell appearance rate,
-two-match reward and three-match reward. Probabilities and multipliers are rounded
-to at most two decimal places; the default **5.91%** zero-payout probability is
+two-match reward and three-match reward. Each reward includes its match probability,
+such as `0.5배 (43.2%)` for exactly two cherries in any position; triples are
+excluded from the two-match probability. Both match probabilities follow the
+current configured symbol weights, even when a reward is disabled. Probabilities
+and multipliers are rounded to at most two decimal places; the default **5.91%** zero-payout probability is
 shown separately above the table. Disabled rewards or positive rewards rounded
 down to zero also count toward zero-payout probability at that round's bet.
-Detailed match probabilities, RTP, explanations and snapshot footers are omitted.
+Additional probability breakdowns, RTP explanations and snapshot footers are omitted.
 Wheel results have a **확률표** button that opens a new public text embed with
 each current item's emoji, name and appearance probability. It reads current
 dashboard settings on every click, including from older results, rather than

@@ -23,9 +23,18 @@ describe('Compact game results and current probability tables', () => {
   const field = (embed, label) =>
     embed.fields.find((item) => item.name === label).value;
   const defaultRows = [
-    { symbol: 'cherry', cells: ['체리', '60%', '0.5배', '1.6배'] },
-    { symbol: 'lemon', cells: ['레몬', '35.36%', '0.96배', '2.1배'] },
-    { symbol: 'seven', cells: ['세븐', '4.64%', '7.76배', '50배'] },
+    {
+      symbol: 'cherry',
+      cells: ['체리', '60%', '0.5배 (43.2%)', '1.6배 (21.6%)'],
+    },
+    {
+      symbol: 'lemon',
+      cells: ['레몬', '35.36%', '0.96배 (24.25%)', '2.1배 (4.42%)'],
+    },
+    {
+      symbol: 'seven',
+      cells: ['세븐', '4.64%', '7.76배 (0.62%)', '50배 (0.01%)'],
+    },
   ];
   const expectImage = (config, expected) =>
     expect(
@@ -34,7 +43,7 @@ describe('Compact game results and current probability tables', () => {
       ),
     ).to.equal(true);
 
-  it('shows four compact table columns with a separately rounded blank probability and integer theoretical RTP', () => {
+  it('shows exact pair and triple probabilities beside rewards, with separate appearance/blank odds and integer theoretical RTP', () => {
     const config = defaultGameSettings('slots');
     const odds = slotOdds(config, 1000);
     expect(odds.blankProbability).to.equal(0.059065344);
@@ -92,8 +101,8 @@ describe('Compact game results and current probability tables', () => {
     config.outcomes[0].multiplierMilli = 1605;
     config.outcomes[1].pairMultiplierMilli = 965;
     const expected = structuredClone(defaultRows);
-    expected[0].cells[3] = '1.61배';
-    expected[1].cells[2] = '0.97배';
+    expected[0].cells[3] = '1.61배 (21.6%)';
+    expected[1].cells[2] = '0.97배 (24.25%)';
     expectImage(config, expected);
   });
 
@@ -115,7 +124,12 @@ describe('Compact game results and current probability tables', () => {
     expected.forEach((row, index) => {
       row.cells[1] = ['50%', '40%', '10%'][index];
     });
-    expected[0].cells[2] = '0.1배';
+    expected[0].cells[2] = '0.1배 (37.5%)';
+    expected[0].cells[3] = '1.6배 (12.5%)';
+    expected[1].cells[2] = '0.96배 (28.8%)';
+    expected[1].cells[3] = '2.1배 (6.4%)';
+    expected[2].cells[2] = '7.76배 (2.7%)';
+    expected[2].cells[3] = '50배 (0.1%)';
     expectImage(config, expected);
     expect(
       table({
@@ -131,14 +145,14 @@ describe('Compact game results and current probability tables', () => {
 
   it('renders aligned borders and visible headers/rows in a fixed-size PNG and rejects unsupported glyphs or overflowing values', () => {
     const image = PNG.sync.read(reply().files[0].attachment);
-    expect([image.width, image.height]).to.deep.equal([720, 256]);
+    expect([image.width, image.height]).to.deep.equal([880, 256]);
     const color = (x, y) => [
       ...image.data.subarray(
         (y * image.width + x) * 4,
         (y * image.width + x) * 4 + 4,
       ),
     ];
-    for (const x of [0, 119, 319, 519, 719])
+    for (const x of [0, 119, 319, 599, 879])
       expect(color(x, 150)).to.deep.equal([57, 58, 60, 255]);
     for (const y of [0, 63, 127, 191, 255])
       expect(color(200, y)).to.deep.equal([57, 58, 60, 255]);
@@ -160,6 +174,38 @@ describe('Compact game results and current probability tables', () => {
         ...defaultRows.slice(1),
       ]),
     ).to.throw('Slot table value exceeds its column.');
+  });
+
+  it('shows match probabilities even with disabled rewards or zero-weight symbols', () => {
+    const config = defaultGameSettings('slots');
+    config.outcomes[0].pairMultiplierMilli = 0;
+    const expected = structuredClone(defaultRows);
+    expected[0].cells[2] = '0배 (43.2%)';
+    expectImage(config, expected);
+    config.outcomes.forEach((item, index) => {
+      item.weight = index === 1 ? 10000 : 0;
+    });
+    expectImage(config, [
+      { symbol: 'cherry', cells: ['체리', '0%', '0배 (0%)', '1.6배 (0%)'] },
+      {
+        symbol: 'lemon',
+        cells: ['레몬', '100%', '0.96배 (0%)', '2.1배 (100%)'],
+      },
+      { symbol: 'seven', cells: ['세븐', '0%', '7.76배 (0%)', '50배 (0%)'] },
+    ]);
+  });
+
+  it('fits maximum-length reward and probability labels across extreme configured weights', () => {
+    for (const weight of [0, 1, 3333, 5000, 6667, 9999, 10000]) {
+      const config = defaultGameSettings('slots');
+      config.outcomes.forEach((item, index) => {
+        item.weight = [weight, 10000 - weight, 0][index];
+        item.pairMultiplierMilli = 999993;
+        item.multiplierMilli = 999994;
+      });
+      const image = PNG.sync.read(reply(config).files[0].attachment);
+      expect([image.width, image.height]).to.deep.equal([880, 256]);
+    }
   });
 
   it('preserves historical probability math without changing the original config, while current tables reject retired modes', () => {

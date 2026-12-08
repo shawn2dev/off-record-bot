@@ -224,9 +224,13 @@ export function slotOddsReply({ id, settingsVersion, amountXp, config }) {
       cells: [
         XP_KO.gameOutcomes[symbol.id],
         percent(pair.appearanceProbability),
-        XP_KO.slotRewardMultiplier(number.format(pair.multiplierMilli / 1000)),
+        XP_KO.slotRewardMultiplier(
+          number.format(pair.multiplierMilli / 1000),
+          percent(pair.probability),
+        ),
         XP_KO.slotRewardMultiplier(
           number.format(triple.multiplierMilli / 1000),
+          percent(triple.probability),
         ),
       ],
     };

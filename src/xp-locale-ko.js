@@ -333,7 +333,7 @@ export const XP_KO = Object.freeze({
     '2개 일치 보상',
     '3개 일치 보상',
   ],
-  slotRewardMultiplier: (value) => `${value}배`,
+  slotRewardMultiplier: (value, probability) => `${value}배 (${probability})`,
   slotTitle: (amount, result) =>
     `🎰 ${XP_KO.games.slots.command} | ${XP_KO.xpValue(amount).replace(' ', '')} | ${result}`,
   wheelTitle: (amount, result) =>
