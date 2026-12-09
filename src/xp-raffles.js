@@ -141,12 +141,14 @@ export class XpRaffles {
   }
 
   async start(actor, input) {
+    const requestedAmount = this.e.parseAmount(input.amount, 'INVALID_RAFFLE');
     const settings = this.e.store.settings(this.e.guildId, 'raffle');
     const minutes = input.minutes ?? 5;
     const deduct = input.deductXp ?? true;
     const useButton = input.useButton ?? true;
     if (
-      !integer(input.amount, 1, settings.value.maxAmountXp) ||
+      (requestedAmount !== 'all' &&
+        requestedAmount > settings.value.maxAmountXp) ||
       !integer(minutes, 1, settings.value.maxDurationMinutes) ||
       typeof deduct !== 'boolean' ||
       typeof useButton !== 'boolean' ||
@@ -176,20 +178,25 @@ export class XpRaffles {
         fail('SETTINGS_CONFLICT');
       if (!deduct && !this.admin(actor)) fail('FORBIDDEN');
       const stored = this.e.assertGeneration(actor);
+      const amount = this.e.resolveAmount(
+        stored,
+        requestedAmount,
+        settings.value.maxAmountXp,
+      );
       const fee =
         deduct && settings.value.feeEnabled
           ? Number(
-              (BigInt(input.amount) *
+              (BigInt(amount) *
                 BigInt(Math.round(settings.value.feePercent * 100))) /
                 10000n,
             )
           : 0;
-      if (input.amount - fee < 1) fail('INVALID_RAFFLE');
+      if (amount - fee < 1) fail('INVALID_RAFFLE');
       const id = randomBytes(11).toString('hex');
       if (deduct)
         this.e.change(
           actor.userId,
-          -input.amount * 1000,
+          -amount * 1000,
           'raffle_reserve',
           `raffle:reserve:${id}`,
           stored,
@@ -206,9 +213,9 @@ export class XpRaffles {
           this.e.guildId,
           actor.userId,
           input.channelId,
-          input.amount,
+          amount,
           fee,
-          input.amount - fee,
+          amount - fee,
           Number(deduct),
           stored.generation,
           stored.reset_version,
@@ -221,7 +228,7 @@ export class XpRaffles {
         );
       this.e.audit(actor.userId, 'raffle.start', {
         id,
-        amountXp: input.amount,
+        amountXp: amount,
         feeXp: fee,
         deductXp: deduct,
         ...input,

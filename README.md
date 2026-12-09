@@ -346,6 +346,41 @@ Retries retain that rate
 even after settings change. Legacy receipts without rate metadata explicitly
 show that the rate is unavailable rather than substituting current settings.
 
+#### All-in experience input
+
+The amount option on `/슬롯`, `/돌림판`, `/홀짝`, `/주사위`, `/경험치선물`
+and `/경험치추첨` accepts positive whole numbers or `올인`, `all in` and `all`.
+English aliases are case-insensitive; surrounding whitespace is ignored.
+All-in resolves the available whole-XP wallet balance when the transaction
+starts. Fractional milli-XP and funds reserved for an unrevealed PVE game are
+not spent. PVP escrow and funded raffle reservations are already debited and
+are not subtracted a second time.
+
+- Games use `min(available whole XP, configured maxBetXp)`. A 10,000 XP
+  maximum uses 5,000 from a 5,000 XP wallet or 10,000 from a 15,000 XP wallet.
+  Existing minimum-stake, payout, access and one-active-game checks still apply.
+  Dice double-down rules are unchanged; the configured maximum applies only
+  to the initial stake.
+- Gifts use the available whole XP up to the existing 1,000,000,000 XP
+  transaction ceiling. Included fees and their rounding rules are unchanged.
+- Raffles use `min(available whole XP, configured maxAmountXp)`, with the
+  existing included fee. An authorized unfunded raffle also uses its
+  organizer's available balance as the amount basis, but does not debit it;
+  its permissions and fee-free payout remain unchanged.
+- An unavailable balance or an amount below the game's minimum is rejected,
+  never rounded upward or silently replaced with a minimum.
+- Explicit numeric amounts are not clamped. Excessive amounts still fail.
+  Raw request bodies remain the idempotency fingerprint, and retries return
+  the original amount/fee without recomputing from a changed wallet.
+  PVE stakes are fixed before animation and settled only at reveal.
+
+The existing gift and PVE HTTP routes accept the same amount values. No new
+dashboard execution pages are added. Administrator XP adjustment options remain
+integer-only. Re-register guild commands after deploying this change: the six
+amount options are now Discord strings with all-in help. Cached integer options
+under both the current and former option name remain accepted during rollout.
+No database migration or production dependency changes are required.
+
 Role products have versioned titles, descriptions, prices and roles without
 automatic expiry. Discord uses a native scrollable select menu, grouped beyond
 25 options, followed by an explicit confirmation. Its option labels use

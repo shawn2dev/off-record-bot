@@ -339,10 +339,9 @@ export class XpPvp {
   }
 
   async create(actor, input) {
+    const requestedAmount = this.e.parseAmount(input.amount, 'INVALID_BET');
     if (
       !XP_PVP_GAMES.includes(input.game) ||
-      !Number.isSafeInteger(input.amount) ||
-      input.amount < 1 ||
       typeof input.channelId !== 'string' ||
       !/^\d{17,20}$/.test(input.channelId)
     )
@@ -358,12 +357,17 @@ export class XpPvp {
         !config.allowedChannelIds.includes(input.channelId)
       )
         fail('GAME_RESTRICTED');
-      if (input.amount < config.minBetXp || input.amount > config.maxBetXp)
-        fail('INVALID_BET');
       this.e.assertGameIdle(actor.userId);
       const member = this.e.assertGeneration(actor);
-      if (member.xp_milli < input.amount * 1000) fail('INVALID_BALANCE');
-      this.capacity([actor.userId], input.amount, config.feePercent);
+      const amount = this.e.resolveAmount(
+        member,
+        requestedAmount,
+        config.maxBetXp,
+      );
+      if (amount < config.minBetXp || amount > config.maxBetXp)
+        fail('INVALID_BET');
+      if (member.xp_milli < amount * 1000) fail('INVALID_BALANCE');
+      this.capacity([actor.userId], amount, config.feePercent);
       const id = randomBytes(11).toString('hex');
       const now = this.e.clock();
       this.db
@@ -383,7 +387,7 @@ export class XpPvp {
           actor.userId,
           member.generation,
           member.reset_version,
-          input.amount,
+          amount,
           settings.version,
           JSON.stringify(config),
           input.game === 'oddEven' ? 'selection' : 'waiting',
@@ -394,7 +398,7 @@ export class XpPvp {
         );
       this.e.change(
         actor.userId,
-        -input.amount * 1000,
+        -amount * 1000,
         'game_bet',
         `pvp:${id}:bet:1`,
         member,
@@ -402,7 +406,7 @@ export class XpPvp {
       this.e.audit(actor.userId, 'pvp.create', {
         id,
         game: input.game,
-        amountXp: input.amount,
+        amountXp: amount,
       });
       return { id };
     });

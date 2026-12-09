@@ -701,13 +701,24 @@ describe('Experience display terminology', () => {
         command.options?.filter((option) => option.name === '경험치') ?? [],
     );
     expect(amounts).to.have.length(8);
-    for (const option of amounts)
-      expect(option).to.include({
-        type: 4,
-        min_value: 1,
-        max_value: 1000000000,
-        required: true,
-      });
+    expect(amounts.filter((option) => option.type === 4)).to.have.length(2);
+    expect(amounts.filter((option) => option.type === 3)).to.have.length(6);
+    for (const option of amounts) {
+      expect(option.required).to.equal(true);
+      expect(option).to.include(
+        option.type === 4
+          ? {
+              min_value: 1,
+              max_value: 1000000000,
+              description: XP_KO.amountDescription,
+            }
+          : {
+              min_length: 1,
+              max_length: 32,
+              description: XP_KO.allInAmountDescription,
+            },
+      );
+    }
     for (const value of [0, 1, 0.001, -1, 1000000000])
       expect(XP_KO.xpValue(value)).to.equal(`${Math.round(value)} xp`);
   });

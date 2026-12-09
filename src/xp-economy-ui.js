@@ -18,16 +18,26 @@ import { pvpSelectionReply } from './xp-pvp-ui.js';
 import { readXpDashboardUrl } from './xp-api-config.js';
 
 const mentions = { parse: [], repliedUser: false };
-const amountOption = (option) =>
+const integerAmountOption = (option) =>
   option
     .setName(XP_KO.amountOption)
     .setDescription(XP_KO.amountDescription)
     .setMinValue(1)
     .setMaxValue(1000000000)
     .setRequired(true);
-// Accept cached Discord commands while the renamed option propagates.
+const amountOption = (option) =>
+  option
+    .setName(XP_KO.amountOption)
+    .setDescription(XP_KO.allInAmountDescription)
+    .setMinLength(1)
+    .setMaxLength(32)
+    .setRequired(true);
+// Read the untyped value while cached integer commands propagate.
 const readAmount = (options) =>
-  options.getInteger(XP_KO.amountOption) ?? options.getInteger('금액');
+  options.get?.(XP_KO.amountOption)?.value ??
+  options.get?.('금액')?.value ??
+  options.getInteger(XP_KO.amountOption) ??
+  options.getInteger('금액');
 const targetOption = (option) =>
   option
     .setName(XP_KO.memberOption)
@@ -81,11 +91,11 @@ export function economyCommands() {
   );
   const gift = command(XP_KO.giftCommand, XP_KO.giftDescription)
     .addUserOption(targetOption)
-    .addIntegerOption(amountOption);
+    .addStringOption(amountOption);
   const adjusts = [XP_KO.addCommand, XP_KO.removeCommand].map((name) =>
     command(name, XP_KO.adjustDescription)
       .addUserOption(targetOption)
-      .addIntegerOption(amountOption)
+      .addIntegerOption(integerAmountOption)
       .addStringOption((option) =>
         option
           .setName(XP_KO.reasonOption)
@@ -95,7 +105,7 @@ export function economyCommands() {
       ),
   );
   const raffle = command(XP_KO.raffleCommand, XP_KO.raffleDescription)
-    .addIntegerOption(amountOption)
+    .addStringOption(amountOption)
     .addIntegerOption((option) =>
       option
         .setName('시간')
@@ -142,7 +152,7 @@ export function economyCommands() {
     const result = command(
       XP_KO.games[game].command,
       XP_KO.games[game].description,
-    ).addIntegerOption(amountOption);
+    ).addStringOption(amountOption);
     return result;
   });
   return [

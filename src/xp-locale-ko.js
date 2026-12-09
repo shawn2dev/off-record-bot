@@ -174,6 +174,8 @@ export const XP_KO = Object.freeze({
   amountOption: '경험치',
   amountDescription:
     '사용하거나 지급·조정할 경험치입니다. 양의 정수를 입력하세요.',
+  allInAmountDescription:
+    '"올인" 입력 시 사용 가능한 경험치를 최대 한도까지 사용합니다.',
   reasonOption: '사유',
   reasonDescription:
     '관리 기록에 남길 변경 사유입니다. 생략하면 사유 미입력으로 기록합니다.',

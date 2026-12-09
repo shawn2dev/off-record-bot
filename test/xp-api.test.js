@@ -910,6 +910,29 @@ describe('Authenticated HTTP API', () => {
       redirect: 'manual',
     });
 
+  it('forwards all-in strings unchanged through authenticated gift and PVE game routes', async () => {
+    for (const amount of ['올인', 'all in', 'all']) {
+      for (const path of [
+        '/api/gifts',
+        '/api/games/slots',
+        '/api/games/wheel',
+      ]) {
+        const body = {
+          amount,
+          key: `all-in-test:${calls.length}`,
+          ...(path === '/api/gifts' ? { userId: XP_OWNER_ID } : {}),
+        };
+        const response = await request(base, config, token, path, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        expect(response.status).to.equal(200);
+        expect(calls.at(-1).input.amount).to.equal(amount);
+        expect(calls.at(-1).userId).to.equal(USER);
+      }
+    }
+  });
+
   it('authorizes searchable 100-row audit pages without raising personal ledger limits or auditing reads', async () => {
     expect(
       (await request(base, config, token, '/api/audit?limit=100')).status,

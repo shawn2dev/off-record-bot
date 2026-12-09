@@ -352,6 +352,30 @@ export class XpEconomy {
     });
   }
 
+  parseAmount(value, code) {
+    if (typeof value === 'string' && value.length <= 32) {
+      const text = value.trim().toLowerCase().replace(/\s+/g, ' ');
+      if (['올인', 'all in', 'all'].includes(text)) return 'all';
+      if (/^\d+$/.test(text)) value = Number(text);
+    }
+    if (!integer(value)) fail(code);
+    return value;
+  }
+
+  resolveAmount(member, amount, max = 1000000000) {
+    if (amount !== 'all') return amount;
+    const reservation = this.store.gameReservation(
+      this.guildId,
+      member.user_id,
+      member,
+    );
+    const available = Math.floor(
+      (member.xp_milli - (reservation?.stakeMilli ?? 0)) / 1000,
+    );
+    if (available < 1) fail('INVALID_BALANCE');
+    return Math.min(available, max);
+  }
+
   async execute(action, userId, input = {}, presentGame = null) {
     if (this.botControl.changing && !readActions.has(action))
       fail('BOT_PAUSE_BUSY');
@@ -1231,8 +1255,11 @@ export class XpEconomy {
   }
 
   async gift(actor, input) {
-    if (!integer(input.amount) || actor.userId === input.userId)
-      fail('INVALID_TRANSACTION');
+    const requestedAmount = this.parseAmount(
+      input.amount,
+      'INVALID_TRANSACTION',
+    );
+    if (actor.userId === input.userId) fail('INVALID_TRANSACTION');
     const target = await this.trusted(input.userId);
     actor = await this.trusted(actor.userId);
     return this.request('gift.send', actor, input, () => {
@@ -1240,15 +1267,14 @@ export class XpEconomy {
       if (!settings.value.enabled) fail('DISABLED');
       const sender = this.assertGeneration(actor);
       const recipient = this.assertGeneration(target);
+      const amount = this.resolveAmount(sender, requestedAmount);
       const basisPoints = Math.round(settings.value.feePercent * 100);
       const feePercent = basisPoints / 100;
-      const feeXp = Number(
-        (BigInt(input.amount) * BigInt(basisPoints)) / 10000n,
-      );
-      const receivedXp = input.amount - feeXp;
+      const feeXp = Number((BigInt(amount) * BigInt(basisPoints)) / 10000n);
+      const receivedXp = amount - feeXp;
       this.change(
         actor.userId,
-        -input.amount * 1000,
+        -amount * 1000,
         'gift_send',
         `gift:${actor.userId}:${input.key}:send`,
         sender,
@@ -1262,7 +1288,7 @@ export class XpEconomy {
       );
       this.audit(actor.userId, 'gift', {
         userId: target.userId,
-        amountXp: input.amount,
+        amountXp: amount,
         feeXp,
         feePercent,
         receivedXp,
@@ -1270,7 +1296,7 @@ export class XpEconomy {
       });
       return {
         userId: target.userId,
-        amountXp: input.amount,
+        amountXp: amount,
         feeXp,
         feePercent,
         receivedXp,
@@ -1280,8 +1306,8 @@ export class XpEconomy {
   }
 
   prepareGame(actor, input, lease = null) {
-    if (!XP_GAMES.includes(input.game) || !integer(input.amount))
-      fail('INVALID_BET');
+    if (!XP_GAMES.includes(input.game)) fail('INVALID_BET');
+    const requestedAmount = this.parseAmount(input.amount, 'INVALID_BET');
     return this.store.transaction(() => {
       this.assertAvailable();
       this.store.assertXpActive(this.guildId, actor.userId);
@@ -1307,6 +1333,12 @@ export class XpEconomy {
         !config.allowedChannelIds.includes(input.channelId)
       )
         fail('GAME_RESTRICTED');
+      const member = this.assertGeneration(actor);
+      const amount = this.resolveAmount(
+        member,
+        requestedAmount,
+        config.maxBetXp,
+      );
       const previous = this.db
         .prepare(
           'SELECT id, created_at, snapshot_json FROM xp_game_rounds WHERE guild_id = ? AND user_id = ? AND game = ? ORDER BY created_at DESC, id DESC LIMIT 1',
@@ -1326,35 +1358,35 @@ export class XpEconomy {
       const result = drawGame(
         input.game,
         config,
-        input.amount,
+        amount,
         input.choice,
         this.rng,
         this.visualRng,
         previousWheelFirst,
       );
-      const member = this.assertGeneration(actor);
       if (lease)
         this.store.reserveGameXp(
           this.guildId,
           actor.userId,
           member,
-          input.amount * 1000,
+          amount * 1000,
           result.payoutMilli,
           lease,
         );
       return {
         member,
+        amount,
         config,
         settingsVersion: settings.version,
         result,
         preview: {
           id: randomInt(1, 2 ** 48 - 1),
           game: input.game,
-          amountXp: input.amount,
+          amountXp: amount,
           ...structuredClone(result),
           display: { items: gameItems(input.game, config) },
           payoutXp: result.payoutMilli / 1000,
-          netXp: result.payoutMilli / 1000 - input.amount,
+          netXp: result.payoutMilli / 1000 - amount,
           rtp: gameRtp(input.game, config, input.choice),
           settingsVersion: settings.version,
           profile: this.store.profile(this.guildId, actor.userId),
@@ -1373,7 +1405,7 @@ export class XpEconomy {
     return this.request('game.play', actor, input, () => {
       this.assertGameIdle(actor.userId, lease);
       const member = this.assertGeneration(actor, prepared.member);
-      const { config, result, settingsVersion } = prepared;
+      const { amount, config, result, settingsVersion } = prepared;
       const id = Number(
         this.db
           .prepare(
@@ -1383,7 +1415,7 @@ export class XpEconomy {
             this.guildId,
             actor.userId,
             input.game,
-            input.amount,
+            amount,
             result.payoutMilli,
             result.outcome,
             input.choice ?? null,
@@ -1404,7 +1436,7 @@ export class XpEconomy {
       );
       this.change(
         actor.userId,
-        -input.amount * 1000,
+        -amount * 1000,
         'game_bet',
         `game:${id}:bet`,
         member,
@@ -1421,14 +1453,14 @@ export class XpEconomy {
       return {
         id,
         game: input.game,
-        amountXp: input.amount,
+        amountXp: amount,
         choice: input.choice ?? null,
         ...result,
         ...(['slots', 'wheel'].includes(input.game)
           ? { display: { items: gameItems(input.game, config) } }
           : {}),
         payoutXp: result.payoutMilli / 1000,
-        netXp: result.payoutMilli / 1000 - input.amount,
+        netXp: result.payoutMilli / 1000 - amount,
         rtp: gameRtp(input.game, config, input.choice),
         settingsVersion,
         profile: this.store.profile(this.guildId, actor.userId),
