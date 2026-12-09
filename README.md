@@ -125,6 +125,48 @@ optional loopback JSON API and durable background jobs run on the XP VM.
 No browser, Chromium or crawler runs there. The minimal deployment manifest
 is in `deploy/xp`.
 
+### Diagnostic Audit Explorer
+
+The existing guild-scoped `xp_audit` history also persists structured
+`diagnostic.*` records. Schema v12 is unchanged: no table replacement, financial
+reset, history deletion or retention cap is introduced. Existing business audit
+details remain intact. Historical journal messages are not imported, and
+diagnostic fields that were never collected cannot be reconstructed.
+
+The owner and delegated `audit.view` administrators can read
+`GET /api/audit`. It supports `limit=1..100` (default 50), `before` keyset
+pagination, literal `q` searches (maximum 200 characters), exact `actorId`
+(Discord ID or `system`), `action`, `source`, `level` and inclusive `from`/`to`
+UTC ISO timestamps. Unknown/duplicate parameters and invalid ranges are rejected.
+Search covers action, actor ID, cached guild nickname and full stored details
+across the guild's retained history. Each response includes `items`, filtered
+`total`, `limit`, guild-scoped `actions` and `nextCursor`. Personal ledger
+pagination still caps at 50. Successful audit reads do not create audit entries.
+
+Levels distinguish normal completion (`info`), expected input/permission/expired
+state notices (`notice`), operational interruptions (`warning`) and unexpected
+failures or failed response delivery (`error`). `level=problems` selects only
+warnings and errors. Sources include `audit`, `interaction`, `api`, `gateway`,
+`game`, `pvp`, `nickname`, `levelrole`, `order`, `raffle`, `log` and `runtime`.
+Background actors use `system`; affected member/job/match IDs remain in details.
+
+Interaction diagnostics retain command/component family, receipt and elapsed
+times, acknowledgement latency and age, deferred/replied state, phase, tracking
+and client readiness, safe Discord/HTTP/transport codes and bounded callsite/
+cause chains. Acknowledgements aged 2.5 seconds or more receive a warning.
+Primary and failed error replies share a trace ID and related audit ID. API
+failures retain the public `X-Request-Id`, authenticated actor, normalized route,
+status and timing. Expected unauthenticated 4xx traffic is excluded except OAuth
+callback failures; timeouts and server failures are retained. Gateway lifecycle
+records include shard/close codes without raw session or close-reason data.
+
+The diagnostic writer uses strict field allowlists: no raw exception messages,
+request bodies, cookies, headers, OAuth codes, query strings, webhook/interaction
+tokens or full private filesystem paths. Known `XpError` wrappers preserve
+upstream causes for safe extraction. Persistence failures emit an explicit safe
+stderr record and never replace the original response or financial outcome.
+Game settlement, reservation, animation and worker retry behavior is unchanged.
+
 ### XP Rules
 
 | Activity | XP |

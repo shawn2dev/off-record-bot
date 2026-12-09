@@ -4270,7 +4270,17 @@ describe('XP economy transactions and durable recovery', () => {
           'xp_audit',
           'xp_jobs',
           'xp_settings',
-        ].map((name) => store.database.prepare(`SELECT * FROM ${name}`).all()),
+        ].map((name) =>
+          store.database
+            .prepare(
+              `SELECT * FROM ${name} ${
+                name === 'xp_audit'
+                  ? "WHERE action NOT LIKE 'diagnostic.%'"
+                  : ''
+              }`,
+            )
+            .all(),
+        ),
       );
     const before = snapshot();
     const interaction = shopInteraction({
@@ -4417,7 +4427,17 @@ describe('XP economy transactions and durable recovery', () => {
           'xp_audit',
           'xp_jobs',
           'xp_settings',
-        ].map((name) => store.database.prepare(`SELECT * FROM ${name}`).all()),
+        ].map((name) =>
+          store.database
+            .prepare(
+              `SELECT * FROM ${name} ${
+                name === 'xp_audit'
+                  ? "WHERE action NOT LIKE 'diagnostic.%'"
+                  : ''
+              }`,
+            )
+            .all(),
+        ),
       );
     const before = snapshot();
     const interaction = shopInteraction({

@@ -1,6 +1,6 @@
 export class XpError extends Error {
-  constructor(code) {
-    super(code);
+  constructor(code, options) {
+    super(code, options);
     this.name = 'XpError';
     this.code = code;
   }

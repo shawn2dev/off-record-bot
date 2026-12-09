@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { XpError } from './xp-errors.js';
+import { recordXpDiagnostic } from './xp-audit.js';
 import { XP_OWNER_ID } from './xp-settings.js';
 import { XP_KO } from './xp-locale-ko.js';
 
@@ -381,9 +382,17 @@ export class XpRaffles {
         )
         .run(message.id, row.state, id, row.participant_count, id);
     } catch (error) {
-      console.error(
-        'XP raffle notification failed.',
-        error instanceof XpError ? error.code : 'DISCORD_UNAVAILABLE',
+      recordXpDiagnostic(
+        this.e.store,
+        this.e.guildId,
+        {
+          source: 'raffle',
+          code: 'RAFFLE_NOTIFICATION_FAILED',
+          level: error instanceof XpError ? 'warning' : 'error',
+          raffleId: id,
+          phase: 'notification',
+        },
+        error,
       );
       this.db
         .prepare(
@@ -414,9 +423,17 @@ export class XpRaffles {
           await this.publish(id);
         }
       } catch (error) {
-        console.error(
-          'XP timed raffle processing failed.',
-          error instanceof XpError ? error.code : 'DISCORD_UNAVAILABLE',
+        recordXpDiagnostic(
+          this.e.store,
+          this.e.guildId,
+          {
+            source: 'raffle',
+            code: 'RAFFLE_PROCESSING_FAILED',
+            level: error instanceof XpError ? 'warning' : 'error',
+            raffleId: id,
+            phase: 'advance',
+          },
+          error,
         );
         this.db
           .prepare(

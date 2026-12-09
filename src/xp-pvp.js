@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { XpError } from './xp-errors.js';
+import { recordXpDiagnostic } from './xp-audit.js';
 import {
   drawPvpDice,
   pvpFeeMilli,
@@ -653,9 +654,20 @@ export class XpPvp {
               id,
             );
         } catch (error) {
-          console.error(
-            'XP PVP dice animation failed. Settlement retained.',
-            error instanceof XpError ? error.code : 'DISCORD_UNAVAILABLE',
+          recordXpDiagnostic(
+            this.e.store,
+            this.e.guildId,
+            {
+              source: 'pvp',
+              code: 'DICE_ANIMATION_FAILED',
+              level: 'warning',
+              matchId: String(id),
+              game: row.game,
+              round: row.round_index,
+              phase: 'animation',
+              channelId: row.channel_id,
+            },
+            error,
           );
           this.db
             .prepare(
@@ -709,9 +721,17 @@ export class XpPvp {
         )
         .run(message.id, row.revision, row.revision, row.revision, id);
     } catch (error) {
-      console.error(
-        'XP PVP notification failed.',
-        error instanceof XpError ? error.code : 'DISCORD_UNAVAILABLE',
+      recordXpDiagnostic(
+        this.e.store,
+        this.e.guildId,
+        {
+          source: 'pvp',
+          code: 'PVP_NOTIFICATION_FAILED',
+          level: error instanceof XpError ? 'warning' : 'error',
+          matchId: String(id),
+          phase: 'notification',
+        },
+        error,
       );
       this.db
         .prepare(
@@ -735,9 +755,19 @@ export class XpPvp {
       try {
         this.e.store.transaction(() => this.advance(this.get(row.id)));
       } catch (error) {
-        console.error(
-          'XP PVP processing failed.',
-          error instanceof XpError ? error.code : 'INTERNAL_ERROR',
+        recordXpDiagnostic(
+          this.e.store,
+          this.e.guildId,
+          {
+            source: 'pvp',
+            code: 'PVP_PROCESSING_FAILED',
+            level: 'error',
+            matchId: String(row.id),
+            game: row.game,
+            state: row.state,
+            phase: 'advance',
+          },
+          error,
         );
         this.db
           .prepare(

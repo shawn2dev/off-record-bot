@@ -5,6 +5,7 @@ import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { XpAuth } from './xp-auth.js';
 import { XpApiError, xpApiError } from './xp-api-errors.js';
+import { readXpAudit, recordXpDiagnostic } from './xp-audit.js';
 import { XpApiGate, XpApiLimits, xpRequestIp } from './xp-api-limits.js';
 import {
   canManageXpSettings,
@@ -290,6 +291,30 @@ export class XpApi {
     let release;
     let url;
     let callbackReturnTo;
+    let actorId;
+    let diagnosed = false;
+    let phase = 'request';
+    const startedAt = Date.now();
+    const diagnose = (error, status) => {
+      diagnosed = true;
+      recordXpDiagnostic(
+        this.store,
+        this.config.guildId,
+        {
+          source: 'api',
+          receivedAt: startedAt,
+          traceId: requestId,
+          requestId,
+          actorId,
+          method: request.method,
+          route: url?.pathname ?? '/',
+          phase,
+          elapsedMs: Date.now() - startedAt,
+          httpStatus: status,
+        },
+        error,
+      );
+    };
     const controller = new AbortController();
     const onAbort = () => controller.abort();
     const onClose = () => {
@@ -309,6 +334,7 @@ export class XpApi {
     const deadline = setTimeout(
       () => {
         if (response.destroyed || response.writableFinished) return;
+        if (!diagnosed) diagnose(new XpApiError('REQUEST_TIMEOUT', 408), 408);
         controller.abort();
         if (response.headersSent || response.writableEnded) {
           response.destroy();
@@ -456,7 +482,9 @@ export class XpApi {
         this.send(response, 200, this.auth.exchange(body));
         return;
       }
+      phase = 'authenticate';
       const session = this.auth.authenticate(request.headers.authorization);
+      actorId = session.user.id;
       this.limits.consume(
         `${write ? 'write' : 'read'}:user`,
         session.user.id,
@@ -531,6 +559,7 @@ export class XpApi {
         response.destroyed
       )
         throw new XpApiError('REQUEST_TIMEOUT', 408);
+      phase = 'route';
       const result = await this.route(request.method, url, body, context);
       this.send(
         response,
@@ -539,12 +568,11 @@ export class XpApi {
       );
     } catch (error) {
       const result = xpApiError(error);
-      if (result.status >= 500)
-        console.error(
-          'XP API request failed.',
-          requestId,
-          result.body.error.code,
-        );
+      if (
+        !diagnosed &&
+        (actorId || result.status >= 500 || url?.pathname === '/auth/callback')
+      )
+        diagnose(error, result.status);
       if (response.destroyed || response.writableEnded) return;
       if (response.headersSent) {
         response.destroy();
@@ -880,22 +908,18 @@ export class XpApi {
         if (!permissions.length) throw new XpApiError('FORBIDDEN', 403);
         return execute('admin.summary');
       }
-      if (path === '/api/audit' || path === '/api/ledger') {
+      if (path === '/api/audit') {
+        requirePermission('audit.view');
+        return readXpAudit(this.store, guildId, url);
+      }
+      if (path === '/api/ledger') {
         assertQuery(url, ['before', 'limit']);
-        if (path === '/api/audit') requirePermission('audit.view');
         const before = cursor(url);
         const limit = pageSize(url);
-        const audit = path === '/api/audit';
         const range = before === null ? '' : 'AND id < ?';
         const rows = this.store.database
           .prepare(
-            audit
-              ? `
-          SELECT id, actor_id AS actorId, action, details_json AS details, created_at AS createdAt
-          FROM xp_audit WHERE guild_id = ? ${range}
-          ORDER BY id DESC LIMIT ?
-        `
-              : `
+            `
           SELECT id, kind, delta_milli AS deltaMilli, balance_after AS balanceAfter,
             reset_version AS resetVersion, created_at AS createdAt FROM xp_ledger
           WHERE guild_id = ? AND user_id = ? ${range}
@@ -903,14 +927,12 @@ export class XpApi {
         `,
           )
           .all(
-            ...(audit ? [guildId] : [guildId, actor.userId]),
+            guildId,
+            actor.userId,
             ...(before === null ? [] : [before]),
             limit + 1,
           );
-        const items = rows.slice(0, limit).map((row) => ({
-          ...row,
-          ...(audit ? { details: JSON.parse(row.details) } : {}),
-        }));
+        const items = rows.slice(0, limit);
         return {
           items,
           nextCursor: rows.length > limit ? items.at(-1).id : null,
@@ -1051,8 +1073,18 @@ export async function startXpApi(options) {
       connectionsCheckingInterval: 1000,
     },
     (request, response) => {
-      void api.run(request, response).catch(() => {
-        console.error('XP API transport failed.');
+      void api.run(request, response).catch((error) => {
+        recordXpDiagnostic(
+          api.store,
+          api.config.guildId,
+          {
+            source: 'api',
+            code: 'API_TRANSPORT_FAILED',
+            level: 'error',
+            phase: 'transport',
+          },
+          error,
+        );
         response.destroy();
       });
     },
@@ -1073,14 +1105,36 @@ export async function startXpApi(options) {
       resolve();
     });
   });
-  server.on('error', () => console.error('XP API listener failed.'));
+  server.on('error', (error) =>
+    recordXpDiagnostic(
+      api.store,
+      api.config.guildId,
+      {
+        source: 'api',
+        code: 'API_LISTENER_FAILED',
+        level: 'error',
+        phase: 'listener',
+      },
+      error,
+    ),
+  );
   const timer = setInterval(() => {
     try {
       api.auth.cleanup();
       api.limits.cleanup();
       api.hosting?.cleanup();
-    } catch {
-      console.error('XP authentication cleanup failed.');
+    } catch (error) {
+      recordXpDiagnostic(
+        api.store,
+        api.config.guildId,
+        {
+          source: 'api',
+          code: 'API_CLEANUP_FAILED',
+          level: 'error',
+          phase: 'cleanup',
+        },
+        error,
+      );
     }
   }, 60000);
   timer.unref();

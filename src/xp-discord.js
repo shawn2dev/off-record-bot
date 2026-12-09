@@ -24,7 +24,7 @@ export function createXpGuildAdmin(client, applicationId, store) {
           throw new XpError('GUILD_UNAVAILABLE');
       } catch (error) {
         if ([10004, 50001, 50013].includes(error.code))
-          throw new XpError('GUILD_UNAVAILABLE');
+          throw new XpError('GUILD_UNAVAILABLE', { cause: error });
         throw error;
       }
       let owner;
@@ -36,7 +36,7 @@ export function createXpGuildAdmin(client, applicationId, store) {
         });
       } catch (error) {
         if ([10007, 10013].includes(error.code))
-          throw new XpError('GUILD_OWNER_REQUIRED');
+          throw new XpError('GUILD_OWNER_REQUIRED', { cause: error });
         throw error;
       }
       if (owner.user.bot) throw new XpError('GUILD_OWNER_REQUIRED');
@@ -257,7 +257,7 @@ export function createXpDiscord(client, guildId, store) {
       if (!canLog(channel, self)) throw new XpError('LOG_CHANNEL');
     } catch (error) {
       if ([10003, 50001, 50013].includes(error.code))
-        throw new XpError('LOG_CHANNEL');
+        throw new XpError('LOG_CHANNEL', { cause: error });
       throw error;
     }
   };
@@ -349,7 +349,7 @@ export function createXpDiscord(client, guildId, store) {
           throw new XpError('PVP_DICE_IMAGE_PERMISSION');
       } catch (error) {
         if (error instanceof XpError && error.code === 'RAFFLE_CHANNEL')
-          throw new XpError('PVP_CHANNEL');
+          throw new XpError('PVP_CHANNEL', { cause: error });
         throw error;
       }
     },

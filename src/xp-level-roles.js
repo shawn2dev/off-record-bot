@@ -1,4 +1,5 @@
 import { XpError } from './xp-errors.js';
+import { recordXpDiagnostic } from './xp-audit.js';
 import { assertSafeShopRole } from './xp-role-policy.js';
 
 const pendingStates = "state IN ('pending','processing','review')";
@@ -214,10 +215,19 @@ export async function runLevelRoleJob(economy, job) {
         86400000,
         Math.max(0, Math.ceil(error.retryAfter)),
       );
-    console.error('XP level role synchronization failed.', {
-      jobId: job.id,
-      code,
-    });
+    recordXpDiagnostic(
+      store,
+      economy.guildId,
+      {
+        source: 'levelrole',
+        code: 'LEVEL_ROLE_SYNC_FAILED',
+        level: error instanceof XpError ? 'warning' : 'error',
+        jobId: job.id,
+        userId: job.user_id,
+        attempt: job.attempts,
+      },
+      error,
+    );
   }
   if (!economy.closed) {
     try {

@@ -910,6 +910,55 @@ describe('Authenticated HTTP API', () => {
       redirect: 'manual',
     });
 
+  it('authorizes searchable 100-row audit pages without raising personal ledger limits or auditing reads', async () => {
+    expect(
+      (await request(base, config, token, '/api/audit?limit=100')).status,
+    ).to.equal(403);
+    expect(
+      (await request(base, config, token, '/api/ledger?limit=100')).status,
+    ).to.equal(400);
+    identity = XP_OWNER_ID;
+    token = (await login(running.api.auth, config)).accessToken;
+    const insert = store.database.prepare(
+      'INSERT INTO xp_audit (guild_id,actor_id,action,details_json,created_at) VALUES (?,?,?,?,?)',
+    );
+    for (let i = 0; i < 105; i += 1)
+      insert.run(
+        GUILD,
+        XP_OWNER_ID,
+        'xp.adjust',
+        JSON.stringify({ reason: '원본 기록 100%_' }),
+        1000 + i,
+      );
+    insert.run('999999999999999999', XP_OWNER_ID, 'private.action', '{}', 2000);
+    const count = store.database
+      .prepare('SELECT COUNT(*) AS n FROM xp_audit')
+      .get().n;
+    const first = await request(
+      base,
+      config,
+      token,
+      '/api/audit?limit=100&action=xp.adjust&q=100%25_',
+    );
+    expect(first.status).to.equal(200);
+    const data = await first.json();
+    expect(data.items).to.have.length(100);
+    expect(data.total).to.equal(105);
+    expect(data.items[0].actorId).to.equal(XP_OWNER_ID);
+    expect(data.items[0].details).to.deep.equal({ reason: '원본 기록 100%_' });
+    expect(data.actions).not.to.include('private.action');
+    const next = await request(
+      base,
+      config,
+      token,
+      `/api/audit?limit=100&action=xp.adjust&before=${data.nextCursor}`,
+    );
+    expect((await next.json()).items).to.have.length(5);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_audit').get().n,
+    ).to.equal(count);
+  });
+
   it('protects level-role settings, history and sync with their own delegatable permission', async () => {
     expect(
       (await request(base, config, token, '/api/levelroles/jobs')).status,
@@ -1441,8 +1490,11 @@ describe('Authenticated HTTP API', () => {
           'offrecord_error',
         ),
       ).to.equal('login_failed');
-      expect(warning.calledOnce).to.equal(true);
-      expect(warning.firstCall.args[1]).to.deep.equal({
+      const oauthWarnings = warning.args.filter(
+        ([message]) => message === 'XP OAuth callback rejected.',
+      );
+      expect(oauthWarnings).to.have.length(1);
+      expect(oauthWarnings[0][1]).to.deep.equal({
         code: 'INVALID_LOGIN',
         loginCookiePresent: true,
       });
@@ -1564,7 +1616,11 @@ describe('Authenticated HTTP API', () => {
           'Max-Age=0',
         );
       }
-      expect(warning.calledOnce).to.equal(true);
+      expect(
+        warning.args.filter(
+          ([message]) => message === 'XP OAuth callback rejected.',
+        ),
+      ).to.have.length(1);
       expect(JSON.stringify([warning.args, errorLog.args])).not.to.contain(
         'private-provider-code',
       );

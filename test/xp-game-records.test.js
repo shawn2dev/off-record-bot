@@ -497,7 +497,14 @@ describe('Lifetime game records', () => {
     }
     expect(
       store.database.prepare('SELECT total_changes() AS n').get().n,
-    ).to.equal(before);
+    ).to.equal(before + 3);
+    expect(
+      store.database
+        .prepare(
+          "SELECT COUNT(*) AS n FROM xp_audit WHERE action = 'diagnostic.interaction'",
+        )
+        .get().n,
+    ).to.equal(3);
   });
 
   it('formats exact integer game counts with grouping and rejects missing, negative or fractional counts', () => {

@@ -1,6 +1,7 @@
 import { escapeMarkdown } from 'discord.js';
 import { XP_KO } from './xp-locale-ko.js';
 import { XpError } from './xp-errors.js';
+import { recordXpDiagnostic } from './xp-audit.js';
 
 const fieldValue = (key, value) => {
   if (['actorId', 'userId', 'winnerId'].includes(key)) return `<@${value}>`;
@@ -128,11 +129,20 @@ export class XpLogs {
     } catch (error) {
       const code =
         error instanceof XpError ? error.code : 'DISCORD_UNAVAILABLE';
-      console.error('XP log delivery failed.', {
-        kind: row.kind,
-        id: row.id,
-        code,
-      });
+      recordXpDiagnostic(
+        this.store,
+        this.guildId,
+        {
+          source: 'log',
+          code: 'LOG_DELIVERY_FAILED',
+          level: error instanceof XpError ? 'warning' : 'error',
+          jobId: row.id,
+          event: row.kind,
+          attempt: row.attempts,
+          channelId: row.channel_id,
+        },
+        error,
+      );
       this.db
         .prepare(
           `

@@ -1,4 +1,5 @@
 import process from 'node:process';
+import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +32,7 @@ import {
   XP_PVP_GAMES,
 } from './xp-games.js';
 import { XpError } from './xp-errors.js';
+import { recordXpDiagnostic } from './xp-audit.js';
 import { XpEconomy } from './xp-economy.js';
 import {
   createXpDiscord,
@@ -303,7 +305,10 @@ export async function handleXpInteraction(
   tracker,
   isStopping = () => false,
   economy = null,
+  runtimeContext = () => ({}),
 ) {
+  const startedAt = Date.now();
+  const traceId = interaction.id ?? randomUUID();
   const isCommand = interaction.isChatInputCommand();
   const isRankingButton =
     interaction.isButton?.() &&
@@ -321,8 +326,49 @@ export async function handleXpInteraction(
     isShopComponent &&
     interaction.customId.split(':')[2] === interaction.user.id &&
     interaction.message?.flags?.has(MessageFlags.Ephemeral);
-  if (isStopping() || (!isCommand && !isRankingButton && !isEconomyComponent))
+  if (!isCommand && !isRankingButton && !isEconomyComponent) return;
+  let phase = 'acknowledgement';
+  let acknowledgementMs;
+  let acknowledgementAgeMs;
+  let outcome = 'COMPLETED';
+  let outcomeLevel = 'info';
+  let recorded = false;
+  const diagnostic = (context, error) =>
+    recordXpDiagnostic(
+      store,
+      tracker.guildId,
+      {
+        ...runtimeContext(),
+        source: 'interaction',
+        traceId,
+        actorId: interaction.user.id,
+        interactionId: interaction.id,
+        channelId: interaction.channelId,
+        command: isCommand ? interaction.commandName : undefined,
+        component: isCommand ? undefined : interaction.customId?.split(':')[0],
+        componentAction: isCommand
+          ? undefined
+          : interaction.customId?.split(':')[1],
+        elapsedMs: Date.now() - startedAt,
+        interactionAgeMs: Number.isFinite(interaction.createdTimestamp)
+          ? Date.now() - interaction.createdTimestamp
+          : undefined,
+        receivedAt: startedAt,
+        acknowledgementMs,
+        acknowledgementAgeMs,
+        phase,
+        deferred: interaction.deferred === true,
+        replied: interaction.replied === true,
+        trackingActive: tracker.active === true,
+        stopping: isStopping(),
+        ...context,
+      },
+      error,
+    );
+  if (isStopping()) {
+    diagnostic({ code: 'STOPPING', level: 'notice' });
     return;
+  }
   let settledGame = null;
   let gameReplySent = false;
   try {
@@ -339,8 +385,20 @@ export async function handleXpInteraction(
           ? { flags: MessageFlags.Ephemeral }
           : undefined,
       );
-    if (isStopping()) return;
+    acknowledgementMs = Date.now() - startedAt;
+    acknowledgementAgeMs = Number.isFinite(interaction.createdTimestamp)
+      ? Date.now() - interaction.createdTimestamp
+      : acknowledgementMs;
+    phase = 'execute';
+    if (isStopping()) {
+      outcome = 'STOPPING';
+      outcomeLevel = 'notice';
+      return;
+    }
     if (interaction.guildId !== tracker.guildId || !tracker.active) {
+      outcome = 'TRACKING_UNAVAILABLE';
+      outcomeLevel = 'warning';
+      phase = 'unavailable-reply';
       await interaction.editReply(XP_KO.trackingUnavailable);
       return;
     }
@@ -372,15 +430,23 @@ export async function handleXpInteraction(
             }
             return true;
           } catch (error) {
-            console.error('XP game animation interrupted before reveal.', {
-              game: result.game,
-              stage,
-              code: error.code ?? error.name,
-            });
+            outcome = 'ANIMATION_INTERRUPTED';
+            outcomeLevel = 'warning';
+            diagnostic(
+              {
+                source: 'game',
+                code: outcome,
+                level: outcomeLevel,
+                phase: stage,
+                game: result.game,
+              },
+              error,
+            );
             return false;
           }
         },
         onGameReply: async (response, result) => {
+          phase = 'result-reply';
           settledGame = result;
           if (!isStopping()) {
             await interaction.editReply(response);
@@ -388,14 +454,17 @@ export async function handleXpInteraction(
           }
         },
       });
-      if (!isStopping() && !gameReplySent)
+      if (!isStopping() && !gameReplySent) {
+        phase = 'reply';
         await interaction.editReply(response);
+      }
       return;
     }
     if (economy) await economy.trusted(interaction.user.id);
     if (isCommand || interaction.customId === 'xp:ranking:xp') {
       tracker.checkpoint(timestamp);
     }
+    phase = 'reply';
     await interaction.editReply(
       isRankingButton
         ? xpRankingReply(
@@ -408,10 +477,8 @@ export async function handleXpInteraction(
         : xpReply(store, interaction, timestamp),
     );
   } catch (error) {
-    console.error(
-      'XP interaction failed.',
-      error instanceof XpError ? error.code : 'INTERNAL_ERROR',
-    );
+    const primary = diagnostic({}, error);
+    recorded = true;
     if (!isStopping()) {
       const response = {
         content: settledGame
@@ -445,8 +512,30 @@ export async function handleXpInteraction(
                 ? { ...response, flags: MessageFlags.Ephemeral }
                 : response,
             )
-      ).catch(() => console.error('XP error response failed.'));
+      ).catch((replyError) =>
+        diagnostic(
+          {
+            code: 'ERROR_RESPONSE_FAILED',
+            level: 'error',
+            phase: 'error-reply',
+            relatedAuditId: primary.id,
+          },
+          replyError,
+        ),
+      );
     }
+  } finally {
+    if (!recorded)
+      diagnostic({
+        code:
+          acknowledgementAgeMs >= 2500 && outcome === 'COMPLETED'
+            ? 'SLOW_ACKNOWLEDGEMENT'
+            : outcome,
+        level:
+          acknowledgementAgeMs >= 2500 && outcomeLevel === 'info'
+            ? 'warning'
+            : outcomeLevel,
+      });
   }
 }
 
@@ -618,10 +707,27 @@ export async function runXpRuntime(
     );
     return stopTask;
   };
-  const fail = () => {
-    console.error('XP bot stopped after a persistence or session error.');
+  const runtimeDiagnostic = (context, error) =>
+    recordXpDiagnostic(
+      store,
+      config.guildId,
+      {
+        source: 'runtime',
+        clientReady: client.isReady(),
+        trackingActive: tracker.active,
+        stopping,
+        switching,
+        gatewayPingMs: client.ws?.ping,
+        ...context,
+      },
+      error,
+    );
+  const fail = (error) => {
+    runtimeDiagnostic({ code: 'RUNTIME_STOPPED', level: 'error' }, error);
     process.exitCode = 1;
-    void stop().catch(() => console.error('XP shutdown failed.'));
+    void stop().catch((caught) =>
+      runtimeDiagnostic({ code: 'SHUTDOWN_FAILED', level: 'error' }, caught),
+    );
   };
   const protect =
     (action) =>
@@ -629,15 +735,20 @@ export async function runXpRuntime(
       if (stopping || switching) return;
       try {
         action(...args);
-      } catch {
-        fail();
+      } catch (error) {
+        fail(error);
       }
     };
-  const suspend = protect(() => {
+  const suspend = protect((context = {}) => {
     generation += 1;
     discord.invalidateReadCache();
     tracker.suspend();
-    console.log('XP tracking suspended; live voice intervals discarded.');
+    runtimeDiagnostic({
+      source: 'gateway',
+      code: 'TRACKING_SUSPENDED',
+      level: 'warning',
+      ...context,
+    });
   });
   const bootstrap = async () => {
     if (
@@ -678,20 +789,26 @@ export async function runXpRuntime(
           observedAt,
         );
         tracker.start(guild, members.values(), Date.now(), observedAt);
-      } catch {
-        fail();
+      } catch (error) {
+        fail(error);
         return;
       }
-      console.log('XP tracking active.');
+      runtimeDiagnostic({ source: 'gateway', code: 'TRACKING_ACTIVE' });
       hosting?.confirmStartup();
       void economy.tick().catch(fail);
-    } catch {
-      console.error(
-        'Guild synchronization failed. Check guild access and Server Members Intent.',
+    } catch (error) {
+      runtimeDiagnostic(
+        {
+          source: 'gateway',
+          code: 'BOOTSTRAP_FAILED',
+          level: 'error',
+          phase: 'bootstrap',
+        },
+        error,
       );
       if (hosting?.pendingRestore) {
         // A restored database is not committed until Discord synchronization succeeds.
-        fail();
+        fail(error);
       }
     } finally {
       initializing = false;
@@ -700,9 +817,23 @@ export async function runXpRuntime(
   client.once(Events.ClientReady, () => {
     void bootstrap();
   });
-  client.on(Events.ShardDisconnect, suspend);
-  client.on(Events.ShardReconnecting, suspend);
-  client.on(Events.ShardResume, () => {
+  client.on(Events.ShardDisconnect, (event, shardId) =>
+    suspend({
+      event: 'disconnect',
+      closeCode: event.code,
+      shardId,
+    }),
+  );
+  client.on(Events.ShardReconnecting, (shardId) =>
+    suspend({ event: 'reconnecting', shardId }),
+  );
+  client.on(Events.ShardResume, (shardId) => {
+    runtimeDiagnostic({
+      source: 'gateway',
+      code: 'GATEWAY_RESUMED',
+      event: 'resume',
+      shardId,
+    });
     void bootstrap();
   });
   client.on(Events.GuildUnavailable, (guild) => {
@@ -715,9 +846,17 @@ export async function runXpRuntime(
     if (guild.id === config.guildId) suspend();
   });
   client.on(Events.Invalidated, fail);
-  client.on(Events.Error, () => console.error('Discord client error.'));
-  client.on(Events.ShardError, () =>
-    console.error('Discord gateway connection error.'),
+  client.on(Events.Error, (error) =>
+    runtimeDiagnostic(
+      { source: 'gateway', code: 'CLIENT_ERROR', level: 'error' },
+      error,
+    ),
+  );
+  client.on(Events.ShardError, (error, shardId) =>
+    runtimeDiagnostic(
+      { source: 'gateway', code: 'SHARD_ERROR', level: 'error', shardId },
+      error,
+    ),
   );
   client.on(
     Events.MessageCreate,
@@ -814,6 +953,11 @@ export async function runXpRuntime(
       tracker,
       () => stopping || switching,
       economy,
+      () => ({
+        clientReady: client.isReady(),
+        gatewayPingMs: client.ws?.ping,
+        switching,
+      }),
     );
     interactions.add(task);
     void task.finally(() => interactions.delete(task));

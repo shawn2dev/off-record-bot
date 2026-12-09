@@ -1,5 +1,6 @@
 import { randomInt, randomUUID, createHash } from 'node:crypto';
 import { XpError } from './xp-errors.js';
+import { recordXpDiagnostic } from './xp-audit.js';
 import {
   pendingLevelRoleIds,
   scheduleLevelRoleSync,
@@ -1726,6 +1727,20 @@ export class XpEconomy {
             });
           } catch (error) {
             deliveryError = error;
+            recordXpDiagnostic(
+              this.store,
+              this.guildId,
+              {
+                source: 'order',
+                code: 'ORDER_DELIVERY_UNCERTAIN',
+                level: 'warning',
+                orderId: order.id,
+                userId: order.user_id,
+                roleId: order.role_id,
+                attempt: order.attempts,
+              },
+              error,
+            );
             if (Number.isFinite(error.retryAfter))
               retryAfterMs = Math.min(
                 86400000,
@@ -1760,6 +1775,19 @@ export class XpEconomy {
     } catch (error) {
       code = error instanceof XpError ? error.code : 'DISCORD_UNAVAILABLE';
       status = 'review';
+      recordXpDiagnostic(
+        this.store,
+        this.guildId,
+        {
+          source: 'order',
+          code: 'ORDER_PROCESSING_FAILED',
+          level: error instanceof XpError ? 'warning' : 'error',
+          orderId: order.id,
+          userId: order.user_id,
+          attempt: order.attempts,
+        },
+        error,
+      );
     }
     if (this.closed) return;
     this.store.transaction(() => {
@@ -2002,6 +2030,19 @@ export class XpEconomy {
         );
     } catch (caught) {
       error = caught instanceof XpError ? caught.code : 'DISCORD_UNAVAILABLE';
+      recordXpDiagnostic(
+        this.store,
+        this.guildId,
+        {
+          source: 'nickname',
+          code: 'NICKNAME_SYNC_FAILED',
+          level: caught instanceof XpError ? 'warning' : 'error',
+          jobId: job.id,
+          userId: job.user_id,
+          attempt: job.attempts,
+        },
+        caught,
+      );
       if (Number.isFinite(caught.retryAfter))
         retryAfterMs = Math.min(
           86400000,
