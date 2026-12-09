@@ -27,9 +27,7 @@ const barrier = () => {
   return { promise, resolve };
 };
 const counter = (body) =>
-  body.embeds[0].fields.find(
-    (field) => field.name === XP_KO.raffleParticipantsLabel,
-  )?.value;
+  body.embeds[0].description.match(/\*\*참여 인원:\*\* ([\d,]+명)/)?.[1];
 const rejects = async (promise, code) => {
   let caught;
   try {

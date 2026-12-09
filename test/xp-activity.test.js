@@ -529,11 +529,9 @@ describe('Configurable activity XP and quadratic level rules', () => {
       const reply = await shopReply(economy, userId, {
         productId: product.product.id,
       });
-      expect(
-        reply.embeds[0].fields.find(
-          (field) => field.name === XP_KO.afterLevelLabel,
-        ).value,
-      ).to.equal('7');
+      expect(reply.embeds[0].description).to.include(
+        `**${XP_KO.afterLevelLabel}:** 7`,
+      );
       const row = {
         actor_id: XP_OWNER_ID,
         role_id: null,

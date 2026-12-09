@@ -11,6 +11,9 @@ const wholeXpNumber = (value) => {
 };
 
 export const XP_KO = Object.freeze({
+  compactDetailsLabel: '상세 정보',
+  detailLine: (...entries) =>
+    entries.map(([label, value]) => `**${label}:** ${value}`).join(' · '),
   defaultShopCategory: '열람권',
   rolePermissions: Object.freeze({
     CreateInstantInvite: '초대 만들기',
@@ -128,6 +131,28 @@ export const XP_KO = Object.freeze({
   raffleDescription:
     '시간제 경험치 추첨을 시작합니다. 기본 5분 뒤 당첨자 1명을 뽑습니다.',
   raffleParticipantsLabel: '참여 인원',
+  raffleLabels: Object.freeze({
+    actor: '실행자',
+    prize: '획득 경험치',
+    winners: '당첨 인원',
+    used: '사용 경험치',
+    fee: '추첨 차감분',
+    role: '대상 역할',
+    levels: '레벨 범위',
+    ends: '종료',
+    winner: '당첨자',
+  }),
+  raffleAllRoles: '전체',
+  raffleUnlimitedLevel: '제한 없음',
+  raffleNoDeduction: '실행자 경험치 차감 없음',
+  raffleEligibilityHelp:
+    '역할과 레벨 조건을 모두 충족해야 하며, 실행자는 당첨 대상에서 제외됩니다.',
+  raffleParticipationHelp: (useButton) =>
+    useButton
+      ? '참여 버튼을 눌러 신청하세요. 추첨 시 조건을 다시 확인합니다.'
+      : '참여 버튼 없이 종료 시 조건에 맞는 전체 서버원 중 추첨합니다.',
+  raffleFinishHelp:
+    '실행자 또는 추첨 관리자는 추첨 실행 버튼으로 지금 종료할 수 있습니다.',
   raffleParticipantsValue: (count) => {
     if (!Number.isSafeInteger(count) || count < 0)
       throw new TypeError(
@@ -327,7 +352,16 @@ export const XP_KO = Object.freeze({
       maximumFractionDigits: 2,
       signDisplay: 'exceptZero',
     }).format(record.profitRate);
-    return `${XP_KO.gameRecordsCountLabel}: ${count}${XP_KO.gameRecordsCountUnit}\n${XP_KO.gameRecordsWageredLabel}: ${XP_KO.xpValue(record.wageredXp)}\n${XP_KO.gameRecordsNetLabel}: ${net}\n${XP_KO.gameRecordsRateLabel}: ${rate}%`;
+    return [
+      XP_KO.detailLine(
+        [XP_KO.gameRecordsCountLabel, `${count}${XP_KO.gameRecordsCountUnit}`],
+        [XP_KO.gameRecordsWageredLabel, XP_KO.xpValue(record.wageredXp)],
+      ),
+      XP_KO.detailLine(
+        [XP_KO.gameRecordsNetLabel, net],
+        [XP_KO.gameRecordsRateLabel, `${rate}%`],
+      ),
+    ].join('\n');
   },
   slotTableHeaders: [
     '모양',
@@ -349,7 +383,10 @@ export const XP_KO = Object.freeze({
         : result.game === 'wheel'
           ? XP_KO.wheelTitle(result.amountXp, outcome)
           : outcome;
-    return `${title}\n경험치 변동 ${XP_KO.xpValue(result.netXp)} · 보유 경험치 ${XP_KO.xpValue(result.profile.xp)}`;
+    return `${title}\n${XP_KO.detailLine(
+      [XP_KO.gameNetLabel, XP_KO.xpValue(result.netXp)],
+      [XP_KO.gameBalanceLabel, XP_KO.xpValue(result.profile.xp)],
+    )}`;
   },
   gameAnimationInterrupted:
     '연출이 중단되었지만 결과 확정과 경험치 처리는 완료되었습니다.',

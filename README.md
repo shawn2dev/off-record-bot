@@ -553,7 +553,9 @@ the previous result artwork's size.
 Dice messages use a single Components V2 container with an embed-like accent.
 Results appear in this order: title, participants, dice image, winner or draw
 notice, XP changes, remaining balances and fee footer. Draw decisions replace
-the XP fields while waiting for a choice, with buttons below the container.
+the XP summary while waiting for a choice, with buttons below the container.
+Outcome and label/value details share one Text Display after the image rather
+than separate padded components for each field.
 Attachments and media-gallery items omit descriptions so Discord does not
 show an ALT badge over the dice.
 The V2 flag cannot be removed from a message, so waiting, rolling, draw,
@@ -623,7 +625,8 @@ historical solo odd/even and dice records remain included without rewriting.
 Discord renders the all-game total, PVE and PVP as full-width stacked sections,
 with horizontal text dividers between them. Both displays show exact total and
 per-game play counts from the existing lifetime `roundCount` aggregate, including
-zero for unused games.
+zero for unused games. Discord groups each record's four metrics into two
+label/value rows: play count with total wagered XP, then net XP with profit rate.
 
 The `/도박전적` command shows the current member's **lifetime** game records by
 default. Its optional `대상` member selector lets any current member view another
@@ -667,6 +670,30 @@ is needed. Deploy the backend and re-register guild commands before using the ne
 command. When the frontend is published before that backend, affected sections
 show an explicit update-required notice while existing profile/order/summary
 content remains available.
+
+### Compact Discord summaries
+
+User-facing bot summaries use bold `label: value` entries, grouping short
+related entries with a middle dot instead of placing each label above its value.
+Profiles use three summary rows, activity statistics two and attendance one.
+Ranking lists keep all ten entries and show the caller's rank inline below the
+list. Shops, PVE/PVP results and raffles use the same presentation; game records
+retain their full-width total/PVE/PVP headings and dividers.
+
+Long product descriptions remain intact. If appending compact metadata would
+exceed Discord's 4,096-character description limit, metadata stays in a separate
+compact field; original fields are retained if merging would exceed the
+1,024-character field limit. Nothing is truncated or hidden to shrink a card.
+Raffle eligibility, organizer exclusion, participation and early-draw guidance
+remain visible in the footer, and persisted participant counts remain visible
+for button-based active, completed and cancelled draws.
+
+Images, attachments, probability tables, controls, mention restrictions,
+financial snapshots and settlement/animation timing are unchanged. Dice retain
+title, participants, image, outcome, XP changes, remaining balances and fee order.
+Administrator log embeds and the web dashboard are outside this layout change.
+No database migration, dependency change or slash-command re-registration is
+required.
 
 ### Discord game presentation
 

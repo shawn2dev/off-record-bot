@@ -10,6 +10,7 @@ import {
 } from 'discord.js';
 import { randomBytes } from 'node:crypto';
 import { XP_KO } from './xp-locale-ko.js';
+import { compactXpEmbed } from './xp-embed.js';
 import { XpError } from './xp-errors.js';
 import { levelProgress } from './xp.js';
 import { XP_GAMES, XP_PVP_GAMES } from './xp-games.js';
@@ -337,7 +338,7 @@ export async function shopReply(
   if (navigation.length) components.push(row(...navigation));
   components.push(row(dashboardButton(true)));
   return payload(confirm ? XP_KO.confirmPurchase : '', components, [
-    embed.toJSON(),
+    compactXpEmbed(embed.toJSON(), { separator: '\n\n' }),
   ]);
 }
 

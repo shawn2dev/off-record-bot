@@ -187,10 +187,11 @@ describe('Unified slot pairs, jackpot and integer game payouts', () => {
       });
       const embed = reply.embeds[0];
       expect(embed.title).to.equal(title);
-      for (const field of embed.fields.filter(
-        (entry) => entry.name !== XP_KO.gameSymbolsLabel,
-      ))
-        expect(field.value).to.match(/^[+-]?\d+ xp$/);
+      const netXp = result.payoutMilli / 1000 - 1000;
+      expect(embed.description).to.include(
+        `**${XP_KO.gameNetLabel}:** ${netXp > 0 ? '+' : ''}${XP_KO.xpValue(netXp)}`,
+      );
+      expect(embed.description).to.include('**보유 경험치:** 1234 xp');
     }
   });
 });

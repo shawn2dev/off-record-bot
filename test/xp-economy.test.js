@@ -7,6 +7,7 @@ import {
   ButtonStyle,
   Client,
   Collection,
+  EmbedBuilder,
   Message,
   MessageFlags,
   MessageFlagsBitField,
@@ -226,10 +227,9 @@ describe('XP economy transactions and durable recovery', () => {
         .flatMap((row) => row.components)
         .find((item) => item.label === XP_KO.buyButton).disabled,
     ).to.equal(true);
-    expect(
-      menu.embeds[0].fields.find((field) => field.name === XP_KO.statusLabel)
-        .value,
-    ).to.equal(XP_KO.shopRoleUnavailable);
+    expect(menu.embeds[0].description).to.include(
+      `**${XP_KO.statusLabel}:** ${XP_KO.shopRoleUnavailable}`,
+    );
     await rejects(
       product({}, { id: saved.product.id, version: saved.product.version }),
       'UNSAFE_ROLE',
@@ -3644,10 +3644,9 @@ describe('XP economy transactions and durable recovery', () => {
       productId: saved[0].id,
     });
     expect(selected.embeds[0].title).to.equal(saved[0].title);
-    expect(
-      selected.embeds[0].fields.find((field) => field.name === XP_KO.priceLabel)
-        .value,
-    ).to.equal(XP_KO.xpValue(saved[0].priceXp));
+    expect(selected.embeds[0].description).to.include(
+      `**${XP_KO.priceLabel}:** ${XP_KO.xpValue(saved[0].priceXp)}`,
+    );
     expect(
       selected.components
         .flatMap((row) => row.components)
@@ -3666,7 +3665,9 @@ describe('XP economy transactions and durable recovery', () => {
     expect((await economy.execute('shop.list', alice)).items).to.have.length(7);
     members.get(alice).roleIds.push(saved[0].roleId);
     const empty = await shopReply(economy, alice);
-    expect(empty.embeds[0].description).to.equal(XP_KO.shopNoAvailable);
+    expect(empty.embeds[0].description).to.equal(
+      `${XP_KO.shopNoAvailable}\n\n**보유 경험치:** 900 xp`,
+    );
     expect(
       empty.components
         .flatMap((row) => row.components)
@@ -3678,7 +3679,7 @@ describe('XP economy transactions and durable recovery', () => {
       patch: { enabled: false },
     });
     expect((await shopReply(economy, alice)).embeds[0].description).to.equal(
-      XP_KO.shopClosed,
+      `${XP_KO.shopClosed}\n\n**보유 경험치:** 900 xp`,
     );
   });
 
@@ -4141,15 +4142,44 @@ describe('XP economy transactions and durable recovery', () => {
     ).to.equal(false);
   });
 
+  it('preserves a full-length product description with compact metadata and unchanged purchase controls', async () => {
+    await credit(alice);
+    const description = '상'.repeat(4096);
+    const saved = await product({ description });
+    const reply = await shopReply(economy, alice, {
+      productId: saved.product.id,
+      confirm: true,
+    });
+    expect(reply.embeds[0].description).to.equal(description);
+    expect(reply.embeds[0].fields).to.have.length(1);
+    expect(reply.embeds[0].fields[0].name).to.equal('상세 정보');
+    expect(reply.embeds[0].fields[0].value.split('\n')).to.have.length(3);
+    for (const label of [
+      XP_KO.priceLabel,
+      XP_KO.roleLabel,
+      XP_KO.balanceLabel,
+      XP_KO.afterBalanceLabel,
+      XP_KO.afterLevelLabel,
+      XP_KO.statusLabel,
+    ])
+      expect(reply.embeds[0].fields[0].value).to.include(`**${label}:** `);
+    expect(() => new EmbedBuilder(reply.embeds[0]).toJSON()).not.to.throw();
+    expect(reply.content).to.equal(XP_KO.confirmPurchase);
+    expect(reply.components[1].components[0].label).to.equal(
+      XP_KO.confirmButton,
+    );
+    expect(reply.components[1].components[0].disabled).to.equal(false);
+    expect(reply.allowedMentions.parse).to.deep.equal([]);
+  });
+
   it('creates a fresh bot confirmation key for repurchases on the same message while duplicate confirms stay idempotent', async () => {
     await credit(alice);
     await product();
     const selected = await shopReply(economy, alice, { productId: '1' });
-    const role = selected.embeds[0].fields.find(
-      (field) => field.name === XP_KO.roleLabel,
+    expect(selected.embeds[0].description).to.include(
+      '**지급 역할:** 상품 역할',
     );
-    expect(role.value).to.equal('상품 역할');
-    expect(role.value).not.to.include(roleId);
+    expect(selected.embeds[0].description).not.to.include(roleId);
     const confirm = () =>
       economyReply(economy, {
         customId: selected.components[1].components[0].custom_id,
@@ -4840,10 +4870,13 @@ describe('XP economy transactions and durable recovery', () => {
     expect(final.files[0].attachment.subarray(1, 4).toString()).to.equal('PNG');
     expect(final.files[0].attachment.readUInt32BE(16)).to.equal(224);
     expect(final.files[0].attachment.readUInt32BE(20)).to.equal(80);
-    expect(final.embeds[0].fields.map((field) => field.name)).to.deep.equal([
-      XP_KO.gameNetLabel,
-      XP_KO.gameBalanceLabel,
-    ]);
+    expect(final.embeds[0].description).to.include(
+      `**${XP_KO.gameNetLabel}:** `,
+    );
+    expect(final.embeds[0].description).to.include(
+      `**${XP_KO.gameBalanceLabel}:** `,
+    );
+    expect(final.embeds[0]).not.to.have.property('fields');
     expect(final.components[0].components[0].custom_id).to.match(
       /^xe:slot-table:\d+$/,
     );
@@ -5175,7 +5208,9 @@ describe('XP economy transactions and durable recovery', () => {
     expect(fallback.allowedMentions.parse).to.deep.equal([]);
     expect(fallback.content).to.include(XP_KO.gameAnimationInterrupted);
     expect(fallback.content).to.include('🎰 슬롯 | 10xp | ×1.6');
-    expect(fallback.content).to.include('경험치 변동 6 xp');
+    expect(fallback.content).to.include(
+      '**경험치 변동:** 6 xp · **보유 경험치:** 10006 xp',
+    );
     expect(fallback.content).not.to.include('참여 경험치');
     expect(fallback.content).not.to.include('획득 경험치');
     expect(store.profile(guildId, alice).xp).to.equal(10006);
@@ -5281,7 +5316,7 @@ describe('XP economy transactions and durable recovery', () => {
       { flags: MessageFlags.Ephemeral },
     ]);
     expect(opening.responses.edited[0].embeds[0].description).to.equal(
-      XP_KO.shopNoAvailable,
+      `${XP_KO.shopNoAvailable}\n\n**보유 경험치:** 0 xp`,
     );
     for (const flags of [0, MessageFlags.Ephemeral]) {
       const interaction = shopInteraction({

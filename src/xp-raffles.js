@@ -3,6 +3,7 @@ import { XpError } from './xp-errors.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { XP_OWNER_ID } from './xp-settings.js';
 import { XP_KO } from './xp-locale-ko.js';
+import { compactXpEmbed } from './xp-embed.js';
 
 const fail = (code) => {
   throw new XpError(code);
@@ -16,31 +17,44 @@ const terminal = (row) => ['completed', 'cancelled'].includes(row.state);
 export function raffleMessage(row) {
   const result = row.result_json ? JSON.parse(row.result_json) : null;
   const active = !terminal(row);
-  const conditions = [
-    row.role_id ? `대상 역할: <@&${row.role_id}>` : '대상 역할: 전체',
-    `레벨 범위: ${row.min_level ?? 0} ~ ${row.max_level ?? '제한 없음'}`,
-    '역할과 레벨 조건을 모두 충족해야 하며, 실행자는 당첨 대상에서 제외됩니다.',
-  ];
+  const labels = XP_KO.raffleLabels;
   const description = active
     ? [
-        `실행자: <@${row.actor_id}>`,
-        `당첨자 1명 · 획득 경험치 ${row.payout_xp} xp`,
+        XP_KO.detailLine([labels.actor, `<@${row.actor_id}>`]),
+        XP_KO.detailLine(
+          [labels.prize, XP_KO.xpValue(row.payout_xp)],
+          [labels.winners, XP_KO.raffleParticipantsValue(1)],
+        ),
         row.deduct_xp
-          ? `사용 경험치 ${row.amount_xp} xp · 추첨 차감분 ${row.fee_xp} xp`
-          : '실행자 경험치 차감 없음',
-        `종료: <t:${Math.floor(row.ends_at / 1000)}:F> (<t:${Math.floor(row.ends_at / 1000)}:R>)`,
-        ...conditions,
-        row.use_button
-          ? '참여 버튼을 눌러 신청하세요. 추첨 시 조건을 다시 확인합니다.'
-          : '참여 버튼 없이 종료 시 조건에 맞는 전체 서버원 중 추첨합니다.',
-        '실행자 또는 추첨 관리자는 추첨 실행 버튼으로 지금 종료할 수 있습니다.',
+          ? XP_KO.detailLine(
+              [labels.used, XP_KO.xpValue(row.amount_xp)],
+              [labels.fee, XP_KO.xpValue(row.fee_xp)],
+            )
+          : XP_KO.raffleNoDeduction,
+        XP_KO.detailLine(
+          [
+            labels.role,
+            row.role_id ? `<@&${row.role_id}>` : XP_KO.raffleAllRoles,
+          ],
+          [
+            labels.levels,
+            `${row.min_level ?? 0} ~ ${row.max_level ?? XP_KO.raffleUnlimitedLevel}`,
+          ],
+        ),
+        XP_KO.detailLine([
+          labels.ends,
+          `<t:${Math.floor(row.ends_at / 1000)}:F> (<t:${Math.floor(row.ends_at / 1000)}:R>)`,
+        ]),
       ].join('\n')
     : result.winnerId
-      ? `당첨자: <@${result.winnerId}>\n획득 경험치 ${row.payout_xp} xp\n추첨이 완료되었습니다.`
+      ? XP_KO.detailLine(
+          [labels.winner, `<@${result.winnerId}>`],
+          [labels.prize, XP_KO.xpValue(row.payout_xp)],
+        )
       : `추첨이 취소되었습니다. ${result.reason === 'SERVER_CHANGED' ? '봇의 대상 서버가 변경되었습니다.' : result.reason === 'ANNOUNCEMENT_FAILED' ? '참여 안내를 게시하지 못했습니다.' : '조건에 맞는 참여자가 없습니다.'}\n돌려받은 경험치 ${result.refundXp} xp${result.forfeited ? '\n초기화 이전 경험치는 복원되지 않습니다.' : ''}`;
   return {
     embeds: [
-      {
+      compactXpEmbed({
         title: active
           ? '경험치 추첨'
           : result.winnerId
@@ -48,6 +62,17 @@ export function raffleMessage(row) {
             : '경험치 추첨 취소',
         description,
         color: 0x24805a,
+        ...(active
+          ? {
+              footer: {
+                text: [
+                  XP_KO.raffleEligibilityHelp,
+                  XP_KO.raffleParticipationHelp(row.use_button),
+                  XP_KO.raffleFinishHelp,
+                ].join('\n'),
+              },
+            }
+          : {}),
         fields: row.use_button
           ? [
               {
@@ -57,7 +82,7 @@ export function raffleMessage(row) {
               },
             ]
           : [],
-      },
+      }),
     ],
     components: active
       ? [

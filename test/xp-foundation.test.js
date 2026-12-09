@@ -561,8 +561,10 @@ describe('Attendance counters and ranking interactions', () => {
       store.attendanceProfile('guild', 'member-11', today).totalRank,
     ).to.equal(11);
     const reply = xpRankingReply(store, 'guild', 'member-11', 'total', today);
-    expect(reply.embeds[0].description.split('\n')).to.have.length(10);
-    expect(reply.embeds[0].fields[0].value).to.equal('11위');
+    expect(
+      reply.embeds[0].description.split('\n\n')[0].split('\n'),
+    ).to.have.length(10);
+    expect(reply.embeds[0].description).to.include('**내 순위:** 11위');
     expect(
       reply.components[0].components.map((button) => button.label),
     ).to.deep.equal(['경험치 순위', '누적 출석 순위', '연속 출석 순위']);
@@ -599,10 +601,9 @@ describe('Attendance counters and ranking interactions', () => {
     };
     const first = xpReply(store, interaction, 0);
     expect(first.content).to.include('750 xp');
-    expect(first.embeds[0].fields.map((field) => field.value)).to.deep.equal([
-      '1일 · 1위',
-      '1일 · 1위',
-    ]);
+    expect(first.embeds[0].description).to.equal(
+      '**누적 출석:** 1일 · 1위 · **연속 출석:** 1일 · 1위',
+    );
     const duplicate = xpReply(store, interaction, 0);
     expect(duplicate.content).to.equal(XP_KO.attendanceAlready);
     expect(duplicate.embeds).to.deep.equal(first.embeds);
@@ -634,7 +635,9 @@ describe('Attendance counters and ranking interactions', () => {
     };
     await handleXpInteraction(interaction, store, tracker);
     expect(interaction.deferred).to.equal(true);
-    expect(replies[0].embeds[0].description).to.equal(XP_KO.emptyLeaderboard);
+    expect(replies[0].embeds[0].description).to.equal(
+      `${XP_KO.emptyLeaderboard}\n\n**내 순위:** 순위 없음`,
+    );
     expect(checkpoints).to.equal(0);
     expect(ledgerTotal(store)).to.equal(0);
     await handleXpInteraction(

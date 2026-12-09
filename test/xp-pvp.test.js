@@ -534,8 +534,8 @@ describe('Actual two-player games, escrow and durable settlement', () => {
     const voted = await action('decide', match, alice, 'double');
     const updated = pvpMessage(voted);
     assert.equal(voted.roundIndex, match.roundIndex);
-    assert.ok(diceTexts(updated)[3].includes('묻고 더블 선택 완료'));
-    assert.ok(diceTexts(updated)[3].includes(`<@${bob}>`));
+    assert.ok(diceTexts(updated)[2].includes('묻고 더블 선택 완료'));
+    assert.ok(diceTexts(updated)[2].includes(`<@${bob}>`));
     assert.equal(balance(alice), 9000);
   });
 
@@ -1039,17 +1039,15 @@ describe('Actual two-player games, escrow and durable settlement', () => {
         ComponentType.MediaGallery,
         ComponentType.TextDisplay,
         ComponentType.TextDisplay,
-        ComponentType.TextDisplay,
-        ComponentType.TextDisplay,
       ],
     );
     assert.equal(resultParts[1].content, `<@${alice}> 대 <@${bob}>`);
-    assert.equal(resultParts[3].content, XP_KO.pvpWinner(bob));
+    assert.ok(resultParts[3].content.startsWith(`${XP_KO.pvpWinner(bob)}\n`));
     assert.deepEqual(sent[1].body.attachments, [
       { id: '0', filename: 'pvp-dice-result.png' },
     ]);
-    assert.match(resultParts[4].content, /^\*\*경험치 변동\*\*\n/);
-    assert.match(resultParts[5].content, /^\*\*잔여 경험치\*\*\n/);
+    assert.match(resultParts[3].content, /\n\*\*경험치 변동:\*\* /);
+    assert.match(resultParts[3].content, /\n\*\*잔여 경험치:\*\* /);
     assert.equal(economy.pvp.get(finished.id).animation_until, 0);
     assert.equal((await create('oddEven', 1)).state, 'selection');
   });
@@ -1060,17 +1058,16 @@ describe('Actual two-player games, escrow and durable settlement', () => {
     const drawBody = pvpMessage(draw);
     const drawParts = diceParts(drawBody);
     assert.equal(drawParts[1].content, `<@${alice}> 대 <@${bob}>`);
-    assert.equal(
-      drawParts[3].content,
-      XP_KO.pvpDrawHelp(draw.amountXp, draw.drawFeePercent),
+    assert.ok(
+      drawParts[3].content.startsWith(
+        `${XP_KO.pvpDrawHelp(draw.amountXp, draw.drawFeePercent)}\n`,
+      ),
     );
     assert.equal(
       drawParts[2].items[0].media.url,
       'attachment://pvp-dice-result.png',
     );
-    assert.ok(
-      drawParts[4].content.startsWith(`**${XP_KO.pvpDecisionLabel}**\n`),
-    );
+    assert.ok(drawParts[3].content.includes(`**${XP_KO.pvpDecisionLabel}:** `));
     assert.equal(drawBody.components[1].components[0].label, '묻고 더블');
     assert.equal(Object.hasOwn(drawParts[2].items[0], 'description'), false);
     assert.deepEqual(drawBody.attachments, [
@@ -1082,14 +1079,14 @@ describe('Actual two-player games, escrow and durable settlement', () => {
     const finalParts = diceParts(final);
     assert.equal(finalParts[0].content, '### 🎲 주사위 | 결과');
     assert.equal(finalParts[1].content, `<@${alice}> 대 <@${bob}>`);
-    assert.equal(finalParts[3].content, XP_KO.pvpDraw);
+    assert.ok(finalParts[3].content.startsWith(`${XP_KO.pvpDraw}\n`));
     assert.equal(
       finalParts[2].items[0].media.url,
       'attachment://pvp-dice-result.png',
     );
     assert.deepEqual(final.attachments, drawBody.attachments);
-    assert.match(finalParts[4].content, /^\*\*경험치 변동\*\*\n/);
-    assert.match(finalParts[5].content, /^\*\*잔여 경험치\*\*\n/);
+    assert.match(finalParts[3].content, /\n\*\*경험치 변동:\*\* /);
+    assert.match(finalParts[3].content, /\n\*\*잔여 경험치:\*\* /);
     assert.equal(final.components.length, 1);
     assert.equal(pvpMessageFiles(finished)[0].data, diceResultImage(3, 3));
     await economy.pvp.publish(finished.id);
@@ -1160,9 +1157,10 @@ describe('Actual two-player games, escrow and durable settlement', () => {
         replied_user: false,
       });
     }
-    assert.equal(
-      diceParts(sent.at(-1).body)[3].content,
-      XP_KO.pvpWinner(alice),
+    assert.ok(
+      diceParts(sent.at(-1).body)[3].content.startsWith(
+        `${XP_KO.pvpWinner(alice)}\n`,
+      ),
     );
     assert.equal(sent.at(-1).files[0].data, diceResultImage(6, 1));
     assert.equal(economy.pvp.get(finished.id).notify_pending, 0);
@@ -1328,7 +1326,7 @@ describe('Actual two-player games, escrow and durable settlement', () => {
     release();
     await publishing;
     assert.equal(uploads, 1);
-    assert.match(diceTexts(sent[1].body)[3], /묻고 더블 선택 완료/);
+    assert.match(diceTexts(sent[1].body)[2], /묻고 더블 선택 완료/);
     assert.equal(economy.pvp.get(draw.id).notify_pending, 0);
   });
 
@@ -1470,15 +1468,17 @@ describe('Actual two-player games, escrow and durable settlement', () => {
       finished.result.payouts,
     );
     adjust(bob, 1000000);
-    const fields = pvpMessage(economy.pvp.view(economy.pvp.get(finished.id)))
-      .embeds[0].fields;
-    assert.deepEqual(
-      fields.map((f) => f.name),
-      ['경험치 변동', '잔여 경험치'],
+    const description = pvpMessage(
+      economy.pvp.view(economy.pvp.get(finished.id)),
+    ).embeds[0].description;
+    assert.ok(
+      description.indexOf('**경험치 변동:** ') <
+        description.indexOf('**잔여 경험치:** '),
     );
-    assert.equal(
-      fields[1].value,
-      `<@${alice}>: 9,900 xp\n<@${bob}>: 10,085 xp`,
+    assert.ok(
+      description.includes(
+        `**잔여 경험치:** <@${alice}>: 9,900 xp\n<@${bob}>: 10,085 xp`,
+      ),
     );
     const legacy = {
       ...finished,
@@ -1492,7 +1492,7 @@ describe('Actual two-player games, escrow and durable settlement', () => {
       },
     };
     assert.match(
-      pvpMessage(legacy).embeds[0].fields[1].value,
+      pvpMessage(legacy).embeds[0].description,
       /잔여 경험치 기록이 없습니다/,
     );
     assert.throws(() => XP_KO.pvpBalance(alice, null), TypeError);
@@ -1507,8 +1507,8 @@ describe('Actual two-player games, escrow and durable settlement', () => {
     assert.equal(finished.result.payouts[0].balanceXp, 0);
     assert.equal(store.member(guildId, alice).xp_milli, 950);
     const texts = diceTexts(pvpMessage(finished));
-    assert.match(texts[3], /-0\.05 xp/);
-    assert.match(texts[4], /: 0 xp/);
+    assert.match(texts[2], /-0\.05 xp/);
+    assert.match(texts[2], /: 0 xp/);
   });
 
   it('migrates schema10 matches without changing preexisting values or any other tables', async () => {

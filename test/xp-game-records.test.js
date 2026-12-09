@@ -84,7 +84,7 @@ describe('Lifetime game records', () => {
       XP_GAMES.map((game) => ({ game, ...zero })),
     );
     expect(XP_KO.gameRecordValue(records.total)).to.equal(
-      '총 플레이 횟수: 0회\n사용한 총 자금: 0 xp\n순이익: 0 xp\n이익률: 0%',
+      '**총 플레이 횟수:** 0회 · **사용한 총 자금:** 0 xp\n**순이익:** 0 xp · **이익률:** 0%',
     );
   });
 
@@ -419,11 +419,11 @@ describe('Lifetime game records', () => {
       }
     }
     expect(reply.embeds[0].fields[0].value).to.include(
-      '사용한 총 자금: 2201 xp',
+      '사용한 총 자금:** 2201 xp',
     );
-    expect(reply.embeds[0].fields[0].value).to.include('순이익: +89.82 xp');
-    expect(reply.embeds[0].fields[0].value).to.include('이익률: +4.08%');
-    expect(reply.embeds[0].fields[0].value).to.include('총 플레이 횟수: 5회');
+    expect(reply.embeds[0].fields[0].value).to.include('순이익:** +89.82 xp');
+    expect(reply.embeds[0].fields[0].value).to.include('이익률:** +4.08%');
+    expect(reply.embeds[0].fields[0].value).to.include('총 플레이 횟수:** 5회');
     const empty = await economyReply(economy, {
       commandName: '도박전적',
       user: { id: XP_OWNER_ID },
@@ -431,12 +431,12 @@ describe('Lifetime game records', () => {
     });
     expect(
       empty.embeds[0].fields.every((field) =>
-        field.value.includes('이익률: 0%'),
+        field.value.includes('이익률:** 0%'),
       ),
     ).to.equal(true);
     expect(
       empty.embeds[0].fields.every((field) =>
-        field.value.includes('총 플레이 횟수: 0회'),
+        field.value.includes('총 플레이 횟수:** 0회'),
       ),
     ).to.equal(true);
   });
@@ -515,7 +515,9 @@ describe('Lifetime game records', () => {
       netXp: 0,
       profitRate: 0,
     };
-    expect(XP_KO.gameRecordValue(record)).to.include('총 플레이 횟수: 1,234회');
+    expect(XP_KO.gameRecordValue(record)).to.include(
+      '총 플레이 횟수:** 1,234회',
+    );
     for (const roundCount of [undefined, null, -1, 1.5, Infinity, Number.NaN]) {
       expect(() => XP_KO.gameRecordValue({ ...record, roundCount })).to.throw(
         'Invalid game round count.',

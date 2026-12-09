@@ -467,7 +467,10 @@ describe('Manual game probabilities and immutable visual results', () => {
     [0, 1, 2].forEach((cell) =>
       assertCell(image, cell, 'seven', cellColors.green),
     );
-    expect(final.embeds[0].fields).to.have.length(2);
+    expect(final.embeds[0]).not.to.have.property('fields');
+    expect(final.embeds[0].description).to.match(
+      /\*\*경험치 변동:\*\* [+-]?\d+ xp · \*\*보유 경험치:\*\* \d+ xp/,
+    );
     expect(JSON.stringify(final.embeds)).not.to.match(/번째|구간|칸/);
     expect(
       new Set([...frames, final].map((reply) => reply.files[0].name)).size,
@@ -594,10 +597,10 @@ describe('Manual game probabilities and immutable visual results', () => {
       'attachment://slots-1-result.png',
     );
     expect(settled.embeds[0].title).to.include('×50');
-    expect(settled.embeds[0].fields.map((field) => field.name)).to.deep.equal([
-      '경험치 변동',
-      '보유 경험치',
-    ]);
+    expect(settled.embeds[0].description).to.match(
+      /\*\*경험치 변동:\*\* [+-]?\d+ xp · \*\*보유 경험치:\*\* \d+ xp/,
+    );
+    expect(settled.embeds[0]).not.to.have.property('fields');
     expect(settled.components[0].components[0]).to.include({
       custom_id: 'xe:slot-table:1',
       label: '확률·보상표',

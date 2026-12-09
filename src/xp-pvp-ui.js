@@ -11,6 +11,7 @@ import {
   userMention,
 } from 'discord.js';
 import { XP_KO } from './xp-locale-ko.js';
+import { compactXpEmbed } from './xp-embed.js';
 import { diceAnimationGif, diceResultImage } from './xp-dice-image.js';
 
 const diceResultFilename = 'pvp-dice-result.png';
@@ -34,14 +35,14 @@ const title = (match) =>
   `${match.game === 'dice' ? '🎲' : '⚪⚫'} ${XP_KO.games[match.game].command}`;
 const body = (embed, components = []) => ({
   content: '',
-  embeds: [embed.toJSON()],
+  embeds: [compactXpEmbed(embed.toJSON(), { columns: 1 })],
   components,
   attachments: [],
   allowed_mentions: { parse: [], replied_user: false },
 });
 
 function diceBody(embed, components = [], { people, filename } = {}) {
-  const details = embed.toJSON();
+  const details = compactXpEmbed(embed.toJSON(), { columns: 1 });
   const container = new ContainerBuilder()
     .setAccentColor(details.color)
     .addTextDisplayComponents(
@@ -57,13 +58,17 @@ function diceBody(embed, components = [], { people, filename } = {}) {
         new MediaGalleryItemBuilder().setURL(`attachment://${filename}`),
       ),
     );
-  if (details.description)
+  const description = [
+    details.description,
+    ...(details.fields ?? []).map((field) =>
+      XP_KO.detailLine([field.name, field.value]),
+    ),
+  ]
+    .filter(Boolean)
+    .join('\n');
+  if (description)
     container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(details.description),
-    );
-  for (const field of details.fields ?? [])
-    container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`**${field.name}**\n${field.value}`),
+      new TextDisplayBuilder().setContent(description),
     );
   if (details.footer)
     container.addTextDisplayComponents(

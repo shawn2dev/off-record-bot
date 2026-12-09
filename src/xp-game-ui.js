@@ -16,6 +16,7 @@ import {
   validateWheelAnimationFrames,
 } from './xp-games.js';
 import { XP_KO } from './xp-locale-ko.js';
+import { compactXpEmbed } from './xp-embed.js';
 import { XpError } from './xp-errors.js';
 import {
   slotAnimationImage,
@@ -156,12 +157,10 @@ export function gameReply(
           const line = `${item.emoji}${stockName ? '' : ` ${escapeMarkdown(item.name)}`} · ×${item.multiplierMilli / 1000}`;
           return index === active ? `▶ **${line}** ◀` : line;
         })
-        .join('\n')}`,
+        .join(
+          '\n',
+        )}\n${XP_KO.detailLine([XP_KO.memberOption, `<@${result.userId}>`])}`,
     );
-    embed.addFields({
-      name: XP_KO.games.wheel.command,
-      value: `<@${result.userId}>`,
-    });
   }
   if (!spinning) {
     embed.addFields(
@@ -179,7 +178,7 @@ export function gameReply(
   }
   return {
     content: '',
-    embeds: [embed.toJSON()],
+    embeds: [compactXpEmbed(embed.toJSON())],
     files,
     components: !spinning
       ? [

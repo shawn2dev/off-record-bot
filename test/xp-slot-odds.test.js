@@ -21,7 +21,7 @@ describe('Compact game results and current probability tables', () => {
     slotOddsReply({ id: 42, settingsVersion: 7, amountXp, config });
   const table = (config, amountXp) => reply(config, amountXp).embeds[0];
   const field = (embed, label) =>
-    embed.fields.find((item) => item.name === label).value;
+    embed.description.split(`**${label}:** `)[1]?.split(/\n| · \*\*/)[0];
   const defaultRows = [
     {
       symbol: 'cherry',
@@ -263,10 +263,12 @@ describe('Compact game results and current probability tables', () => {
         },
       };
       const reply = gameReply(result);
-      const names = reply.embeds[0].fields.map((item) => item.name);
-      expect(names).not.to.include(XP_KO.gameSymbolsLabel);
-      expect(names).not.to.include(XP_KO.gameBetLabel);
-      expect(names).not.to.include(XP_KO.gamePayoutLabel);
+      expect(reply.embeds[0]).not.to.have.property('fields');
+      expect(reply.embeds[0].description).not.to.include(
+        XP_KO.gameSymbolsLabel,
+      );
+      expect(reply.embeds[0].description).not.to.include(XP_KO.gameBetLabel);
+      expect(reply.embeds[0].description).not.to.include(XP_KO.gamePayoutLabel);
       expect(field(reply.embeds[0], XP_KO.gameNetLabel)).to.equal('-500 xp');
       expect(reply.components).to.have.length(1);
       expect(reply.components[0].components[0]).to.include({

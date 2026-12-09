@@ -619,11 +619,7 @@ describe('XP commands and configuration', () => {
       expect(stats.embeds[0].title).to.equal(
         'Display Name 활동 통계: 최근 30일',
       );
-      expect(
-        stats.embeds[0].fields.find(
-          (field) => field.name === XP_KO.messagesLabel,
-        ).value,
-      ).to.equal('1');
+      expect(stats.embeds[0].description).to.include('**메시지 수:** 1');
       expect(requestedOptions).to.deep.equal(['대상', '기간', '대상']);
     } finally {
       store.close();
@@ -648,21 +644,14 @@ describe('XP commands and configuration', () => {
         { ...interaction, commandName: XP_KO.rankCommand },
         0,
       );
-      expect(
-        rank.embeds[0].fields.find((field) => field.name === XP_KO.xpLabel)
-          .value,
-      ).to.equal('500 xp');
+      expect(rank.embeds[0].description).to.include('**경험치:** 500 xp');
       expect(rank.allowedMentions.parse).to.deep.equal([]);
       const stats = xpReply(
         store,
         { ...interaction, commandName: XP_KO.statsCommand },
         0,
       );
-      expect(
-        stats.embeds[0].fields.find(
-          (field) => field.name === XP_KO.earnedXpLabel,
-        ).value,
-      ).to.equal('500 xp');
+      expect(stats.embeds[0].description).to.include('**획득 경험치:** 500 xp');
       const leaderboard = xpReply(
         store,
         { ...interaction, commandName: XP_KO.leaderboardCommand },

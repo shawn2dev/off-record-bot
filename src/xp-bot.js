@@ -25,6 +25,7 @@ import {
 } from './xp-data-epoch.js';
 import { XpTracker } from './xp-tracker.js';
 import { XP_KO } from './xp-locale-ko.js';
+import { compactXpEmbed } from './xp-embed.js';
 import { gameAnimationFrames, uploadedSlotAttachment } from './xp-game-ui.js';
 import {
   GAME_ANIMATION_INTERVAL_MS,
@@ -111,7 +112,7 @@ export function xpRankingReply(store, guildId, userId, kind, timestamp) {
       });
   }
   return {
-    embeds: [embed.toJSON()],
+    embeds: [compactXpEmbed(embed.toJSON(), { separator: '\n\n' })],
     components: xpRankingButtons(),
     allowedMentions: { parse: [] },
   };
@@ -289,14 +290,17 @@ export function xpReply(store, interaction, timestamp) {
       content: result.awarded
         ? XP_KO.attendanceAward(result.rewardXp)
         : XP_KO.attendanceAlready,
-      embeds: [embed.toJSON()],
+      embeds: [compactXpEmbed(embed.toJSON())],
       components: xpRankingButtons(),
       allowedMentions: { parse: [] },
     };
   } else {
     throw new Error('Unknown XP command.');
   }
-  return { embeds: [embed.toJSON()], allowedMentions: { parse: [] } };
+  return {
+    embeds: [compactXpEmbed(embed.toJSON())],
+    allowedMentions: { parse: [] },
+  };
 }
 
 export async function handleXpInteraction(
