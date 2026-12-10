@@ -190,6 +190,13 @@ remaining amount below 0.5 XP can display 0 XP without marking the goal complete
 Percentages and multipliers retain their existing precision. All distinct messages count in statistics, including messages
 inside the award cooldown. Bots and webhooks are ignored.
 
+Human-readable numbers use three-digit comma grouping throughout bot messages
+and the dashboard, including XP, levels, ranks, attendance, activity counts,
+voice hours and game multipliers. Slot probability images include the comma
+glyph as well. IDs, component payloads, Discord timestamps, URLs, user-written
+text, raw diagnostic JSON and editable numeric inputs retain their original
+representation. Formatting does not change numeric API values or calculations.
+
 Voice XP is awarded even when a human is alone in a channel; no second member
 is required. The same configurable self-mute reduction applies to solo and
 shared channels. Every voice channel is eligible, including the server's
@@ -267,8 +274,14 @@ Historical activity and attendance records remain, preventing same-day
 leave/rejoin attendance farming. Tied XP balances share a rank.
 
 Attendance replies include cumulative attendance, the current streak and both
-personal ranks, even when today's reward has already been claimed. Streaks
-remain current through the following Korean calendar day and expire after a
+personal ranks, even when today's reward has already been claimed. An attached
+calendar card shows Korean-calendar check-in dates for the current month,
+monthly and lifetime totals, and the historical longest consecutive streak.
+Check marks distinguish completed days from upcoming days; today's check-in
+has a separate highlight. The card renders original icons and licensed Noto
+Sans KR glyphs without needing a runtime font installation, and its attachment
+description includes the check-in dates and streaks as text. Streaks remain
+current through the following Korean calendar day and expire after a
 missed day. Attendance and XP ranking buttons show up to ten active members,
 sharing tied ranks, plus the requesting member's own rank outside the list.
 Members with no current streak do not receive a streak rank.

@@ -85,7 +85,7 @@ describe('Target level progress', () => {
       .to.include('5레벨')
       .and.to.include('6레벨');
     expect(reply.embeds[0].description).to.include(
-      '**현재 경험치:** 1000 xp · **목표 경험치:** 1199 xp',
+      '**현재 경험치:** 1,000 xp · **목표 경험치:** 1,199 xp',
     );
     expect(reply.embeds[0].description).to.include(
       '**남은 경험치:** 199 xp · **진행률:** 45.78%',
@@ -113,8 +113,8 @@ describe('Target level progress', () => {
     expect(embed.title).to.equal('대상 별명님의 레벨 목표');
     expect(embed.description).to.equal(
       `5레벨 \`▰${'▱'.repeat(19)}\` 10레벨\n` +
-        '**현재 경험치:** 1000 xp · **목표 경험치:** 3332 xp\n' +
-        '**남은 경험치:** 2332 xp · **진행률:** 6.72%',
+        '**현재 경험치:** 1,000 xp · **목표 경험치:** 3,332 xp\n' +
+        '**남은 경험치:** 2,332 xp · **진행률:** 6.72%',
     );
     expect(store.levelTarget(guildId, otherId, 10).progress).to.equal(
       168 / 2500,
@@ -127,7 +127,7 @@ describe('Target level progress', () => {
     const embed = xpReply(store, interaction(null, { id: otherId }), timestamp)
       .embeds[0];
     expect(embed.description).to.include('7레벨').and.to.include('8레벨');
-    expect(embed.description).to.include('**목표 경험치:** 2132 xp');
+    expect(embed.description).to.include('**목표 경험치:** 2,132 xp');
     expect(embed.description).to.include('**남은 경험치:** 132 xp');
   });
 
@@ -213,8 +213,8 @@ describe('Target level progress', () => {
     });
     const description = xpReply(store, interaction(10), timestamp).embeds[0]
       .description;
-    expect(description).to.include('**현재 경험치:** 1000 xp');
-    expect(description).to.include('**남은 경험치:** 2332 xp');
+    expect(description).to.include('**현재 경험치:** 1,000 xp');
+    expect(description).to.include('**남은 경험치:** 2,332 xp');
   });
 
   it('never displays 100% or a full gauge while even one milli-XP remains', () => {
@@ -368,7 +368,7 @@ describe('Target level progress', () => {
       expect(responses).to.have.length(1);
       if (succeeds) {
         expect(responses[0].embeds[0].description).to.include(
-          '**남은 경험치:** 2332 xp',
+          '**남은 경험치:** 2,332 xp',
         );
         expect(responses[0].allowedMentions.parse).to.deep.equal([]);
       } else {

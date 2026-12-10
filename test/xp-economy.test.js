@@ -3765,7 +3765,7 @@ describe('XP economy transactions and durable recovery', () => {
     expect(options).to.have.length(1);
     expect(options[0]).to.include({
       value: saved[0].id,
-      label: '상품 0 · 1000000000xp',
+      label: '상품 0 · 1,000,000,000xp',
       description: '첫 줄 둘째 줄',
     });
     const selected = await shopReply(economy, alice, {
@@ -5337,7 +5337,7 @@ describe('XP economy transactions and durable recovery', () => {
     expect(fallback.content).to.include(XP_KO.gameAnimationInterrupted);
     expect(fallback.content).to.include('🎰 슬롯 | 10xp | ×1.6');
     expect(fallback.content).to.include(
-      '**경험치 변동:** 6 xp · **보유 경험치:** 10006 xp',
+      '**경험치 변동:** 6 xp · **보유 경험치:** 10,006 xp',
     );
     expect(fallback.content).not.to.include('참여 경험치');
     expect(fallback.content).not.to.include('획득 경험치');
@@ -5380,7 +5380,7 @@ describe('XP economy transactions and durable recovery', () => {
       economy,
     );
     expect(visible.embeds[0].title).to.equal('🎡 돌림판 | 10xp | 꽝');
-    expect(visible.embeds[0].description).to.include('9990 xp');
+    expect(visible.embeds[0].description).to.include('9,990 xp');
     expect(store.profile(guildId, alice).xp).to.equal(9990);
     expect(
       store.database.prepare('SELECT COUNT(*) AS n FROM xp_game_rounds').get()
@@ -5888,7 +5888,11 @@ describe('Renamed experience command options', () => {
             feePercent: 15,
             outcome: 'lose',
             multiplierMilli: 0,
-            display: { items: [{ id: 'lose', name: '꽝', emoji: '💀' }] },
+            display: {
+              items: [
+                { id: 'lose', name: '꽝', emoji: '💀', multiplierMilli: 0 },
+              ],
+            },
             payoutXp: 0,
             netXp: -101,
             rtp: 94,

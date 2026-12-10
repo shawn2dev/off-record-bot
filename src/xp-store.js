@@ -1169,6 +1169,31 @@ export class XpStore {
     );
   }
 
+  attendanceCalendar(guildId, userId, timestamp) {
+    const today = dayKey(timestamp);
+    const days = this.database
+      .prepare(
+        'SELECT day FROM xp_attendance WHERE guild_id = ? AND user_id = ? AND day <= ? ORDER BY day',
+      )
+      .all(guildId, userId, today)
+      .map((row) => row.day);
+    let best = 0;
+    let streak = 0;
+    let previous = null;
+    for (const day of days) {
+      const current = Date.parse(`${day}T00:00:00Z`);
+      streak =
+        previous !== null && current - previous === 86400000 ? streak + 1 : 1;
+      best = Math.max(best, streak);
+      previous = current;
+    }
+    return {
+      today,
+      days: days.filter((day) => day.startsWith(today.slice(0, 7))),
+      best,
+    };
+  }
+
   attendanceLeaderboard(guildId, kind, timestamp) {
     if (!['total', 'streak'].includes(kind))
       throw new XpError('INVALID_RANKING');

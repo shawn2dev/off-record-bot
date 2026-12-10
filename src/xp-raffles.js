@@ -38,7 +38,7 @@ export function raffleMessage(row) {
           ],
           [
             labels.levels,
-            `${row.min_level ?? 0} ~ ${row.max_level ?? XP_KO.raffleUnlimitedLevel}`,
+            `${XP_KO.numberValue(row.min_level ?? 0)} ~ ${row.max_level === null || row.max_level === undefined ? XP_KO.raffleUnlimitedLevel : XP_KO.numberValue(row.max_level)}`,
           ],
         ),
         XP_KO.detailLine([

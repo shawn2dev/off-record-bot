@@ -276,7 +276,9 @@ export async function shopReply(
       },
       {
         name: XP_KO.afterLevelLabel,
-        value: String(levelProgress(afterXp * 1000, page.levelFormula).level),
+        value: XP_KO.numberValue(
+          levelProgress(afterXp * 1000, page.levelFormula).level,
+        ),
         inline: true,
       },
       { name: XP_KO.statusLabel, value: state, inline: true },

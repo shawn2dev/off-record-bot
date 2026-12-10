@@ -25,6 +25,7 @@ import {
 } from './xp-data-epoch.js';
 import { XpTracker } from './xp-tracker.js';
 import { XP_KO } from './xp-locale-ko.js';
+import { attendanceImage } from './xp-attendance-image.js';
 import { compactXpEmbed, gameRecordFields } from './xp-embed.js';
 import { gameAnimationFrames, uploadedSlotAttachment } from './xp-game-ui.js';
 import {
@@ -227,7 +228,11 @@ export function xpReply(store, interaction, timestamp) {
     const profile = store.profile(guildId, user.id);
     embed.setTitle(XP_KO.profileTitle(userName(user))).addFields(
       { name: XP_KO.xpLabel, value: XP_KO.xpValue(profile.xp), inline: true },
-      { name: XP_KO.levelLabel, value: String(profile.level), inline: true },
+      {
+        name: XP_KO.levelLabel,
+        value: XP_KO.numberValue(profile.level),
+        inline: true,
+      },
       {
         name: XP_KO.rankLabel,
         value:
@@ -243,7 +248,7 @@ export function xpReply(store, interaction, timestamp) {
       },
       {
         name: XP_KO.messagesLabel,
-        value: String(profile.messages),
+        value: XP_KO.numberValue(profile.messages),
         inline: true,
       },
       {
@@ -302,7 +307,7 @@ export function xpReply(store, interaction, timestamp) {
       .addFields(
         {
           name: XP_KO.messagesLabel,
-          value: String(stats.messages),
+          value: XP_KO.numberValue(stats.messages),
           inline: true,
         },
         {
@@ -317,7 +322,7 @@ export function xpReply(store, interaction, timestamp) {
         },
         {
           name: XP_KO.participantsLabel,
-          value: String(stats.participants),
+          value: XP_KO.numberValue(stats.participants),
           inline: true,
         },
       );
@@ -336,23 +341,43 @@ export function xpReply(store, interaction, timestamp) {
     }
   } else if (interaction.commandName === XP_KO.attendanceCommand) {
     const result = store.checkIn(guildId, interaction.user.id, timestamp);
-    embed.setTitle(XP_KO.attendanceTitle).addFields(
-      {
-        name: XP_KO.attendanceTotalLabel,
-        value: XP_KO.attendanceCount(result.total, result.totalRank),
-        inline: true,
-      },
-      {
-        name: XP_KO.attendanceStreakLabel,
-        value: XP_KO.attendanceCount(result.streak, result.streakRank),
-        inline: true,
-      },
+    const calendar = store.attendanceCalendar(
+      guildId,
+      interaction.user.id,
+      timestamp,
     );
+    embed
+      .setColor(0x80f6d5)
+      .setTitle(XP_KO.attendanceTitle)
+      .addFields(
+        {
+          name: XP_KO.attendanceTotalLabel,
+          value: XP_KO.attendanceCount(result.total, result.totalRank),
+          inline: true,
+        },
+        {
+          name: XP_KO.attendanceStreakLabel,
+          value: XP_KO.attendanceCount(result.streak, result.streakRank),
+          inline: true,
+        },
+      );
+    embed.setImage('attachment://attendance.png');
     return {
       content: result.awarded
         ? XP_KO.attendanceAward(result.rewardXp)
         : XP_KO.attendanceAlready,
       embeds: [compactXpEmbed(embed.toJSON())],
+      files: [
+        {
+          attachment: attendanceImage({
+            ...calendar,
+            streak: result.streak,
+            total: result.total,
+          }),
+          name: 'attendance.png',
+          description: XP_KO.attendanceCard.description(calendar, result),
+        },
+      ],
       components: xpRankingButtons(),
       allowedMentions: { parse: [] },
     };

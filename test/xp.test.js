@@ -728,7 +728,9 @@ describe('Experience display terminology', () => {
       );
     }
     for (const value of [0, 1, 0.001, -1, 1000000000])
-      expect(XP_KO.xpValue(value)).to.equal(`${Math.round(value)} xp`);
+      expect(XP_KO.xpValue(value)).to.equal(
+        `${new Intl.NumberFormat('ko-KR').format(Math.round(value))} xp`,
+      );
   });
 
   it('rounds every XP formatter consistently without signed zero or lost rate precision', () => {
@@ -741,7 +743,7 @@ describe('Experience display terminology', () => {
       [-0.5, '0 xp'],
       [-1.5, '-1 xp'],
       [-1.501, '-2 xp'],
-      [1234.5, '1235 xp'],
+      [1234.5, '1,235 xp'],
     ]) {
       expect(XP_KO.xpValue(value)).to.equal(expected);
       expect(XP_KO.pvpXpValue(value)).to.equal(expected);
@@ -760,6 +762,89 @@ describe('Experience display terminology', () => {
     });
     expect(record).to.include('**순이익:** 0 xp');
     expect(record).to.include('**이익률:** +49%');
+  });
+
+  it('groups XP, levels, counts, ranks and durations without changing IDs or decimal precision', () => {
+    expect(XP_KO.xpValue(1234567.6)).to.equal('1,234,568 xp');
+    expect(XP_KO.xpValue(-1234.6)).to.equal('-1,235 xp');
+    expect(XP_KO.numberValue(1234567.89123)).to.equal('1,234,567.89123');
+    expect(XP_KO.numberValue(-0)).to.equal('0');
+    expect(() => XP_KO.numberValue(Infinity)).to.throw(TypeError);
+    expect(
+      XP_KO.levelTargetGauge({
+        currentLevel: 1234,
+        targetLevel: 2345,
+        progress: 0,
+        completed: false,
+      }),
+    ).to.equal(`1,234레벨 \`${'▱'.repeat(20)}\` 2,345레벨`);
+    expect(XP_KO.rankValue(1234)).to.equal('1,234위');
+    expect(XP_KO.attendanceCount(12345, 1234)).to.equal('12,345일 · 1,234위');
+    expect(XP_KO.voiceTime(1234.5 * 3600000)).to.equal('1,234.50시간');
+    const member = {
+      rank: 1234,
+      userId: '123456789012345678',
+      xp: 1234567,
+      level: 2345,
+    };
+    expect(XP_KO.leaderboardEntry(member)).to.equal(
+      '1,234위 <@123456789012345678> | 경험치 1,234,567 xp | 레벨 2,345',
+    );
+    expect(XP_KO.orderResult({ id: 1234567, state: 'completed' })).to.equal(
+      '주문 #1234567 · 구매 완료',
+    );
+  });
+
+  it('groups profile and activity statistic fields while preserving member names', () => {
+    const store = {
+      profile: () => ({
+        xp: 1234567,
+        level: 1234,
+        rank: 2345,
+        remainingXp: 10000,
+        messages: 1234567,
+        voiceMs: 1234.5 * 3600000,
+      }),
+      stats: () => ({
+        messages: 1234567,
+        voiceMs: 1234.5 * 3600000,
+        earnedXp: 10000,
+        participants: 2345,
+      }),
+    };
+    const user = { id: '123456789012345678', username: '회원1234' };
+    const interaction = {
+      guildId: 'guild',
+      user,
+      member: { nickname: '회원1234' },
+      commandName: XP_KO.rankCommand,
+      options: {
+        getUser: () => null,
+        getInteger: () => 7,
+        getMember: () => ({ nickname: '회원1234' }),
+      },
+    };
+    const profile = xpReply(store, interaction, 0).embeds[0];
+    expect(profile.title).to.equal('회원1234님의 활동 정보');
+    for (const value of [
+      '1,234,567 xp',
+      '1,234',
+      '2,345위',
+      '10,000 xp',
+      '1,234.50시간',
+    ])
+      expect(profile.description).to.include(value);
+    const stats = xpReply(
+      store,
+      {
+        ...interaction,
+        commandName: XP_KO.statsCommand,
+        options: { ...interaction.options, getUser: () => user },
+      },
+      0,
+    ).embeds[0];
+    for (const value of ['1,234,567', '2,345', '10,000 xp', '1,234.50시간'])
+      expect(stats.description).to.include(value);
   });
 
   it('preserves quantities, gross game results and user-written names, product titles and reasons', () => {

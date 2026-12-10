@@ -6,13 +6,23 @@ const memberName = (member) =>
 
 const gameRecordsRateHelp = '이익률 = 순이익 ÷ 사용한 총 자금 × 100';
 
+const numberValue = (value, options) => {
+  if (!Number.isFinite(value)) throw new TypeError('Number must be finite.');
+  return new Intl.NumberFormat('ko-KR', {
+    maximumFractionDigits: 20,
+    ...options,
+    useGrouping: true,
+  }).format(value === 0 ? 0 : value);
+};
+
 const wholeXpNumber = (value) => {
   if (!Number.isSafeInteger(value) || value < 0)
     throw new TypeError('XP must be a nonnegative safe integer.');
-  return new Intl.NumberFormat('ko-KR').format(value);
+  return numberValue(value);
 };
 
 export const XP_KO = Object.freeze({
+  numberValue,
   logMessageLabel: '원본 메시지',
   logMessageLinkText: '메시지로 이동',
   logMessageIdLabel: '메시지 번호',
@@ -110,7 +120,7 @@ export const XP_KO = Object.freeze({
       casino: settings.casinoText,
       voice: settings.voiceText.replaceAll(
         '{감소율}',
-        String(voiceMuteReductionPercent),
+        numberValue(voiceMuteReductionPercent),
       ),
       chat: settings.chatText,
       steady: settings.steadyText,
@@ -120,7 +130,7 @@ export const XP_KO = Object.freeze({
   levelTargetTitle: (name) => `${escapeMarkdown(name)}님의 레벨 목표`,
   levelTargetGauge: ({ currentLevel, targetLevel, progress, completed }) => {
     const filled = completed ? 20 : Math.min(19, Math.floor(progress * 20));
-    return `${currentLevel}레벨 \`${'▰'.repeat(filled)}${'▱'.repeat(20 - filled)}\` ${targetLevel}레벨`;
+    return `${numberValue(currentLevel)}레벨 \`${'▰'.repeat(filled)}${'▱'.repeat(20 - filled)}\` ${numberValue(targetLevel)}레벨`;
   },
   levelTargetPercent: ({ progress, completed }) =>
     `${new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 }).format(
@@ -156,6 +166,27 @@ export const XP_KO = Object.freeze({
   attendanceTitle: '내 출석 현황',
   attendanceTotalLabel: '누적 출석',
   attendanceStreakLabel: '연속 출석',
+  attendanceCard: Object.freeze({
+    title: '출석 기록',
+    month: (year, month) => `${year}년 ${month}월`,
+    dayUnit: '일',
+    currentMonth: '이번 달',
+    total: '누적 출석',
+    best: '최고 연속',
+    days: (value) => `${numberValue(value)}일`,
+    count: (value) => `${numberValue(value)}회`,
+    progressLabel: '최고 기록까지',
+    progress: (streak, best) => `${numberValue(streak)} / ${numberValue(best)}`,
+    record: '기록 달성',
+    weekdays: Object.freeze(['일', '월', '화', '수', '목', '금', '토']),
+    description: ({ today, days, best }, { streak, total }) => {
+      const [year, month] = today.split('-').map(Number);
+      const dates = days
+        .map((date) => `${Number(date.slice(-2))}일`)
+        .join(', ');
+      return `${year}년 ${month}월 출석 기록. 출석한 날: ${dates || '없음'}. 이번 달 ${numberValue(days.length)}일, 누적 ${numberValue(total)}회, 연속 ${numberValue(streak)}일, 최고 연속 ${numberValue(best)}일.`;
+    },
+  }),
   attendanceTotalTitle: '누적 출석 순위',
   attendanceStreakTitle: '연속 출석 순위',
   ownRankLabel: '내 순위',
@@ -210,7 +241,7 @@ export const XP_KO = Object.freeze({
       throw new TypeError(
         'Raffle participant count must be a nonnegative safe integer.',
       );
-    return `${new Intl.NumberFormat('ko-KR').format(count)}명`;
+    return `${numberValue(count)}명`;
   },
   ordersCommand: '내구매',
   ordersDescription: '본인의 최근 역할 상품 구매 내역을 확인합니다.',
@@ -315,15 +346,15 @@ export const XP_KO = Object.freeze({
     `${XP_KO.pvpXpValue(amount)}를 예치했습니다.\n홀 또는 짝을 선택해 주세요. 상대에게는 선택 내용이 공개되지 않습니다.`,
   pvpWaitingHelp: (userId, amount, game) =>
     `${userMention(userId)}님이 **${XP_KO.pvpXpValue(amount)}**를 걸었습니다.\n${game === 'dice' ? '같은 경험치를 걸고 주사위를 굴려 큰 숫자를 낸 사람이 승리합니다.' : '같은 경험치를 걸고 호스트의 비공개 홀짝 선택을 맞혀 보세요.'}`,
-  pvpWinFee: (fee) => `승리금 수수료 ${fee}% · 승자 원금은 제외`,
-  pvpDrawFee: (fee) => `무승부 수수료 ${fee}% · 양쪽 동일 반환`,
+  pvpWinFee: (fee) => `승리금 수수료 ${numberValue(fee)}% · 승자 원금은 제외`,
+  pvpDrawFee: (fee) => `무승부 수수료 ${numberValue(fee)}% · 양쪽 동일 반환`,
   pvpStake: (amount) => `최종 내기 ${XP_KO.pvpXpValue(amount)}`,
   pvpWaitDeadline: (deadline) =>
     `<t:${Math.floor(deadline / 1000)}:R>까지 상대가 참여하지 않으면 취소·전액 환급됩니다.`,
   pvpDrawDeadline: (deadline, fee) =>
-    `<t:${Math.floor(deadline / 1000)}:R>까지 양쪽 모두 묻고 더블을 선택하지 않으면 ${fee}% 차감 후 동일 반환됩니다.`,
+    `<t:${Math.floor(deadline / 1000)}:R>까지 양쪽 모두 묻고 더블을 선택하지 않으면 ${numberValue(fee)}% 차감 후 동일 반환됩니다.`,
   pvpDrawHelp: (amount, fee) =>
-    `양쪽 모두 묻고 더블을 선택하면 최대 ${XP_KO.pvpXpValue(amount * 2)}로 다시 굴립니다. 자금이 부족하면 적은 사람의 가능한 금액에 맞춥니다.\n한쪽이 무승부를 선택하면 예치금에서 ${fee}%를 차감하고 동일하게 반환합니다.`,
+    `양쪽 모두 묻고 더블을 선택하면 최대 ${XP_KO.pvpXpValue(amount * 2)}로 다시 굴립니다. 자금이 부족하면 적은 사람의 가능한 금액에 맞춥니다.\n한쪽이 무승부를 선택하면 예치금에서 ${numberValue(fee)}%를 차감하고 동일하게 반환합니다.`,
   pvpDiceFaces: (creator, opponent) => `🎲 ${creator} 대 🎲 ${opponent}`,
   pvpAnswer: (answer) => `정답은 **${answer}**입니다.`,
   pvpWinner: (userId) => `🏆 ${userMention(userId)} 승리!`,
@@ -375,7 +406,7 @@ export const XP_KO = Object.freeze({
   gameExpectedRtp: (value) => {
     if (!Number.isFinite(value) || value < 0)
       throw new TypeError('Invalid game return rate.');
-    return `${XP_KO.gameExpectedRtpLabel}: ${Math.round(value)}%`;
+    return `${XP_KO.gameExpectedRtpLabel}: ${numberValue(Math.round(value))}%`;
   },
   gameRecordsCommand: '도박전적',
   gameRecordsDescription:
@@ -396,7 +427,7 @@ export const XP_KO = Object.freeze({
   gameRecordValue: (record) => {
     if (!Number.isSafeInteger(record.roundCount) || record.roundCount < 0)
       throw new TypeError('Invalid game round count.');
-    const count = new Intl.NumberFormat('ko-KR').format(record.roundCount);
+    const count = numberValue(record.roundCount);
     const net = `${Math.round(record.netXp) > 0 ? '+' : ''}${XP_KO.xpValue(record.netXp)}`;
     const rate = new Intl.NumberFormat('ko-KR', {
       maximumFractionDigits: 2,
@@ -429,7 +460,10 @@ export const XP_KO = Object.freeze({
     const outcome = `결과: ${result.outcomeLabel ?? XP_KO.gameOutcomes[result.outcome] ?? result.outcome}`;
     const title =
       result.game === 'slots'
-        ? XP_KO.slotTitle(result.amountXp, `×${result.multiplierMilli / 1000}`)
+        ? XP_KO.slotTitle(
+            result.amountXp,
+            `×${numberValue(result.multiplierMilli / 1000)}`,
+          )
         : result.game === 'wheel'
           ? XP_KO.wheelTitle(result.amountXp, outcome)
           : outcome;
@@ -466,7 +500,7 @@ export const XP_KO = Object.freeze({
   confirmButton: '최종 확인',
   cancelButton: '취소',
   refreshButton: '상점 새로고침',
-  shopPageButton: (page) => `페이지 ${page}`,
+  shopPageButton: (page) => `페이지 ${numberValue(page)}`,
   moreOrdersButton: '이전 구매 내역',
   confirmPurchase:
     '아래 조건으로 구매하시겠습니까? 확인하면 경험치가 차감됩니다.',
@@ -482,9 +516,9 @@ export const XP_KO = Object.freeze({
   raffleConfirm: '후보와 지급 한도를 확인했습니다. 추첨 실행',
   xpValue: (value) => {
     if (!Number.isFinite(value)) throw new TypeError('XP must be finite.');
-    return `${Math.round(value)} ${XP_KO.xpUnit}`;
+    return `${numberValue(Math.round(value))} ${XP_KO.xpUnit}`;
   },
-  slotMatchCount: (count) => `${count}개 일치`,
+  slotMatchCount: (count) => `${numberValue(count)}개 일치`,
   slotJackpot: '잭팟',
   slotPartialReturn: '일부 반환',
   orderResult: (order) =>
@@ -508,25 +542,26 @@ export const XP_KO = Object.freeze({
   adjustResult: (result) =>
     `### ${userMention(result.userId)}님의 경험치를 ${result.operation === 'set' ? '지정' : result.operation === 'add' ? '추가' : '제거'}했습니다. ${XP_KO.xpValue(result.amountXp)} · 사유: ${result.reason}`,
   gameResult: (result) =>
-    `결과: ${result.outcomeLabel ?? XP_KO.gameOutcomes[result.outcome] ?? result.outcome}\n참여 경험치 ${XP_KO.xpValue(result.amountXp)} · 획득 경험치(사용분 포함) ${XP_KO.xpValue(result.payoutXp)} · 경험치 변동 ${XP_KO.xpValue(result.netXp)}\n적용 장기 기대 지급률 ${result.rtp}% · 보유 경험치 ${XP_KO.xpValue(result.profile.xp)}`,
+    `결과: ${result.outcomeLabel ?? XP_KO.gameOutcomes[result.outcome] ?? result.outcome}\n참여 경험치 ${XP_KO.xpValue(result.amountXp)} · 획득 경험치(사용분 포함) ${XP_KO.xpValue(result.payoutXp)} · 경험치 변동 ${XP_KO.xpValue(result.netXp)}\n적용 장기 기대 지급률 ${numberValue(result.rtp)}% · 보유 경험치 ${XP_KO.xpValue(result.profile.xp)}`,
   rafflePreview: (result) =>
-    `현재 후보 ${result.candidateCount}명 중 ${result.winners}명\n1인당 ${XP_KO.xpValue(result.amountXp)} · 총 ${XP_KO.xpValue(result.totalXp)}\n확인 후 실행 시 현재 가입 상태와 역할을 다시 검증합니다.`,
+    `현재 후보 ${numberValue(result.candidateCount)}명 중 ${numberValue(result.winners)}명\n1인당 ${XP_KO.xpValue(result.amountXp)} · 총 ${XP_KO.xpValue(result.totalXp)}\n확인 후 실행 시 현재 가입 상태와 역할을 다시 검증합니다.`,
   raffleResult: (result) =>
     `추첨 지급이 완료되었습니다. 총 ${XP_KO.xpValue(result.totalXp)}\n${result.winners.map((winner) => `${memberName(winner)} · ${XP_KO.xpValue(winner.amountXp)}`).join('\n')}`,
   componentExpired: '이 화면은 만료되었습니다. 명령어를 다시 실행해 주세요.',
   componentOtherUser: '다른 회원의 화면입니다. 본인의 명령어를 실행해 주세요.',
   profileTitle: (name) => `${name}님의 활동 정보`,
-  rankValue: (rank) => `${rank}위`,
+  rankValue: (rank) => `${numberValue(rank)}위`,
   remainingXp: (xp) => `${XP_KO.xpValue(xp)} 남음`,
-  voiceTime: (milliseconds) => `${(milliseconds / 3600000).toFixed(2)}시간`,
+  voiceTime: (milliseconds) =>
+    `${numberValue(Number((milliseconds / 3600000).toFixed(2)), { minimumFractionDigits: 2, maximumFractionDigits: 2 })}시간`,
   leaderboardEntry: (member) =>
-    `${member.rank}위 ${userMention(member.userId)} | 경험치 ${XP_KO.xpValue(member.xp)} | 레벨 ${member.level}`,
-  statsTitle: (name, days) => `${name} 활동 통계: 최근 ${days}일`,
+    `${XP_KO.rankValue(member.rank)} ${userMention(member.userId)} | 경험치 ${XP_KO.xpValue(member.xp)} | 레벨 ${numberValue(member.level)}`,
+  statsTitle: (name, days) => `${name} 활동 통계: 최근 ${numberValue(days)}일`,
   attendanceAward: (xp) =>
     `출석이 완료되었습니다. 경험치 ${XP_KO.xpValue(xp)}를 받았습니다.`,
   attendanceCount: (days, rank) =>
-    `${days}일 · ${rank === null ? '순위 없음' : `${rank}위`}`,
+    `${numberValue(days)}일 · ${rank === null ? '순위 없음' : XP_KO.rankValue(rank)}`,
   attendanceEntry: (member, kind) =>
-    `${kind === 'total' ? member.totalRank : member.streakRank}위 ${userMention(member.userId)} | ${kind === 'total' ? member.total : member.streak}일`,
+    `${XP_KO.rankValue(kind === 'total' ? member.totalRank : member.streakRank)} ${userMention(member.userId)} | ${numberValue(kind === 'total' ? member.total : member.streak)}일`,
   errors: XP_ERRORS_KO,
 });

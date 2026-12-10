@@ -169,8 +169,8 @@ describe('Unified slot pairs, jackpot and integer game payouts', () => {
     expect(() => XP_KO.xpValue(Number.NaN)).to.throw(TypeError);
     const config = defaultGameSettings('slots');
     for (const [tickets, title] of [
-      [[0, 6000, 0], '🎰 슬롯 | 1000xp | ×0.5'],
-      [[9536, 9536, 9536], '🎰 슬롯 | 1000xp | ×50'],
+      [[0, 6000, 0], '🎰 슬롯 | 1,000xp | ×0.5'],
+      [[9536, 9536, 9536], '🎰 슬롯 | 1,000xp | ×50'],
     ]) {
       const result = drawGame('slots', config, 1000, null, () =>
         tickets.shift(),
@@ -191,7 +191,7 @@ describe('Unified slot pairs, jackpot and integer game payouts', () => {
       expect(embed.description).to.include(
         `**${XP_KO.gameNetLabel}:** ${netXp > 0 ? '+' : ''}${XP_KO.xpValue(netXp)}`,
       );
-      expect(embed.description).to.include('**보유 경험치:** 1234 xp');
+      expect(embed.description).to.include('**보유 경험치:** 1,234 xp');
     }
   });
 });

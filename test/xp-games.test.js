@@ -771,12 +771,12 @@ describe('Manual game probabilities and immutable visual results', () => {
         const snapshot = structuredClone(value);
         for (const frame of gameAnimationFrames(value)) {
           expect(frame.embeds[0].title).to.equal(
-            `🎡 돌림판 | ${amount}xp | 돌리는 중…`,
+            `🎡 돌림판 | ${amount.toLocaleString('ko-KR')}xp | 돌리는 중…`,
           );
         }
         for (const options of [{}, { interrupted: true }]) {
           expect(gameReply(value, options).embeds[0].title).to.equal(
-            `🎡 돌림판 | ${amount}xp | ${status}`,
+            `🎡 돌림판 | ${amount.toLocaleString('ko-KR')}xp | ${status}`,
           );
         }
         expect(value).to.deep.equal(snapshot);

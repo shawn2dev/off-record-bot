@@ -201,7 +201,7 @@ describe('Compact user-facing Discord layouts', () => {
     const final = gameReply(result);
     assert.equal(
       final.embeds[0].description,
-      `<@${userId}>\n**경험치 변동:** -500 xp · **보유 경험치:** 9500 xp`,
+      `<@${userId}>\n**경험치 변동:** -500 xp · **보유 경험치:** 9,500 xp`,
     );
     assert.equal(final.embeds[0].fields, undefined);
     assert.equal(final.embeds[0].image.url, 'attachment://slots-1-result.png');
@@ -241,7 +241,9 @@ describe('Compact user-facing Discord layouts', () => {
       display: { items },
     });
     assert.ok(reply.embeds[0].description.includes('**경험치 변동:** -60 xp'));
-    assert.ok(reply.embeds[0].description.includes('**보유 경험치:** 9940 xp'));
+    assert.ok(
+      reply.embeds[0].description.includes('**보유 경험치:** 9,940 xp'),
+    );
     validEmbed(reply.embeds[0]);
   });
 
@@ -287,7 +289,7 @@ describe('Compact user-facing Discord layouts', () => {
       summary.indexOf('**경험치 변동:** ') <
         summary.indexOf('**잔여 경험치:** '),
     );
-    for (const value of ['+950 xp', '-1000 xp', '1,950 xp', '0 xp'])
+    for (const value of ['+950 xp', '-1,000 xp', '1,950 xp', '0 xp'])
       assert.ok(summary.includes(value));
     assert.ok(parts[4].content.includes('수수료 5%'));
     assert.deepEqual(message.allowed_mentions, {
@@ -323,8 +325,8 @@ describe('Compact user-facing Discord layouts', () => {
       assert.equal(embed.description.split('\n').length, useButton ? 6 : 5);
       for (const value of [
         `<@${userId}>`,
-        '4250 xp',
-        '5000 xp',
+        '4,250 xp',
+        '5,000 xp',
         '750 xp',
         `<@&${otherId}>`,
         '2 ~ 30',

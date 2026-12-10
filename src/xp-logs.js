@@ -142,6 +142,7 @@ const fieldValue = (key, value) => {
       escapeMarkdown(String(value))
     );
   if (key.endsWith('Xp')) return XP_KO.xpValue(value);
+  if (key === 'memberCount') return XP_KO.numberValue(value);
   return escapeMarkdown(String(value));
 };
 

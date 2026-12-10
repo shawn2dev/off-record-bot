@@ -176,6 +176,32 @@ describe('Compact game results and current probability tables', () => {
     ).to.throw('Slot table value exceeds its column.');
   });
 
+  it('renders grouped multipliers in the probability image without changing odds or technical IDs', () => {
+    const config = defaultGameSettings('slots');
+    config.outcomes.forEach((item) => {
+      item.pairMultiplierMilli = 1000000;
+      item.multiplierMilli = 1000000;
+    });
+    const before = structuredClone(config);
+    expectImage(
+      config,
+      defaultRows.map((row) => ({
+        ...row,
+        cells: row.cells.map((cell, index) =>
+          index < 2 ? cell : cell.replace(/^[\d.]+배/, '1,000배'),
+        ),
+      })),
+    );
+    const result = slotOddsReply({
+      id: 1234567,
+      settingsVersion: 1234,
+      amountXp: 1000,
+      config,
+    });
+    expect(result.files[0].name).to.equal('slots-odds-1234567-v1234.png');
+    expect(config).to.deep.equal(before);
+  });
+
   it('shows match probabilities even with disabled rewards or zero-weight symbols', () => {
     const config = defaultGameSettings('slots');
     config.outcomes[0].pairMultiplierMilli = 0;
@@ -279,7 +305,7 @@ describe('Compact game results and current probability tables', () => {
         reply.components,
       );
       if (game === 'slots')
-        expect(reply.embeds[0].title).to.equal('🎰 슬롯 | 1000xp | ×0.5');
+        expect(reply.embeds[0].title).to.equal('🎰 슬롯 | 1,000xp | ×0.5');
       if (game === 'slots')
         expect(reply.embeds[0].image.url).to.equal(
           'attachment://slots-42-result.png',
@@ -288,7 +314,7 @@ describe('Compact game results and current probability tables', () => {
         expect(frame.components).to.deep.equal([]);
         if (game === 'slots')
           expect(frame.embeds[0].title).to.equal(
-            '🎰 슬롯 | 1000xp | 돌리는 중…',
+            '🎰 슬롯 | 1,000xp | 돌리는 중…',
           );
       }
     }
@@ -296,9 +322,9 @@ describe('Compact game results and current probability tables', () => {
 
   it('uses only the actual bet and multiplier in partial-return, blank and jackpot titles and in slot text recovery', () => {
     for (const [multiplierMilli, reels, expected] of [
-      [960, ['lemon', 'lemon', 'cherry'], '🎰 슬롯 | 1000xp | ×0.96'],
-      [0, ['cherry', 'lemon', 'seven'], '🎰 슬롯 | 1000xp | ×0'],
-      [50000, ['seven', 'seven', 'seven'], '🎰 슬롯 | 1000xp | ×50'],
+      [960, ['lemon', 'lemon', 'cherry'], '🎰 슬롯 | 1,000xp | ×0.96'],
+      [0, ['cherry', 'lemon', 'seven'], '🎰 슬롯 | 1,000xp | ×0'],
+      [50000, ['seven', 'seven', 'seven'], '🎰 슬롯 | 1,000xp | ×50'],
     ]) {
       const result = {
         game: 'slots',

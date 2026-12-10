@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { afterEach, beforeEach, describe, it } from 'mocha';
 import { DatabaseSync } from 'node:sqlite';
+import { PNG } from 'pngjs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -522,6 +523,77 @@ describe('Attendance counters and ranking interactions', () => {
       streak: 2,
     });
     expect(store.checkIn('guild', 'user', after + 1).awarded).to.equal(false);
+  });
+
+  it('renders actual Korean-month attendance and historical best without future days', () => {
+    for (const date of [
+      '2026-11-29',
+      '2026-11-30',
+      '2026-12-01',
+      '2026-12-10',
+      '2026-12-11',
+    ])
+      store.checkIn('guild', 'user', day(date));
+    const now = day('2026-12-10');
+    expect(store.attendanceCalendar('guild', 'user', now)).to.deep.equal({
+      today: '2026-12-10',
+      days: ['2026-12-01', '2026-12-10'],
+      best: 3,
+    });
+    const reply = xpReply(
+      store,
+      { guildId: 'guild', user: { id: 'user' }, commandName: '출석' },
+      now,
+    );
+    const png = PNG.sync.read(reply.files[0].attachment);
+    const colorAt = (x, y) => [
+      ...png.data.subarray(
+        (y * png.width + x) * 4,
+        (y * png.width + x) * 4 + 3,
+      ),
+    ];
+    const pastCheckIn = colorAt(254, 454);
+    const todayCheckIn = colorAt(450, 512);
+    const upcoming = colorAt(548, 512);
+    expect(pastCheckIn).not.to.deep.equal(upcoming);
+    expect(todayCheckIn).not.to.deep.equal(pastCheckIn);
+    expect(todayCheckIn).not.to.deep.equal(upcoming);
+    expect(reply.files[0].description).to.include('출석한 날: 1일, 10일.');
+    expect(reply.embeds[0].image.url).to.equal('attachment://attendance.png');
+    expect(reply.components[0].components).to.have.length(3);
+    expect(reply.content).to.equal(XP_KO.attendanceAlready);
+    expect(ledgerTotal(store)).to.equal(2500000);
+  });
+
+  it('keeps the last check-in visible when the calendar spans six weeks', () => {
+    const reply = xpReply(
+      store,
+      { guildId: 'guild', user: { id: 'user' }, commandName: '출석' },
+      day('2026-08-31'),
+    );
+    const png = PNG.sync.read(reply.files[0].attachment);
+    // August 31 is Monday in the sixth calendar row.
+    const row = 744 * png.width;
+    const inside = (row + 156) * 4;
+    const outside = (row + 140) * 4;
+    expect(png.data[inside + 3]).to.equal(255);
+    expect(png.data.subarray(inside, inside + 3)).not.to.deep.equal(
+      png.data.subarray(outside, outside + 3),
+    );
+    expect(reply.files[0].description).to.include('출석한 날: 31일.');
+  });
+
+  it('uses the Korean month for the calendar at midnight', () => {
+    const before = Date.parse('2026-11-30T14:59:59.999Z');
+    store.checkIn('guild', 'user', before);
+    store.checkIn('guild', 'user', before + 1);
+    expect(store.attendanceCalendar('guild', 'user', before + 1)).to.deep.equal(
+      {
+        today: '2026-12-01',
+        days: ['2026-12-01'],
+        best: 2,
+      },
+    );
   });
 
   it('uses configured rewards only for future claims including a zero reward', () => {

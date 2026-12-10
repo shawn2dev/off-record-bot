@@ -94,14 +94,16 @@ export function gameReply(
       result.game === 'slots'
         ? XP_KO.slotTitle(
             result.amountXp,
-            spinning ? XP_KO.gameSpinning : `×${result.multiplierMilli / 1000}`,
+            spinning
+              ? XP_KO.gameSpinning
+              : `×${XP_KO.numberValue(result.multiplierMilli / 1000)}`,
           )
         : XP_KO.wheelTitle(
             result.amountXp,
             spinning
               ? XP_KO.gameSpinning
               : won
-                ? `×${result.multiplierMilli / 1000} ${XP_KO.gameWon}`
+                ? `×${XP_KO.numberValue(result.multiplierMilli / 1000)} ${XP_KO.gameWon}`
                 : XP_KO.gameLost,
           ),
     );
@@ -154,7 +156,7 @@ export function gameReply(
             legacyNames.includes(item.name) ||
             (legacyNames.length > 0 &&
               item.name === XP_KO.gameOutcomes[item.id]);
-          const line = `${item.emoji}${stockName ? '' : ` ${escapeMarkdown(item.name)}`} · ×${item.multiplierMilli / 1000}`;
+          const line = `${item.emoji}${stockName ? '' : ` ${escapeMarkdown(item.name)}`} · ×${XP_KO.numberValue(item.multiplierMilli / 1000)}`;
           return index === active ? `▶ **${line}** ◀` : line;
         })
         .join(
@@ -208,7 +210,7 @@ export function slotOddsReply({ id, settingsVersion, amountXp, config }) {
   if (!odds.reels) throw new XpError('INVALID_SETTINGS');
   const number = new Intl.NumberFormat('ko-KR', {
     maximumFractionDigits: 2,
-    useGrouping: false,
+    useGrouping: true,
   });
   const percent = (probability) => `${number.format(probability * 100)}%`;
   const rows = SLOT_SYMBOLS.map((symbol) => {
