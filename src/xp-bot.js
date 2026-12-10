@@ -50,7 +50,6 @@ import {
 import { readXpApiConfig, startXpApi } from './xp-api.js';
 import { readXpOwnerId } from './xp-settings.js';
 import { XpHosting, recoverHostingRestore } from './xp-hosting.js';
-import { XpInteractionService } from './xp-interaction-service.js';
 import { editFinalXpReply, isTransientReplyError } from './xp-replies.js';
 import {
   withXpLogSource,
@@ -771,16 +770,6 @@ export async function runXpRuntime(
   const economyAvailable = () =>
     tracker.active && !stopping && client.isReady();
   const isAvailable = () => economyAvailable() && !switching;
-  const httpInteractions = environment.XP_INTERACTIONS_HTTP === 'true';
-  if (httpInteractions && (!apiConfig || !environment.XP_INTERACTION_SECRET))
-    throw new Error(
-      'HTTP interaction intake requires the API and a private interaction secret.',
-    );
-  if (
-    environment.XP_INTERACTIONS_HTTP &&
-    !['true', 'false'].includes(environment.XP_INTERACTIONS_HTTP)
-  )
-    throw new Error('XP_INTERACTIONS_HTTP must be true or false.');
   const economy = new XpEconomy(store, {
     guildId: config.guildId,
     discord,
@@ -1087,7 +1076,6 @@ export async function runXpRuntime(
     invalidateChannelCache(channel),
   );
   client.on(Events.InteractionCreate, (interaction) => {
-    if (httpInteractions) return;
     const task = handleXpInteraction(
       interaction,
       store,
@@ -1132,29 +1120,6 @@ export async function runXpRuntime(
         discord,
         config: apiConfig,
         isAvailable,
-        interactionService: environment.XP_INTERACTION_SECRET
-          ? new XpInteractionService({
-              store,
-              client,
-              guildId: config.guildId,
-              applicationId: config.applicationId,
-              secret: environment.XP_INTERACTION_SECRET,
-              isAvailable,
-              execute: (interaction) =>
-                handleXpInteraction(
-                  interaction,
-                  store,
-                  tracker,
-                  () => stopping || switching,
-                  economy,
-                  () => ({
-                    clientReady: client.isReady(),
-                    gatewayPingMs: client.ws?.ping,
-                    switching,
-                  }),
-                ),
-            })
-          : undefined,
         guildControl,
         hosting,
         onDatabaseRestore: (id) => {

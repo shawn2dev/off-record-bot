@@ -200,7 +200,6 @@ export class XpApi {
     onGuildChanged = () => {},
     hosting,
     onDatabaseRestore,
-    interactionService,
   }) {
     this.store = store;
     this.economy = economy;
@@ -218,7 +217,6 @@ export class XpApi {
     this.hosting = hosting;
     this.onDatabaseRestore = onDatabaseRestore;
     this.downloads = new Set();
-    this.interactionService = interactionService;
   }
 
   available() {
@@ -287,13 +285,6 @@ export class XpApi {
   }
 
   async handle(request, response, operation = {}) {
-    if (request.url?.startsWith('/internal/interactions/')) {
-      if (this.interactionService)
-        return this.interactionService.handleHttp(request, response);
-      this.send(response, 404, { error: 'NOT_FOUND' });
-      request.resume();
-      return;
-    }
     const requestId = randomUUID();
     this.secureHeaders(response);
     response.setHeader('X-Request-Id', requestId);

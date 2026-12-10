@@ -32,10 +32,6 @@ import {
   XP_SETTINGS,
 } from './xp.js';
 import { cancelMemberPvp } from './xp-pvp.js';
-import {
-  beginXpInteractionTransaction,
-  finishXpInteractionTransaction,
-} from './xp-interaction-context.js';
 
 export class XpStore {
   constructor(filename) {
@@ -92,7 +88,7 @@ export class XpStore {
     }
   }
 
-  transaction(action, actorId = this.xpActor, interactionEffect = true) {
+  transaction(action, actorId = this.xpActor) {
     const depth = this.transactionDepth;
     const previousActor = this.xpActor;
     const savepoint = `xp_transaction_${depth}`;
@@ -100,15 +96,10 @@ export class XpStore {
     this.transactionDepth += 1;
     this.xpActor = actorId;
     try {
-      const fence =
-        !depth && interactionEffect
-          ? beginXpInteractionTransaction(this.database)
-          : null;
       const result = action();
       if (result && typeof result.then === 'function') {
         throw new TypeError('XP transactions must be synchronous.');
       }
-      finishXpInteractionTransaction(this.database, fence);
       this.database.exec(depth ? `RELEASE ${savepoint}` : 'COMMIT');
       return result;
     } catch (error) {
