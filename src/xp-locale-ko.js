@@ -179,13 +179,6 @@ export const XP_KO = Object.freeze({
     progress: (streak, best) => `${numberValue(streak)} / ${numberValue(best)}`,
     record: '기록 달성',
     weekdays: Object.freeze(['일', '월', '화', '수', '목', '금', '토']),
-    description: ({ today, days, best }, { streak, total }) => {
-      const [year, month] = today.split('-').map(Number);
-      const dates = days
-        .map((date) => `${Number(date.slice(-2))}일`)
-        .join(', ');
-      return `${year}년 ${month}월 출석 기록. 출석한 날: ${dates || '없음'}. 이번 달 ${numberValue(days.length)}일, 누적 ${numberValue(total)}회, 연속 ${numberValue(streak)}일, 최고 연속 ${numberValue(best)}일.`;
-    },
   }),
   attendanceTotalTitle: '누적 출석 순위',
   attendanceStreakTitle: '연속 출석 순위',

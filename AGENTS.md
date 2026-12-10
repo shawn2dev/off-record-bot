@@ -15,3 +15,8 @@
 - Test Korean command/option routing and normal, empty and error display states.
 
 These language rules apply to the Off Record project, not unrelated projects.
+## Discord Attachments
+
+- Never set a `description` (alt text) on Discord file attachments, including
+  images, GIFs and cards. Discord shows it as an ALT badge on the image, which
+  the owner does not want.

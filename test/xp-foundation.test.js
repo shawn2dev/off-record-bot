@@ -558,7 +558,7 @@ describe('Attendance counters and ranking interactions', () => {
     expect(pastCheckIn).not.to.deep.equal(upcoming);
     expect(todayCheckIn).not.to.deep.equal(pastCheckIn);
     expect(todayCheckIn).not.to.deep.equal(upcoming);
-    expect(reply.files[0].description).to.include('출석한 날: 1일, 10일.');
+    expect(reply.files[0]).not.to.have.property('description');
     expect(reply.embeds[0].image.url).to.equal('attachment://attendance.png');
     expect(reply.components[0].components).to.have.length(3);
     expect(reply.content).to.equal(XP_KO.attendanceAlready);
@@ -580,7 +580,6 @@ describe('Attendance counters and ranking interactions', () => {
     expect(png.data.subarray(inside, inside + 3)).not.to.deep.equal(
       png.data.subarray(outside, outside + 3),
     );
-    expect(reply.files[0].description).to.include('출석한 날: 31일.');
   });
 
   it('uses the Korean month for the calendar at midnight', () => {

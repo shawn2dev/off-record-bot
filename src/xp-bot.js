@@ -374,7 +374,6 @@ export function xpReply(store, interaction, timestamp) {
             total: result.total,
           }),
           name: 'attendance.png',
-          description: XP_KO.attendanceCard.description(calendar, result),
         },
       ],
       components: xpRankingButtons(),
