@@ -83,7 +83,7 @@ async function patch(payload, data) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         content: data.content,
-        embeds: [],
+        embeds: data.embeds ?? [],
         attachments: [],
         components: data.components ?? [],
         allowed_mentions: { parse: [] },
@@ -113,7 +113,8 @@ function statusMessage(state, sourceId) {
               ? text.pending
               : text.uncertain;
   return {
-    content,
+    content: content.length > 2000 ? '' : content,
+    ...(content.length > 2000 ? { embeds: [{ description: content }] } : {}),
     components: ['cancelled', 'completed'].includes(state.state)
       ? []
       : [

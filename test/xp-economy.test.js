@@ -5220,6 +5220,77 @@ describe('XP economy transactions and durable recovery', () => {
     ).to.equal(1);
   }).timeout(10000);
 
+  it('repairs an aborted animation that reaches Discord after the final result without replaying settlement', async () => {
+    await credit(alice);
+    const interaction = shopInteraction();
+    interaction.commandName = XP_KO.games.wheel.command;
+    interaction.options = { getInteger: () => 10, getString: () => null };
+    let visible;
+    let edits = 0;
+    const snapshot = (reply) => ({
+      content: reply.content ?? '',
+      embeds: reply.embeds ?? [],
+      components: reply.components ?? [],
+    });
+    interaction.editReply = async (reply) => {
+      edits += 1;
+      if (edits === 1) {
+        setTimeout(() => {
+          visible = snapshot(reply);
+        }, 500);
+        throw new DOMException('Request timed out', 'AbortError');
+      }
+      visible = snapshot(reply);
+      return structuredClone(visible);
+    };
+    interaction.fetchReply = async () => structuredClone(visible);
+    await handleXpInteraction(
+      interaction,
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(visible.embeds[0].title).to.equal('🎡 돌림판 | 10xp | 꽝');
+    expect(visible.embeds[0].description).to.include('9990 xp');
+    expect(store.profile(guildId, alice).xp).to.equal(9990);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_game_rounds').get()
+        .n,
+    ).to.equal(1);
+    expect(economy.activeGames.size).to.equal(0);
+  }).timeout(10000);
+
+  it('retries only the original attendance result after a Discord timeout instead of replacing it with an error', async () => {
+    const interaction = shopInteraction();
+    interaction.commandName = XP_KO.attendanceCommand;
+    const original = interaction.editReply.bind(interaction);
+    let edits = 0;
+    let message;
+    interaction.editReply = async (reply) => {
+      if (++edits === 1)
+        throw new DOMException('Request timed out', 'AbortError');
+      message = await original(reply);
+      return message;
+    };
+    interaction.fetchReply = async () => message;
+    await handleXpInteraction(
+      interaction,
+      store,
+      { guildId, active: true, checkpoint() {} },
+      () => false,
+      economy,
+    );
+    expect(edits).to.equal(2);
+    expect(interaction.responses.edited.at(-1).content).to.equal(
+      XP_KO.attendanceAward(500),
+    );
+    expect(store.attendanceProfile(guildId, alice, Date.now()).total).to.equal(
+      1,
+    );
+    expect(store.profile(guildId, alice).xp).to.equal(500);
+  }).timeout(10000);
+
   it('surfaces interrupted wheel animation without rerolling, reversing or duplicating the settled wager', async () => {
     await credit(alice);
     const interaction = shopInteraction();

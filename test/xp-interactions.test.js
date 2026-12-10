@@ -242,6 +242,41 @@ describe('Authoritative Discord HTTP execution and cancellation', () => {
     assert.equal(balance(), 10000);
   });
 
+  it('retains a successful attendance result when all final-message retries fail without replaying XP', async () => {
+    let attempts = 0;
+    service = create({
+      makeInteraction: () => ({
+        commandName: '출석',
+        guildId,
+        user: { id: userId },
+        deferred: true,
+        isChatInputCommand: () => true,
+        async editReply() {
+          attempts += 1;
+          throw new DOMException('Request timed out', 'AbortError');
+        },
+      }),
+    });
+    execute = (interaction) =>
+      handleXpInteraction(interaction, store, {
+        guildId,
+        active: true,
+        checkpoint() {},
+      });
+    const body = envelope(now);
+    const result = await service.dispatch(body);
+    assert.equal(result.state, 'uncertain');
+    assert.equal(result.delivered, false);
+    assert.match(result.summary, /출석이 완료되었습니다/);
+    assert.doesNotMatch(result.summary, /처리하지 못했습니다/);
+    assert.equal(balance(), 510000);
+    assert.equal(attempts, 3);
+    await service.dispatch(body);
+    assert.equal(executions, 1);
+    assert.equal(balance(), 510000);
+    assert.equal(attempts, 3);
+  });
+
   it('recovers a pending request as cancelled and an applied request as uncertain after restart', async () => {
     const first = envelope(now);
     service.record(first);
@@ -760,6 +795,23 @@ describe('Cloudflare signed interaction intake and durable coordination', () => 
     await coordinators.get(requestId).alarm();
     assert.equal(patches[0].content, XP_INTERACTION_KO.cancelled);
     assert.deepEqual(patches[0].components, []);
+  });
+
+  it('recovers long stored results within Discord message limits without losing the summary or repeating execution', async () => {
+    const summary = '정산 결과 '.repeat(500);
+    outcome = { state: 'uncertain', delivered: false, summary };
+    await intake(payload());
+    await coordinators.get(requestId).alarm();
+    assert.equal(calls.length, 1);
+    assert.ok((patches[0].content ?? '').length <= 2000);
+    assert.equal(patches[0].embeds[0].description, summary);
+    assert.equal(
+      patches[0].components[0].components[0].custom_id,
+      `xi:status:${requestId}`,
+    );
+    assert.deepEqual(patches[0].allowed_mentions, { parse: [] });
+    await coordinators.get(requestId).alarm();
+    assert.equal(calls.length, 1);
   });
 
   it('never claims cancellation or redispatches a write during an Oracle outage', async () => {

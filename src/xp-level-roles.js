@@ -143,6 +143,7 @@ export async function runLevelRoleJob(economy, job) {
   }
   let code = null;
   let retryAfterMs = 0;
+  let superseded = false;
   try {
     let member = await economy.trusted(job.user_id);
     if (economy.activeGames.has(job.user_id)) {
@@ -157,8 +158,10 @@ export async function runLevelRoleJob(economy, job) {
       if (
         economy.activeGames.has(job.user_id) ||
         store.settings(guildId, 'levelroles').version !== settings.version
-      )
+      ) {
+        superseded = true;
         throw new XpError('LEVEL_ROLE_STALE');
+      }
       const current = store.database
         .prepare(
           "SELECT 1 FROM xp_jobs WHERE id=? AND state='processing' AND claim_token=? AND claimed_until>?",
@@ -195,7 +198,10 @@ export async function runLevelRoleJob(economy, job) {
         role,
         guard: () => {
           guard();
-          if (desired() !== shouldHave) throw new XpError('LEVEL_ROLE_STALE');
+          if (desired() !== shouldHave) {
+            superseded = true;
+            throw new XpError('LEVEL_ROLE_STALE');
+          }
         },
       };
       expected.guard();
@@ -209,6 +215,10 @@ export async function runLevelRoleJob(economy, job) {
       return;
     }
   } catch (error) {
+    if (superseded && error.code === 'LEVEL_ROLE_STALE') {
+      defer();
+      return;
+    }
     code = error instanceof XpError ? error.code : 'DISCORD_UNAVAILABLE';
     if (Number.isFinite(error.retryAfter))
       retryAfterMs = Math.min(

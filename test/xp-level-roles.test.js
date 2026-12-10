@@ -399,6 +399,34 @@ describe('Durable level-range roles', () => {
     );
   });
 
+  it('defers a game that starts during role reads without consuming retries or recording a sync failure', async () => {
+    await configure([rule(0, null)]);
+    const original = economy.discord.roles;
+    economy.discord.roles = async () => {
+      economy.activeGames.set(userId, {});
+      return original();
+    };
+    await economy.tick();
+    economy.activeGames.delete(userId);
+    economy.discord.roles = original;
+    const job = store.database
+      .prepare("SELECT * FROM xp_jobs WHERE kind='levelrole' AND user_id=?")
+      .get(userId);
+    assert.equal(job.state, 'pending');
+    assert.equal(job.attempts, 0);
+    assert.equal(job.error_code, null);
+    assert.equal(
+      store.database
+        .prepare(
+          "SELECT COUNT(*) AS n FROM xp_audit WHERE action='diagnostic.levelrole'",
+        )
+        .get().n,
+      0,
+    );
+    await drain();
+    assert.equal(has(), true);
+  });
+
   it('migrates schema11 jobs without changing any existing job or financial row', () => {
     store.checkIn(guildId, userId, now);
     const db = store.database;

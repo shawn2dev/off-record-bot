@@ -50,6 +50,7 @@ import { readXpApiConfig, startXpApi } from './xp-api.js';
 import { readXpOwnerId } from './xp-settings.js';
 import { XpHosting, recoverHostingRestore } from './xp-hosting.js';
 import { XpInteractionService } from './xp-interaction-service.js';
+import { editFinalXpReply, isTransientReplyError } from './xp-replies.js';
 import {
   withXpLogSource,
   setXpLogSourceVisibility,
@@ -413,9 +414,14 @@ async function executeXpInteraction(
     interaction.message?.flags?.has(MessageFlags.Ephemeral);
   if (!isCommand && !isRankingButton && !isEconomyComponent) return;
   interaction.xpFinalResponse = false;
+  let reconcileReply = false;
   const finalReply = async (response) => {
     interaction.xpFinalResponse = true;
-    const message = await interaction.editReply(response);
+    const message = await editFinalXpReply(interaction, response, {
+      reconcile: reconcileReply,
+      onRetry: (error, attempt) =>
+        diagnostic({ code: 'REPLY_RETRY', level: 'notice', attempt }, error),
+    });
     captureXpLogMessage(message);
     return message;
   };
@@ -529,6 +535,8 @@ async function executeXpInteraction(
             }
             return true;
           } catch (error) {
+            if (stage === 'upload' && isTransientReplyError(error))
+              reconcileReply = true;
             outcome = 'ANIMATION_INTERRUPTED';
             outcomeLevel = 'warning';
             diagnostic(
@@ -578,6 +586,7 @@ async function executeXpInteraction(
   } catch (error) {
     const primary = diagnostic({}, error);
     recorded = true;
+    if (error.code === 'REPLY_DELIVERY_FAILED') throw error;
     if (!isStopping()) {
       const response = {
         content: settledGame

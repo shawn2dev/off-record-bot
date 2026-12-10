@@ -1171,6 +1171,21 @@ reversed. Existing game deadlines, animations, role-delivery orders and
 raffle/PvP lifecycles retain their own rules.
 Only final replies count as delivered results; intermediate animation frames
 never mark a request as completed.
+Transient Discord final-message failures retry only the same message edit,
+never the command, RNG, settlement or financial transaction. After an ambiguous
+timeout, the bot reads the original response twice before accepting delivery:
+an aborted animation edit may still arrive late and overwrite a settled result.
+Stale messages are repaired with the original result, with at most three final
+edit attempts. The normal successful path adds no requests or delay. Exhausted
+delivery retries retain the original result summary for the edge's read-only
+recovery instead of replacing a successful attendance/gift with a generic
+command-failure response. Permanent Discord errors still use the existing
+text-only game fallback when appropriate.
+Edge recovery renders summaries above the 2,000-character content limit in an
+embed, retaining the full stored summary (at most 3,500 characters) and the
+owner-only lookup button where needed.
+Level-role work superseded by a game, changed rule version or changed target
+level is deferred without consuming the Discord failure retry budget.
 Oracle authorizes the currently selected guild; changing the guild does not
 require a Worker redeploy. Existing request records remain queryable after a
 guild change, but new commands cannot execute in an inactive guild.
