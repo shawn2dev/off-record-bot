@@ -87,7 +87,6 @@ describe('Guild-bound runtime replacement', () => {
           guildId: OLD,
           applicationId: APP,
           databasePath: path,
-          excludedChannelIds: [],
           nicknamePaused: true,
         },
         store,
@@ -154,7 +153,6 @@ describe('Guild-bound runtime replacement', () => {
         guildId: OLD,
         applicationId: APP,
         databasePath: path,
-        excludedChannelIds: [],
         nicknamePaused: true,
       };
       const previousExitCode = process.exitCode;
@@ -252,7 +250,6 @@ describe('Guild-bound runtime replacement', () => {
       guildId: OLD,
       applicationId: APP,
       databasePath: path,
-      excludedChannelIds: [],
       nicknamePaused: true,
     };
     const signals = ['SIGTERM', 'SIGINT'].map((name) =>

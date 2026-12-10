@@ -91,12 +91,8 @@ export function levelProgress(xpMilli, formula = DEFAULT_LEVEL_FORMULA) {
   };
 }
 
-export function voiceMultiplier(state, humanMembers, excluded = false) {
-  if (
-    !state.channelId ||
-    excluded ||
-    humanMembers < XP_SETTINGS.minimumVoiceMembers
-  ) {
+export function voiceMultiplier(state, humanMembers) {
+  if (!state.channelId || humanMembers < XP_SETTINGS.minimumVoiceMembers) {
     return 0;
   }
   return state.selfMute || state.selfDeaf ? XP_SETTINGS.mutedMultiplier : 1;

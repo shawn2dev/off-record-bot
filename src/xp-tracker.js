@@ -1,10 +1,9 @@
 import { voiceMultiplier } from './xp.js';
 
 export class XpTracker {
-  constructor(store, guildId, excludedChannelIds = []) {
+  constructor(store, guildId) {
     this.store = store;
     this.guildId = guildId;
-    this.excludedChannelIds = new Set(excludedChannelIds);
     this.active = false;
     this.store.resetVoice();
   }
@@ -51,16 +50,13 @@ export class XpTracker {
     for (const channelId of channelIds) {
       if (!channelId) continue;
       const members = states.filter((state) => state.channelId === channelId);
-      const excluded =
-        channelId === guild.afkChannelId ||
-        this.excludedChannelIds.has(channelId);
       for (const state of members) {
         this.member(state.member, timestamp, true);
         this.store.voice(
           this.guildId,
           state.id,
           channelId,
-          voiceMultiplier(state, members.length, excluded),
+          voiceMultiplier(state, members.length),
           timestamp,
         );
       }

@@ -53,6 +53,12 @@ const defaults = {
     voiceMuteReductionPercent: (1 - XP_SETTINGS.mutedMultiplier) * 100,
     levelFormula: DEFAULT_LEVEL_FORMULA,
     excludedRoleIds: [],
+    levelTips: {
+      casinoMinPlays: 10,
+      voiceMaxMinutes: 60,
+      chatMaxMessages: 50,
+      ...XP_KO.levelTipMessages,
+    },
   },
   logs: { purchase: null, raffle: null, gift: null, xp: null },
   rolepolicy: { blockedPermissions: [...DEFAULT_BLOCKED_ROLE_PERMISSIONS] },
@@ -137,6 +143,42 @@ export function validateXpSettings(section, patch, current) {
     if (!Object.hasOwn(value, 'excludedRoleIds')) value.excludedRoleIds = [];
     if (!Object.hasOwn(value, 'voiceMuteReductionPercent'))
       value.voiceMuteReductionPercent = baseline.voiceMuteReductionPercent;
+    if (!Object.hasOwn(value, 'levelTips'))
+      value.levelTips = baseline.levelTips;
+    if (
+      !isObject(value.levelTips) ||
+      Object.keys(value.levelTips).some(
+        (key) => !Object.hasOwn(baseline.levelTips, key),
+      )
+    )
+      throw new XpError('INVALID_SETTINGS');
+    value.levelTips = {
+      ...baseline.levelTips,
+      ...current.levelTips,
+      ...value.levelTips,
+    };
+    const tips = value.levelTips;
+    if (
+      !Number.isSafeInteger(tips.casinoMinPlays) ||
+      tips.casinoMinPlays < 1 ||
+      tips.casinoMinPlays > 10000 ||
+      !Number.isSafeInteger(tips.voiceMaxMinutes) ||
+      tips.voiceMaxMinutes < 0 ||
+      tips.voiceMaxMinutes > 1440 ||
+      !Number.isSafeInteger(tips.chatMaxMessages) ||
+      tips.chatMaxMessages < 0 ||
+      tips.chatMaxMessages > 1000000 ||
+      ['casinoText', 'voiceText', 'chatText', 'steadyText'].some(
+        (key) =>
+          typeof tips[key] !== 'string' ||
+          !tips[key].trim() ||
+          tips[key].length > 300 ||
+          [...tips[key].matchAll(/\{[^{}]*\}/g)].some(
+            (match) => key !== 'voiceText' || match[0] !== '{감소율}',
+          ),
+      )
+    )
+      throw new XpError('INVALID_SETTINGS');
     if (
       !Number.isSafeInteger(value.messageXp) ||
       value.messageXp < 0 ||

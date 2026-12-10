@@ -261,7 +261,7 @@ describe('Dashboard API configuration and admission limits', () => {
     expect(local.secure).to.equal(false);
     expect(configForTest()).to.include({
       accessTtl: 300000,
-      sessionTtl: 604800000,
+      sessionTtl: 2592000000,
       codeTtl: 60000,
     });
   });
@@ -598,6 +598,7 @@ describe('Dashboard OAuth and browser-bound sessions', () => {
   it('never stores provider tokens, raw session cookies or raw bearer tokens', async () => {
     const values = await login(auth, config);
     const persisted = [
+      'xp_auth_refresh',
       'xp_auth_sessions',
       'xp_auth_codes',
       'xp_auth_tokens',
@@ -610,10 +611,132 @@ describe('Dashboard OAuth and browser-bound sessions', () => {
     expect(persisted).not.to.include('private-discord-access-token');
     expect(persisted).not.to.include(config.clientSecret);
     expect(persisted).not.to.include(values.accessToken);
+    expect(persisted).not.to.include(values.refreshToken);
     expect(persisted).not.to.include(values.cookieHeader.split('=')[1]);
     expect(() => auth.authenticate(values.cookieHeader)).to.throw(
       'AUTH_REQUIRED',
     );
+  });
+
+  it('silently rotates hashed renewal credentials after access expiry without extending the session', async () => {
+    const values = await login(auth, config);
+    const expires = store.database
+      .prepare('SELECT expires_at FROM xp_auth_sessions')
+      .get().expires_at;
+    timestamp += config.accessTtl;
+    const result = await auth.refresh(`Bearer ${values.refreshToken}`);
+    expect(result.refreshToken).not.to.equal(values.refreshToken);
+    expect(result.accessToken).not.to.equal(values.accessToken);
+    expect(result.expiresIn).to.equal(300);
+    expect(auth.authenticate(`Bearer ${result.accessToken}`).user.id).to.equal(
+      USER,
+    );
+    expect(
+      store.database.prepare('SELECT expires_at FROM xp_auth_sessions').get()
+        .expires_at,
+    ).to.equal(expires);
+    await auth.refresh(`Bearer ${values.refreshToken}`).then(
+      () => expect.fail(),
+      (error) => expect(error.code).to.equal('AUTH_EXPIRED'),
+    );
+    timestamp = expires - 1000;
+    expect(
+      (await auth.refresh(`Bearer ${result.refreshToken}`)).expiresIn,
+    ).to.equal(1);
+    expect(providerCalls).to.have.length(2);
+  });
+
+  it('rejects concurrent renewal reuse while leaving independent tabs usable', async () => {
+    const first = await login(auth, config);
+    const next = proof();
+    const restored = await auth.begin({
+      returnTo: config.dashboardUrl,
+      ...next,
+      cookieHeader: first.cookieHeader,
+      restore: true,
+    });
+    const second = auth.exchange({
+      code: new URL(restored.redirect).searchParams.get('offrecord_code'),
+      verifier: next.verifier,
+      attempt: next.attempt,
+    });
+    const results = await Promise.allSettled([
+      auth.refresh(`Bearer ${first.refreshToken}`),
+      auth.refresh(`Bearer ${first.refreshToken}`),
+    ]);
+    expect(results.map((result) => result.status).sort()).to.deep.equal([
+      'fulfilled',
+      'rejected',
+    ]);
+    expect(
+      (await auth.refresh(`Bearer ${second.refreshToken}`)).accessToken,
+    ).to.be.a('string');
+  });
+
+  it('never renews revoked, expired, wrong-guild, changed-policy or departed-member sessions', async () => {
+    for (const reason of ['revoked', 'expired', 'guild', 'policy', 'member']) {
+      membership = normalizedMember(USER);
+      const values = await login(auth, config);
+      if (reason === 'revoked')
+        auth.revoke(
+          auth.authenticate(`Bearer ${values.accessToken}`).sessionHash,
+        );
+      if (reason === 'expired') timestamp += config.sessionTtl;
+      if (reason === 'guild')
+        store.database
+          .prepare('UPDATE xp_auth_sessions SET guild_id = ?')
+          .run('456789012345678901');
+      if (reason === 'policy')
+        store.updateSettings(
+          GUILD,
+          'access',
+          { adminRoles: {} },
+          store.settings(GUILD, 'access').version,
+          { userId: XP_OWNER_ID },
+          timestamp,
+        );
+      if (reason === 'member') membership = null;
+      await auth.refresh(`Bearer ${values.refreshToken}`).then(
+        () => expect.fail(reason),
+        (error) => expect([401, 403]).to.include(error.status),
+      );
+    }
+  });
+
+  it('rechecks renewal validity after the asynchronous membership lookup', async () => {
+    const values = await login(auth, config);
+    const session = auth.authenticate(`Bearer ${values.accessToken}`);
+    auth.discord.member = async () => {
+      auth.revoke(session.sessionHash);
+      return membership;
+    };
+    await auth.refresh(`Bearer ${values.refreshToken}`).then(
+      () => expect.fail(),
+      (error) => expect(error.code).to.equal('AUTH_EXPIRED'),
+    );
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_auth_refresh').get()
+        .n,
+    ).to.equal(0);
+  });
+
+  it('migrates authentication schema one without deleting existing sessions or access tokens', async () => {
+    const values = await login(auth, config);
+    store.database.exec(
+      'DROP TABLE xp_auth_refresh; UPDATE xp_auth_schema SET version = 1',
+    );
+    const migrated = new XpAuth(store, config, {
+      discord: auth.discord,
+      clock: () => timestamp,
+    });
+    expect(
+      migrated.authenticate(`Bearer ${values.accessToken}`).user.id,
+    ).to.equal(USER);
+    expect(
+      store.database
+        .prepare('SELECT MAX(version) AS version FROM xp_auth_schema')
+        .get().version,
+    ).to.equal(2);
   });
 
   it('refuses newer authentication schemas instead of guessing at their layout', () => {
@@ -814,6 +937,7 @@ describe('Dashboard OAuth and browser-bound sessions', () => {
   });
 
   it('cleans authentication data in bounded batches without deleting financial history', async () => {
+    await login(auth, config);
     store.activate(GUILD, USER, timestamp);
     store.attendance(GUILD, USER, timestamp);
     store.transaction(() => {
@@ -822,7 +946,12 @@ describe('Dashboard OAuth and browser-bound sessions', () => {
       `);
       for (let index = 0; index < 450; index += 1) statement.run(String(index));
     });
+    timestamp += config.sessionTtl;
     auth.cleanup();
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_auth_refresh').get()
+        .n,
+    ).to.equal(0);
     expect(
       store.database.prepare('SELECT COUNT(*) AS n FROM xp_auth_states').get()
         .n,
@@ -839,6 +968,7 @@ describe('Authenticated HTTP API', () => {
   let config;
   let base;
   let token;
+  let refreshToken;
   let cookie;
   let identity;
   let calls;
@@ -892,6 +1022,7 @@ describe('Authenticated HTTP API', () => {
     base = `http://127.0.0.1:${running.address.port}`;
     const values = await login(running.api.auth, config);
     token = values.accessToken;
+    refreshToken = values.refreshToken;
     cookie = values.cookieHeader;
   });
   afterEach(async () => {
@@ -909,6 +1040,49 @@ describe('Authenticated HTTP API', () => {
       },
       redirect: 'manual',
     });
+
+  it('renews through an origin-checked, uncached endpoint without accepting cookies or access tokens as renewal credentials', async () => {
+    const result = await request(base, config, refreshToken, '/auth/refresh', {
+      method: 'POST',
+      body: '{}',
+    });
+    expect(result.status).to.equal(200);
+    expect(result.headers.get('Cache-Control')).to.include('no-store');
+    const next = await result.json();
+    expect(next.refreshToken).not.to.equal(refreshToken);
+    for (const [credential, headers, expected] of [
+      [token, {}, 401],
+      [refreshToken, {}, 401],
+      [null, { Cookie: cookie }, 401],
+      [next.refreshToken, { Origin: 'https://other.example.test' }, 403],
+    ]) {
+      expect(
+        (
+          await request(base, config, credential, '/auth/refresh', {
+            method: 'POST',
+            body: '{}',
+            headers,
+          })
+        ).status,
+      ).to.equal(expected);
+    }
+    expect(
+      (
+        await request(base, config, next.accessToken, '/auth/logout', {
+          method: 'POST',
+          body: '{}',
+        })
+      ).status,
+    ).to.equal(200);
+    expect(
+      (
+        await request(base, config, next.refreshToken, '/auth/refresh', {
+          method: 'POST',
+          body: '{}',
+        })
+      ).status,
+    ).to.equal(401);
+  });
 
   it('forwards all-in strings unchanged through authenticated gift and PVE game routes', async () => {
     for (const amount of ['올인', 'all in', 'all']) {

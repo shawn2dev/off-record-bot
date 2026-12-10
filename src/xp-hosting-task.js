@@ -25,13 +25,18 @@ export async function hostingDatabaseTask(input) {
           sql: row.sql?.trim(),
         })),
       );
+    const authVersion = database
+      .prepare('SELECT MAX(version) AS version FROM xp_auth_schema')
+      .get().version;
+    const expectedSchema =
+      authVersion === 1
+        ? input.schema.filter((row) => row.tbl_name !== 'xp_auth_refresh')
+        : input.schema;
     if (
       database.prepare('PRAGMA user_version').get().user_version !==
         input.version ||
-      normalize(schema) !== normalize(input.schema) ||
-      database
-        .prepare('SELECT MAX(version) AS version FROM xp_auth_schema')
-        .get().version !== 1
+      normalize(schema) !== normalize(expectedSchema) ||
+      ![1, 2].includes(authVersion)
     )
       throw new Error('HOST_DB_INCOMPATIBLE');
     if (

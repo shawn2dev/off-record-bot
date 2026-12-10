@@ -159,6 +159,7 @@ describe('Owner-only persisted guild selection', () => {
     store.database.exec(`
       INSERT INTO xp_auth_sessions VALUES ('session','${OLD}','${OWNER}','{}',0,0,999999);
       INSERT INTO xp_auth_tokens VALUES ('token','session',0,999999);
+      INSERT INTO xp_auth_refresh VALUES ('renewal','session',0,999999);
       INSERT INTO xp_auth_codes VALUES ('code','session','proof','attempt',0,999999);
       INSERT INTO xp_auth_states VALUES ('state','login','proof','attempt','return',999999);
     `);
@@ -191,6 +192,7 @@ describe('Owner-only persisted guild selection', () => {
     for (const table of [
       'xp_auth_sessions',
       'xp_auth_tokens',
+      'xp_auth_refresh',
       'xp_auth_codes',
       'xp_auth_states',
     ])

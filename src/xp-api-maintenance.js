@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 
 const authTables = [
+  'xp_auth_refresh',
   'xp_auth_tokens',
   'xp_auth_codes',
   'xp_auth_states',

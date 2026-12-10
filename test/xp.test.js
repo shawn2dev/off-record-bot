@@ -99,7 +99,6 @@ describe('XP rules', () => {
         expect(
           voiceMultiplier({ channelId: 'voice', ...flags }, humans),
         ).to.equal(0.5);
-      expect(voiceMultiplier({ channelId: 'voice' }, humans, true)).to.equal(0);
     }
     expect(voiceMultiplier({ channelId: 'voice' }, 0)).to.equal(0);
     expect(voiceMultiplier({ channelId: null }, 1)).to.equal(0);
@@ -144,14 +143,14 @@ describe('XP rules', () => {
 });
 
 describe('XP gateway tracking', () => {
-  function withTracker(action, excluded = []) {
+  function withTracker(action) {
     const store = new XpStore(':memory:');
     const guild = {
       id: 'guild',
       afkChannelId: 'afk',
       voiceStates: { cache: new Map() },
     };
-    const tracker = new XpTracker(store, guild.id, excluded);
+    const tracker = new XpTracker(store, guild.id);
     function state(userId, channelId, flags = {}) {
       const value = {
         id: userId,
@@ -236,36 +235,48 @@ describe('XP gateway tracking', () => {
     });
   });
 
-  it('pays a lone human even with a bot present, but excludes bots, AFK and configured channels', () => {
-    withTracker(
-      ({ store, guild, tracker, state }) => {
-        state('solo', 'voice');
-        state('bot', 'voice', { member: { user: { bot: true } } });
-        state('afk-first', 'afk');
-        state('afk-second', 'afk');
-        state('excluded-first', 'excluded');
-        state('excluded-second', 'excluded');
-        tracker.start(
-          guild,
-          [
-            'solo',
-            'bot',
-            'afk-first',
-            'afk-second',
-            'excluded-first',
-            'excluded-second',
-          ],
-          0,
-        );
-        tracker.checkpoint(300000);
-        expect(store.profile('guild', 'solo').xp).to.equal(20);
-        for (const userId of ['bot', 'afk-first', 'excluded-first']) {
-          expect(store.profile('guild', userId).xp).to.equal(0);
-        }
-        expect(store.session('guild', 'bot')).to.equal(undefined);
-      },
-      ['excluded'],
-    );
+  it('pays humans in every voice channel including solo and server AFK channels, but not bots', () => {
+    withTracker(({ store, guild, tracker, state }) => {
+      state('solo', 'voice');
+      state('bot', 'voice', { member: { user: { bot: true } } });
+      state('afk-first', 'afk');
+      state('afk-second', 'afk');
+      state('private', 'private');
+      state('afk-muted', 'afk', { selfMute: true });
+      tracker.start(
+        guild,
+        ['solo', 'bot', 'afk-first', 'afk-second', 'private', 'afk-muted'],
+        0,
+      );
+      tracker.checkpoint(300000);
+      expect(store.profile('guild', 'solo').xp).to.equal(20);
+      for (const userId of ['afk-first', 'afk-second', 'private'])
+        expect(store.profile('guild', userId).xp).to.equal(20);
+      expect(store.profile('guild', 'afk-muted').xp).to.equal(10);
+      expect(store.profile('guild', 'bot').xp).to.equal(0);
+      expect(store.session('guild', 'bot')).to.equal(undefined);
+    });
+  });
+
+  it('preserves partial intervals and self-mute weighting when moving through AFK and private channels', () => {
+    withTracker(({ store, guild, tracker, state }) => {
+      const first = state('solo', 'voice');
+      tracker.start(guild, ['solo'], 0);
+      const afk = state('solo', 'afk', { selfMute: true });
+      tracker.voice(first, afk, 120000);
+      tracker.checkpoint(300000);
+      expect(store.profile('guild', 'solo').xp).to.equal(14);
+      const privateState = state('solo', 'private');
+      tracker.voice(afk, privateState, 420000);
+      tracker.checkpoint(600000);
+      expect(store.profile('guild', 'solo').xp).to.equal(30);
+      tracker.voice(privateState, state('solo', null), 620000);
+      tracker.checkpoint(720000);
+      expect(store.profile('guild', 'solo')).to.include({
+        xp: 30,
+        voiceMs: 620000,
+      });
+    });
   });
 
   it('filters other guilds, bots, webhooks and suspended message events', () => {
@@ -416,7 +427,7 @@ describe('XP commands and configuration', () => {
     }
   });
 
-  it('validates independent XP credentials and excluded channel IDs', () => {
+  it('validates independent XP credentials without applying legacy channel exclusions', () => {
     const environment = {
       XP_DISCORD_TOKEN: 'test-only',
       XP_APPLICATION_ID: '123456789012345678',
@@ -440,7 +451,9 @@ describe('XP commands and configuration', () => {
     expect(() =>
       readXpConfig({ ...environment, XP_NICKNAME_PAUSED: 'yes' }),
     ).to.throw('XP_NICKNAME_PAUSED');
-    expect(readXpConfig(environment).excludedChannelIds).to.have.length(2);
+    expect(readXpConfig(environment)).not.to.have.property(
+      'excludedChannelIds',
+    );
     expect(() =>
       readXpConfig({ ...environment, XP_DISCORD_TOKEN: 'replace-me' }),
     ).to.throw('XP_DISCORD_TOKEN');
@@ -451,9 +464,9 @@ describe('XP commands and configuration', () => {
       expect(() =>
         readXpConfig({ ...environment, XP_OWNER_ID: ownerId }),
       ).to.throw('XP_OWNER_ID');
-    expect(() =>
+    expect(
       readXpConfig({ ...environment, XP_EXCLUDED_CHANNEL_IDS: 'invalid' }),
-    ).to.throw('XP_EXCLUDED_CHANNEL_IDS');
+    ).not.to.have.property('excludedChannelIds');
   });
 
   it('registers Korean XP and economy commands with a bounded activity window', () => {

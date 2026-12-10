@@ -187,12 +187,14 @@ inside the award cooldown. Bots and webhooks are ignored.
 
 Voice XP is awarded even when a human is alone in a channel; no second member
 is required. The same configurable self-mute reduction applies to solo and
-shared channels. The server AFK
-channel and explicitly excluded channels earn no XP. State changes weight the
+shared channels. Every voice channel is eligible, including the server's
+designated AFK channel, private one-person channels and ordinary idle rooms.
+Channel-level exclusions are no longer supported; existing role exclusions,
+bot pause settings and configured reward rates still apply. State changes weight the
 elapsed parts of each interval: 2 minutes unmuted plus 3 minutes self-muted
 earns 14 XP. Moving channels preserves interval progress; disconnecting from
 voice discards an incomplete interval. Voice statistics include connected time,
-even when the user is in an excluded channel. XP is booked on the day
+including muted or role-excluded time. XP is booked on the day
 it is settled; voice duration is split at Korean midnight.
 
 The dashboard's **서버 운영 → 활동 경험치** page uses versioned
@@ -974,8 +976,8 @@ visible review/exclusion cases rather than repeated invisible failures.
 Administrator and permission to connect to voice channels are not required.
 
 Set `XP_DISCORD_TOKEN`, `XP_APPLICATION_ID`, `XP_GUILD_ID` and `XP_OWNER_ID` in a
-private `.env` file for local use. Optional `XP_EXCLUDED_CHANNEL_IDS` is a
-comma-separated list.
+private `.env` file for local use. The legacy `XP_EXCLUDED_CHANNEL_IDS` variable
+is no longer used: all voice channels, including AFK, earn rewards.
 For local development, set `XP_DATABASE_PATH=storage/xp.sqlite`. Never send the
 token through chat or commit it. Commands are guild-scoped and replace only
 the command list for the specified XP application and guild.
@@ -1045,6 +1047,38 @@ Incomplete goals never show a full gauge or round up to 100%. Invalid goals and
 thresholds outside the safe milli-XP balance range return a localized error;
 the query itself does not change balances, attendance, receipts or history.
 Re-register guild commands after deployment to publish `/레벨`.
+
+The level footer shows personalized tips for the selected member's current
+Korean calendar day (UTC+9), not the last 24 hours or a seven-day window. All
+matching tips appear in this fixed order: casino when at least 10 settled game
+participations are recorded today; voice when connected time is at most one hour;
+chat when at most 50 messages are recorded. Exactly 10 games, one hour and 50
+messages qualify. Only when none match does the steady-activity tip appear,
+including a general reminder not to forget daily attendance. The existing
+command checkpoint includes current connected voice time before evaluating tips.
+The voice-tip template can include `{감소율}`, which is replaced with the actual
+self-mute/self-deafen reduction, including 0. Server mute/deafen flags do not
+change this value. The rendered message follows the single editable template;
+no separate warning is appended or automatically removed.
+
+Administrators with `activity.manage` can edit these thresholds and all four
+tip messages on the dashboard's Activity XP page. Only the voice message supports
+the `{감소율}` placeholder. Criteria remain fixed to today and the display order
+stays unchanged.
+Casino thresholds accept 1–10,000 plays, voice thresholds 0–1,440 whole minutes,
+and chat thresholds 0–1,000,000 messages. Each message accepts 1–300 characters;
+the combined footer remains below Discord's 2,048-character limit. Legacy settings
+inherit the defaults without a database rewrite. Tip-only edits do not settle
+voice sessions or recalculate balances.
+
+Tip reads do not call Discord APIs or run background analysis. Activity uses
+the existing per-member daily rows; the casino query uses the existing covering
+game index, four explicit game ranges and a limit matching the configured casino
+threshold (10 by default), rather than aggregating lifetime history. Game counts
+follow the existing participant-record convention,
+including settled PVP and historical solo games. Pending bets and cancelled,
+unplayed matches do not contribute. No core XP schema migration or command
+re-registration is needed for this tip/voice-policy change.
 
 `/대시보드` is available to ordinary members and displays a native URL button
 opening the dashboard. Shop menus and purchase results also include a native
@@ -1143,7 +1177,7 @@ Configure these values privately in `/etc/off-record-xp.env`:
 | `XP_API_HOST`, `XP_API_PORT` | Loopback listener, default `127.0.0.1:8080` |
 | `XP_API_TRUST_TUNNEL` | Trust `CF-Connecting-IP` only after configuring the exclusive loopback Tunnel |
 | `XP_ACCESS_TTL_SECONDS` | Access lifetime, default 300, supported 60–900 seconds |
-| `XP_SESSION_TTL_HOURS` | Host-session lifetime, default 168, supported 1–720 hours |
+| `XP_SESSION_TTL_HOURS` | Host-session lifetime, default 720 (30 days), supported 1–720 hours |
 
 Register exactly `XP_API_ORIGIN/auth/callback` in the Discord application's
 OAuth redirect list. The login requests only `identify`; current membership
@@ -1217,12 +1251,26 @@ parameters are rejected. Issuer validation precedes state consumption and any
 provider token request.
 
 General API requests use a short-lived bearer token in page memory, never
-third-party cookies or local storage. Reload and expiry restoration use a
-bounded top-level navigation through the API session. Cookie-only requests to
-member APIs are rejected. `POST /auth/logout` revokes the session, outstanding
-codes and all its bearer tokens even if the browser blocks third-party cookie
-deletion. Access-policy changes invalidate already issued tokens; restoring
-the session cannot revive those old tokens.
+third-party cookies or browser storage. The exchange also returns a separate,
+memory-only renewal credential. `POST /auth/refresh` requires an allowed Origin
+and that credential in the Authorization header, rechecks Discord membership,
+and atomically rotates it. Renewal does not extend the fixed session deadline.
+The default session lifetime is 30 days for newly created sessions; existing
+session deadlines are preserved. Authentication schema 2 adds hashed renewal
+credentials while preserving schema-1 sessions and access tokens.
+DB-only restore also accepts otherwise identical authentication-schema-1 backups,
+clears their credentials and upgrades authentication when the runtime reopens.
+
+The client renews before access-token expiry without navigation and coalesces
+concurrent renewals. Interrupted read requests may retry once; writes are never
+automatically replayed. Network failures remain visible and preserve drafts.
+Reloads and genuinely expired/revoked sessions use bounded top-level restoration,
+with a visible loading state rather than a blank dashboard. Cookie-only requests
+to member APIs are rejected. `POST /auth/logout` revokes the session, outstanding
+codes, access tokens and renewal credentials even if the browser blocks
+third-party cookie deletion. Guild switching, maintenance and experience resets
+also invalidate renewal credentials. Access-policy changes invalidate already
+issued tokens; restoring the session cannot revive those old tokens.
 
 All member routes require an exact allowed Origin and a valid token, then
 verify current Discord membership. Settings/actions also validate current

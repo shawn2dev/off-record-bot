@@ -176,6 +176,32 @@ describe('DB-only owner hosting service', function () {
     expect(() => hosting.chunk(job.id, 0, Buffer.alloc(100))).to.throw();
   });
 
+  it('accepts schema-one authentication backups and upgrades them on reopen without changing member data', async () => {
+    tamper('DROP TABLE xp_auth_refresh; UPDATE xp_auth_schema SET version = 1');
+    await prepare();
+    const restored = new XpStore(
+      join(directory, 'hosting', hosting.job.candidate),
+    );
+    try {
+      new XpAuth(restored, { guildId: GUILD });
+      expect(
+        restored.database
+          .prepare('SELECT MAX(version) AS version FROM xp_auth_schema')
+          .get().version,
+      ).to.equal(2);
+      expect(
+        restored.database
+          .prepare('SELECT COUNT(*) AS n FROM xp_auth_refresh')
+          .get().n,
+      ).to.equal(0);
+      expect(restored.profile(GUILD, XP_OWNER_ID)).to.deep.equal(
+        store.profile(GUILD, XP_OWNER_ID),
+      );
+    } finally {
+      restored.close();
+    }
+  });
+
   it('publishes the daily backup atomically and leaves no unverified staging file', function () {
     const available = spawnSync('sqlite3', ['--version']);
     if (available.error?.code === 'ENOENT') this.skip();

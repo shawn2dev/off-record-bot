@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { describe, it } from 'mocha';
 import { DatabaseSync } from 'node:sqlite';
 import { XpStore } from '../src/xp-store.js';
+import { XpAuth } from '../src/xp-auth.js';
 import {
   invalidateXpAuth,
   verifyXpLedger,
@@ -55,6 +56,39 @@ describe('Offline XP restore verification', () => {
       });
       expect(verifyXpLedger(store.database).valid).to.equal(true);
       expect(store.profile('guild', 'user').xp).to.equal(500);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('revokes renewal credentials for only the selected guild and removes all remaining credentials during offline restore', () => {
+    const store = new XpStore(':memory:');
+    try {
+      new XpAuth(store, {});
+      for (const [guild, session] of [
+        ['111111111111111111', 'first'],
+        ['222222222222222222', 'second'],
+      ]) {
+        store.database
+          .prepare('INSERT INTO xp_auth_sessions VALUES (?,?,?,?,?,?,?)')
+          .run(session, guild, '333333333333333333', '{}', 0, 0, 100000);
+        store.database
+          .prepare('INSERT INTO xp_auth_refresh VALUES (?,?,?,?)')
+          .run(`renew-${session}`, session, 0, 100000);
+      }
+      expect(
+        invalidateXpAuth(store.database, '111111111111111111').xp_auth_refresh,
+      ).to.equal(1);
+      expect(
+        store.database.prepare('SELECT token_hash FROM xp_auth_refresh').get()
+          .token_hash,
+      ).to.equal('renew-second');
+      expect(invalidateXpAuth(store.database).xp_auth_refresh).to.equal(1);
+      expect(
+        store.database
+          .prepare('SELECT COUNT(*) AS n FROM xp_auth_refresh')
+          .get().n,
+      ).to.equal(0);
     } finally {
       store.close();
     }

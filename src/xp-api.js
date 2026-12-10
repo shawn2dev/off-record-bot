@@ -368,13 +368,15 @@ export class XpApi {
       }
       const needsOrigin =
         url.pathname.startsWith('/api/') ||
-        ['/auth/exchange', '/auth/logout'].includes(url.pathname);
+        ['/auth/exchange', '/auth/refresh', '/auth/logout'].includes(
+          url.pathname,
+        );
       this.checkOrigin(request, response, needsOrigin);
       const ip = xpRequestIp(request, this.config);
       const authBucket =
         url.pathname === '/auth/start'
           ? 'login'
-          : url.pathname === '/auth/exchange'
+          : ['/auth/exchange', '/auth/refresh'].includes(url.pathname)
             ? 'exchange'
             : url.pathname === '/auth/callback'
               ? 'callback'
@@ -480,6 +482,15 @@ export class XpApi {
           ['code', 'verifier', 'attempt'],
         );
         this.send(response, 200, this.auth.exchange(body));
+        return;
+      }
+      if (url.pathname === '/auth/refresh' && request.method === 'POST') {
+        assertBody(await readJson(request), []);
+        this.send(
+          response,
+          200,
+          await this.auth.refresh(request.headers.authorization),
+        );
         return;
       }
       phase = 'authenticate';

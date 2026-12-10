@@ -122,6 +122,7 @@ export class XpGuildControl {
           )
           .run(current.guildId);
         for (const table of [
+          'xp_auth_refresh',
           'xp_auth_tokens',
           'xp_auth_codes',
           'xp_auth_states',

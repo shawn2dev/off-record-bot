@@ -173,6 +173,8 @@ export class XpStore {
       !Object.hasOwn(value, 'voiceMuteReductionPercent')
     )
       value.voiceMuteReductionPercent = fallback.voiceMuteReductionPercent;
+    if (section === 'activity' && !Object.hasOwn(value, 'levelTips'))
+      value.levelTips = fallback.levelTips;
     if (section === 'games') {
       value.slots = unifiedSlotSettings(value.slots);
       for (const config of Object.values(value)) delete config.cooldownSeconds;
@@ -1428,6 +1430,35 @@ export class XpStore {
         ? 1
         : (xpMilli - startMilli) / (targetMilli - startMilli),
       completed,
+    };
+  }
+
+  levelTips(guildId, userId, timestamp) {
+    const activity = this.settings(guildId, 'activity').value;
+    const settings = activity.levelTips;
+    const { start, end } = statsPeriod(1, timestamp);
+    const { roundCount } = this.database
+      .prepare(
+        `
+      SELECT COUNT(*) AS roundCount FROM (
+        SELECT 1 FROM xp_game_rounds
+        WHERE guild_id = ? AND user_id = ?
+          AND game IN (${XP_GAMES.map(() => '?').join(',')})
+          AND created_at >= ? AND created_at < ? LIMIT ?
+      )
+    `,
+      )
+      .get(guildId, userId, ...XP_GAMES, start, end, settings.casinoMinPlays);
+    const { messages, voiceMs } = this.stats(guildId, userId, 1, timestamp);
+    const kinds = [];
+    if (roundCount === settings.casinoMinPlays) kinds.push('casino');
+    if (voiceMs <= settings.voiceMaxMinutes * 60000) kinds.push('voice');
+    if (messages <= settings.chatMaxMessages) kinds.push('chat');
+    if (!kinds.length) kinds.push('steady');
+    return {
+      kinds,
+      voiceMuteReductionPercent: activity.voiceMuteReductionPercent,
+      settings,
     };
   }
 

@@ -49,6 +49,7 @@ const expectedTables = [
   'xp_raffle_entries',
   'xp_audit',
   'xp_auth_sessions',
+  'xp_auth_refresh',
   'xp_auth_tokens',
   'xp_auth_codes',
 ].sort();
@@ -105,7 +106,9 @@ function preservationHashes(db, guildId, epoch) {
       if (table === 'xp_raffle_entries')
         filter = `NOT EXISTS (SELECT 1 FROM xp_timed_raffles r
           WHERE r.id = t.raffle_id AND r.guild_id = ?)`;
-      if (['xp_auth_tokens', 'xp_auth_codes'].includes(table))
+      if (
+        ['xp_auth_tokens', 'xp_auth_codes', 'xp_auth_refresh'].includes(table)
+      )
         filter = `NOT EXISTS (SELECT 1 FROM xp_auth_sessions s
           WHERE s.session_hash = t.session_hash AND s.guild_id = ?)`;
       if (table === 'xp_audit')

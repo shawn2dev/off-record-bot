@@ -95,6 +95,9 @@ describe('Approved offline experience migration', () => {
         `session-${id}`,
       );
       db.prepare(
+        'INSERT INTO xp_auth_refresh VALUES (?,?,1,9999999999999)',
+      ).run(`refresh-${id}`, `session-${id}`);
+      db.prepare(
         "INSERT INTO xp_auth_codes VALUES (?,?,'challenge','attempt',1,9999999999999)",
       ).run(`code-${id}`, `session-${id}`);
       db.prepare(
@@ -442,6 +445,9 @@ describe('Approved offline experience migration', () => {
     expect(
       db.prepare('SELECT count(*) n FROM xp_auth_tokens').get().n,
     ).to.equal(1);
+    expect(
+      db.prepare('SELECT token_hash FROM xp_auth_refresh').get().token_hash,
+    ).to.equal('refresh-2');
     expect(
       db.prepare('SELECT count(*) n FROM xp_auth_states').get().n,
     ).to.equal(1);

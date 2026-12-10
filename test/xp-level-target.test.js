@@ -92,7 +92,12 @@ describe('Target level progress', () => {
     );
     expect(gauge(reply.embeds[0])).to.equal('▰'.repeat(9) + '▱'.repeat(11));
     expect(reply.embeds[0].fields).to.equal(undefined);
-    expect(reply.embeds[0].footer.text).to.equal(XP_KO.levelTargetHelp);
+    expect(reply.embeds[0].footer.text).to.equal(
+      XP_KO.levelTipsText({
+        kinds: ['voice', 'chat'],
+        voiceMuteReductionPercent: 50,
+      }),
+    );
     expect(reply.allowedMentions.parse).to.deep.equal([]);
   });
 

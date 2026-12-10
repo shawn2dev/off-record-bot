@@ -127,15 +127,6 @@ export function readXpConfig(environment = process.env) {
       throw new Error(`Set a valid ${name}.`);
   }
   readXpOwnerId(environment);
-  const excludedChannelIds = (environment.XP_EXCLUDED_CHANNEL_IDS ?? '')
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
-  if (excludedChannelIds.some((value) => !/^\d{17,20}$/.test(value))) {
-    throw new Error(
-      'XP_EXCLUDED_CHANNEL_IDS must contain comma-separated channel IDs.',
-    );
-  }
   const nicknamePaused = environment.XP_NICKNAME_PAUSED ?? 'false';
   if (!['true', 'false'].includes(nicknamePaused))
     throw new Error('XP_NICKNAME_PAUSED must be true or false.');
@@ -144,7 +135,6 @@ export function readXpConfig(environment = process.env) {
     applicationId: environment.XP_APPLICATION_ID,
     guildId: environment.XP_GUILD_ID,
     databasePath: environment.XP_DATABASE_PATH || 'storage/xp.sqlite',
-    excludedChannelIds,
     nicknamePaused: nicknamePaused === 'true',
   };
 }
@@ -289,7 +279,9 @@ export function xpReply(store, interaction, timestamp) {
           value: XP_KO.levelTargetPercent(target),
         },
       )
-      .setFooter({ text: XP_KO.levelTargetHelp });
+      .setFooter({
+        text: XP_KO.levelTipsText(store.levelTips(guildId, user.id, timestamp)),
+      });
   } else if (interaction.commandName === XP_KO.leaderboardCommand) {
     return xpRankingReply(store, guildId, interaction.user.id, 'xp', timestamp);
   } else if (interaction.commandName === XP_KO.statsCommand) {
@@ -684,11 +676,7 @@ export async function runXpRuntime(
     }),
     allowedMentions: { parse: [], repliedUser: false },
   });
-  const tracker = new XpTracker(
-    store,
-    config.guildId,
-    config.excludedChannelIds,
-  );
+  const tracker = new XpTracker(store, config.guildId);
   let stopping = false;
   let switching = false;
   let restart = false;

@@ -44,12 +44,13 @@ export class XpAuth {
           'SELECT COALESCE(MAX(version), 0) AS version FROM xp_auth_schema',
         )
         .get().version;
-      if (version > 1)
+      if (version > 2)
         throw new Error(
           'The authentication schema is newer than this application.',
         );
-      if (version === 1) return;
-      this.database.exec(`
+      if (version === 2) return;
+      if (version === 0)
+        this.database.exec(`
       CREATE TABLE xp_auth_sessions (
         session_hash TEXT PRIMARY KEY, guild_id TEXT NOT NULL,
         user_id TEXT NOT NULL, user_json TEXT NOT NULL,
@@ -77,7 +78,16 @@ export class XpAuth {
       CREATE INDEX IF NOT EXISTS xp_auth_tokens_expiry ON xp_auth_tokens (expires_at);
       CREATE INDEX IF NOT EXISTS xp_auth_tokens_session ON xp_auth_tokens (session_hash);
     `);
-      this.database.prepare('INSERT INTO xp_auth_schema VALUES (1)').run();
+      this.database.exec(`
+        CREATE TABLE xp_auth_refresh (
+          token_hash TEXT PRIMARY KEY, session_hash TEXT NOT NULL,
+          access_version INTEGER NOT NULL, expires_at INTEGER NOT NULL
+        );
+        CREATE INDEX xp_auth_refresh_expiry ON xp_auth_refresh (expires_at);
+        CREATE INDEX xp_auth_refresh_session ON xp_auth_refresh (session_hash);
+        DELETE FROM xp_auth_schema;
+        INSERT INTO xp_auth_schema VALUES (2);
+      `);
     });
   }
 
@@ -422,27 +432,76 @@ export class XpAuth {
       this.database
         .prepare('DELETE FROM xp_auth_codes WHERE code_hash = ?')
         .run(hash(code));
-      const accessToken = opaque();
-      const expiresAt = Math.min(
+      return this.newTokens(
+        row.session_hash,
+        row.access_version,
         row.session_expires,
-        this.clock() + this.config.accessTtl,
       );
+    });
+  }
+
+  newTokens(sessionHash, accessVersion, sessionExpires) {
+    const accessToken = opaque();
+    const refreshToken = opaque();
+    const expiresAt = Math.min(
+      sessionExpires,
+      this.clock() + this.config.accessTtl,
+    );
+    this.database
+      .prepare(
+        'INSERT INTO xp_auth_tokens (token_hash,session_hash,access_version,expires_at) VALUES (?,?,?,?)',
+      )
+      .run(hash(accessToken), sessionHash, accessVersion, expiresAt);
+    this.database
+      .prepare(
+        'INSERT INTO xp_auth_refresh (token_hash,session_hash,access_version,expires_at) VALUES (?,?,?,?)',
+      )
+      .run(hash(refreshToken), sessionHash, accessVersion, sessionExpires);
+    return {
+      accessToken,
+      refreshToken,
+      expiresIn: Math.floor((expiresAt - this.clock()) / 1000),
+    };
+  }
+
+  refreshCredential(authorization) {
+    const value =
+      typeof authorization === 'string' && authorization.startsWith('Bearer ')
+        ? authorization.slice(7)
+        : null;
+    if (!isOpaque(value)) throw new XpApiError('AUTH_EXPIRED', 401);
+    const row = this.database
+      .prepare(
+        `
+      SELECT r.*,s.user_id,s.access_version AS session_version,s.expires_at AS session_expires
+      FROM xp_auth_refresh r JOIN xp_auth_sessions s USING (session_hash)
+      WHERE r.token_hash = ? AND s.guild_id = ? AND r.expires_at > ? AND s.expires_at > ?
+    `,
+      )
+      .get(hash(value), this.config.guildId, this.clock(), this.clock());
+    if (
+      !row ||
+      row.access_version !== row.session_version ||
+      row.access_version !==
+        this.store.settings(this.config.guildId, 'access').version
+    )
+      throw new XpApiError('AUTH_EXPIRED', 401);
+    return row;
+  }
+
+  async refresh(authorization) {
+    const credential = this.refreshCredential(authorization);
+    await this.requireMember(credential.user_id);
+    return this.store.transaction(() => {
+      const current = this.refreshCredential(authorization);
       this.database
-        .prepare(
-          `
-        INSERT INTO xp_auth_tokens (token_hash, session_hash, access_version, expires_at) VALUES (?, ?, ?, ?)
-      `,
-        )
-        .run(
-          hash(accessToken),
-          row.session_hash,
-          row.access_version,
-          expiresAt,
-        );
-      return {
-        accessToken,
-        expiresIn: Math.floor((expiresAt - this.clock()) / 1000),
-      };
+        .prepare('DELETE FROM xp_auth_refresh WHERE token_hash = ?')
+        .run(current.token_hash);
+      return this.newTokens(
+        current.session_hash,
+        current.access_version,
+        current.session_expires,
+      );
     });
   }
 
@@ -472,6 +531,7 @@ export class XpAuth {
 
   revoke(sessionHash) {
     for (const table of [
+      'xp_auth_refresh',
       'xp_auth_tokens',
       'xp_auth_codes',
       'xp_auth_sessions',
@@ -490,6 +550,7 @@ export class XpAuth {
   cleanup() {
     this.store.transaction(() => {
       for (const table of [
+        'xp_auth_refresh',
         'xp_auth_tokens',
         'xp_auth_codes',
         'xp_auth_states',

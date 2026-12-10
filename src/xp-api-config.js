@@ -122,7 +122,7 @@ export function readXpApiConfig(env = process.env, botConfig = {}) {
         'XP_ACCESS_TTL_SECONDS',
       ) * 1000,
     sessionTtl:
-      integer(env.XP_SESSION_TTL_HOURS, 168, 1, 720, 'XP_SESSION_TTL_HOURS') *
+      integer(env.XP_SESSION_TTL_HOURS, 720, 1, 720, 'XP_SESSION_TTL_HOURS') *
       3600000,
     codeTtl: 60000,
     loginTtl: 300000,
