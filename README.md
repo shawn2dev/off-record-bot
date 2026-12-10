@@ -1123,6 +1123,75 @@ Role-wide adjustments emit one summary rather than one message per member.
 Start, join, pending, review and rejected requests do not produce these logs.
 Existing dashboard audit history remains unchanged.
 
+New Discord log embeds use compact `label: value` rows, with up to two short
+items per row. Purchase logs are green, raffle logs purple, gifts blue and
+administrator adjustments yellow. Titles include distinct purchase, refund,
+raffle-result, cancellation, gift and adjustment icons. Multiline details keep
+their line breaks, and oversized descriptions use the shared Discord-safe
+field fallback. Timestamps, identifiers and disabled mentions are preserved.
+Previously sent messages and already queued payloads are not rewritten.
+
+New logs include an original-message link when an existing public Discord
+response is available. Ephemeral replies (including shop confirmations) are
+never linked. If the response ID is known but channel information is missing,
+the log shows the message ID instead. Gift and adjustment logs wait for the
+existing final reply, without an extra Discord API request. An interrupted
+process releases this bounded wait after 30 seconds; logs still deliver even
+when no source message can be recovered. Existing public timed-raffle
+announcements are linked directly, including results settled by the worker.
+Financial details, original log channels, retry backoff and event idempotency
+remain unchanged; previously delivered log messages are not edited.
+
+### HTTP interaction intake and deployment notices
+
+The optional interaction Worker (`deploy/interactions/wrangler.toml`) receives
+Discord slash commands, buttons and string-select menus over signed HTTP.
+Message/voice tracking and all business logic remain on Oracle. The existing
+dashboard and its API Worker are not replaced.
+
+Configure `DISCORD_PUBLIC_KEY`, `DISCORD_APPLICATION_ID` and
+the private `XP_INTERACTION_SECRET` on the interaction Worker. Oracle must use
+the same 32-byte hex secret. Set `XP_INTERACTIONS_HTTP=true` only when HTTP
+intake is ready; the secret also enables the internal adapter while staging.
+The internal `/internal/interactions/*` routes require the shared secret and
+are not exposed by the existing public API Worker.
+
+A per-request Durable Object persists admission before acknowledging Discord.
+Oracle schema13 records the immutable request fingerprint, deadline, state and
+response summary. Duplicate delivery returns the existing state instead of
+re-executing. The 30-second deadline applies before the first committed
+application transaction; a transaction crossing the deadline rolls back.
+The execution marker commits atomically with application writes. Once a
+transaction has committed, the request is not automatically cancelled or
+reversed. Existing game deadlines, animations, role-delivery orders and
+raffle/PvP lifecycles retain their own rules.
+Only final replies count as delivered results; intermediate animation frames
+never mark a request as completed.
+Oracle authorizes the currently selected guild; changing the guild does not
+require a Worker redeploy. Existing request records remain queryable after a
+guild change, but new commands cannot execute in an inactive guild.
+
+Cancellation requires Oracle's authoritative `cancelled` record. A timeout
+or lost HTTP connection alone never permits a cancellation-success notice.
+An unreachable Oracle produces an outage notice with an owner-only result
+lookup button. That button only queries the original request, never repeats
+its business action. Oracle restart cancels pre-write requests and retains
+applied requests as uncertain, without re-execution. Edge payloads/tokens
+expire after one day; Oracle's deduplication records remain durable.
+
+Before stopping Oracle, authenticated `PUT /control` on the interaction
+Worker sets `{ "mode": "maintenance", "until": <unix-ms> }`, with a maximum
+30-minute expiry. Clear it with `{ "mode": "normal" }` only after verifying
+Oracle readiness. Expired maintenance state no longer masks an outage.
+The public `/health` checks the edge configuration, not Oracle readiness.
+
+Stage the Oracle adapter and Worker, verify signatures and readiness, then
+set the application's Interactions Endpoint URL to the Worker's
+`/interactions` URL. Discord HTTP and Gateway interaction delivery are
+mutually exclusive; keep Gateway connected for message/voice/member events.
+Rollback clears the endpoint and disables HTTP-only Gateway suppression.
+Do not restore an old database over live transactions as a transport rollback.
+
 `logs.manage` is delegatable by the owner. `GET /api/channels` returns the current
 guild's text/announcement channels in category/channel order, including an
 explicit `sendable` flag. Threads, forums, voice channels and other guilds are

@@ -1,4 +1,5 @@
 export const XP_ERRORS_KO = Object.freeze({
+  INTERACTION_CANCELLED: '처리 시간이 초과되어 요청을 취소했습니다.',
   LEVEL_ROLE_CONFLICT:
     '레벨 역할은 상점 상품이나 관리자·추첨 관리자 역할과 함께 사용할 수 없습니다. 진행 중인 역할 회수도 완료해야 합니다.',
   LEVEL_ROLE_STALE: '레벨 또는 설정이 변경되어 역할 동기화를 다시 시도합니다.',

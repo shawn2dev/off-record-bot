@@ -325,12 +325,10 @@ describe('Owner-only persisted guild selection', () => {
     await control.tick();
     expect(logs).to.have.length(1);
     expect(logs[0].slice(0, 2)).to.deep.equal([OLD, CHANNEL]);
-    expect(logs[0][2].embeds[0].title).to.equal('경험치 추첨 취소');
-    expect(
-      logs[0][2].embeds[0].fields.some(
-        (field) => field.value === '봇의 대상 서버가 변경되었습니다.',
-      ),
-    ).to.equal(true);
+    expect(logs[0][2].embeds[0].title).to.equal('🚫 경험치 추첨 취소');
+    expect(logs[0][2].embeds[0].description).to.include(
+      '봇의 대상 서버가 변경되었습니다.',
+    );
     expect(
       store.database
         .prepare(
@@ -438,7 +436,7 @@ describe('Owner-only persisted guild selection', () => {
     migrateXpDatabase(store.database);
     expect(
       store.database.prepare('PRAGMA user_version').get().user_version,
-    ).to.equal(12);
+    ).to.equal(13);
     expect(
       store.database
         .prepare('SELECT * FROM xp_members ORDER BY guild_id,user_id')

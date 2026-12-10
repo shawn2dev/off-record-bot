@@ -32,6 +32,10 @@ import {
   XP_SETTINGS,
 } from './xp.js';
 import { cancelMemberPvp } from './xp-pvp.js';
+import {
+  beginXpInteractionTransaction,
+  finishXpInteractionTransaction,
+} from './xp-interaction-context.js';
 
 export class XpStore {
   constructor(filename) {
@@ -88,7 +92,7 @@ export class XpStore {
     }
   }
 
-  transaction(action, actorId = this.xpActor) {
+  transaction(action, actorId = this.xpActor, interactionEffect = true) {
     const depth = this.transactionDepth;
     const previousActor = this.xpActor;
     const savepoint = `xp_transaction_${depth}`;
@@ -96,10 +100,15 @@ export class XpStore {
     this.transactionDepth += 1;
     this.xpActor = actorId;
     try {
+      const fence =
+        !depth && interactionEffect
+          ? beginXpInteractionTransaction(this.database)
+          : null;
       const result = action();
       if (result && typeof result.then === 'function') {
         throw new TypeError('XP transactions must be synchronous.');
       }
+      finishXpInteractionTransaction(this.database, fence);
       this.database.exec(depth ? `RELEASE ${savepoint}` : 'COMMIT');
       return result;
     } catch (error) {
@@ -124,20 +133,24 @@ export class XpStore {
       WHERE excluded.updated_at >= xp_member_names.updated_at
         AND excluded.display_name != xp_member_names.display_name
     `);
-    this.transaction(() => {
-      for (const member of members) {
-        if (
-          typeof member.userId !== 'string' ||
-          !member.userId ||
-          typeof member.displayName !== 'string' ||
-          !member.displayName
-        )
-          throw new TypeError(
-            'Member names require an identifier and a display name.',
-          );
-        statement.run(guildId, member.userId, member.displayName, timestamp);
-      }
-    });
+    this.transaction(
+      () => {
+        for (const member of members) {
+          if (
+            typeof member.userId !== 'string' ||
+            !member.userId ||
+            typeof member.displayName !== 'string' ||
+            !member.displayName
+          )
+            throw new TypeError(
+              'Member names require an identifier and a display name.',
+            );
+          statement.run(guildId, member.userId, member.displayName, timestamp);
+        }
+      },
+      this.xpActor,
+      false,
+    );
   }
 
   memberNames(guildId, userIds) {

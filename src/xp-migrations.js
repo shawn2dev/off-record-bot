@@ -1,7 +1,7 @@
 import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -440,6 +440,17 @@ export function migrateXpDatabase(database) {
             active INTEGER NOT NULL DEFAULT 1, role_ids_json TEXT NOT NULL
           );
         `);
+    }
+    if (version < 13) {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_interaction_requests (
+          id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          fingerprint TEXT NOT NULL, deadline INTEGER NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('running','applied','completed','cancelled','uncertain')),
+          reason TEXT, summary TEXT, delivered INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL
+        );
+      `);
     }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {

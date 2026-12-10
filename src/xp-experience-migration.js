@@ -40,6 +40,7 @@ const preservedTables = new Set([
   'xp_member_names',
   'xp_auth_schema',
   'xp_auth_states',
+  'xp_interaction_requests',
 ]);
 const expectedTables = [
   ...personalTables,
@@ -160,7 +161,7 @@ function assertInputs(db, inputs) {
     expectedTables,
     'Unexpected database tables; the reset inventory must be reviewed.',
   );
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 12);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 13);
   const runtime = db
     .prepare('SELECT guild_id,version FROM xp_runtime WHERE id=1')
     .get();

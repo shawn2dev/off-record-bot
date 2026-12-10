@@ -13,6 +13,9 @@ const wholeXpNumber = (value) => {
 };
 
 export const XP_KO = Object.freeze({
+  logMessageLabel: '원본 메시지',
+  logMessageLinkText: '메시지로 이동',
+  logMessageIdLabel: '메시지 번호',
   compactDetailsLabel: '상세 정보',
   detailLine: (...entries) =>
     entries.map(([label, value]) => `**${label}:** ${value}`).join(' · '),
@@ -212,12 +215,12 @@ export const XP_KO = Object.freeze({
   ordersCommand: '내구매',
   ordersDescription: '본인의 최근 역할 상품 구매 내역을 확인합니다.',
   logTitles: Object.freeze({
-    purchase: '역할 구매 완료',
-    refund: '역할 구매 경험치 반환',
-    raffle: '경험치 추첨 결과',
-    cancelled: '경험치 추첨 취소',
-    gift: '경험치 선물',
-    xp: '관리자 경험치 조정',
+    purchase: '🛍️ 역할 구매 완료',
+    refund: '↩️ 역할 구매 경험치 반환',
+    raffle: '🎉 경험치 추첨 결과',
+    cancelled: '🚫 경험치 추첨 취소',
+    gift: '🎁 경험치 선물',
+    xp: '🛠️ 관리자 경험치 조정',
   }),
   logFields: Object.freeze({
     actorId: '실행자',

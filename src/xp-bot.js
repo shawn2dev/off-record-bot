@@ -49,6 +49,12 @@ import {
 import { readXpApiConfig, startXpApi } from './xp-api.js';
 import { readXpOwnerId } from './xp-settings.js';
 import { XpHosting, recoverHostingRestore } from './xp-hosting.js';
+import { XpInteractionService } from './xp-interaction-service.js';
+import {
+  withXpLogSource,
+  setXpLogSourceVisibility,
+  captureXpLogMessage,
+} from './xp-logs.js';
 
 const rankingKinds = ['xp', 'total', 'streak'];
 
@@ -358,7 +364,27 @@ export function xpReply(store, interaction, timestamp) {
   };
 }
 
-export async function handleXpInteraction(
+export function handleXpInteraction(
+  interaction,
+  store,
+  tracker,
+  isStopping = () => false,
+  economy = null,
+  runtimeContext = () => ({}),
+) {
+  return withXpLogSource(interaction, () =>
+    executeXpInteraction(
+      interaction,
+      store,
+      tracker,
+      isStopping,
+      economy,
+      runtimeContext,
+    ),
+  );
+}
+
+async function executeXpInteraction(
   interaction,
   store,
   tracker,
@@ -386,6 +412,13 @@ export async function handleXpInteraction(
     interaction.customId.split(':')[2] === interaction.user.id &&
     interaction.message?.flags?.has(MessageFlags.Ephemeral);
   if (!isCommand && !isRankingButton && !isEconomyComponent) return;
+  interaction.xpFinalResponse = false;
+  const finalReply = async (response) => {
+    interaction.xpFinalResponse = true;
+    const message = await interaction.editReply(response);
+    captureXpLogMessage(message);
+    return message;
+  };
   let phase = 'acknowledgement';
   let acknowledgementMs;
   let acknowledgementAgeMs;
@@ -431,23 +464,30 @@ export async function handleXpInteraction(
   let settledGame = null;
   let gameReplySent = false;
   try {
-    if (updateShop) await interaction.deferUpdate();
-    else
-      await interaction.deferReply(
-        isShopInteraction ||
-          interaction.customId?.startsWith('xe:p:') ||
-          (isCommand &&
-            XP_PVP_GAMES.some(
-              (game) => XP_KO.games[game].command === interaction.commandName,
-            )) ||
-          /^xe:r(join|draw):/.test(interaction.customId ?? '')
-          ? { flags: MessageFlags.Ephemeral }
-          : undefined,
-      );
-    acknowledgementMs = Date.now() - startedAt;
-    acknowledgementAgeMs = Number.isFinite(interaction.createdTimestamp)
-      ? Date.now() - interaction.createdTimestamp
-      : acknowledgementMs;
+    const ephemeral =
+      interaction.ephemeral === true ||
+      isShopInteraction ||
+      interaction.customId?.startsWith('xe:p:') ||
+      (isCommand &&
+        XP_PVP_GAMES.some(
+          (game) => XP_KO.games[game].command === interaction.commandName,
+        )) ||
+      /^xe:r(join|draw):/.test(interaction.customId ?? '');
+    setXpLogSourceVisibility(Boolean(ephemeral));
+    const acknowledgeHere = !interaction.deferred && !interaction.replied;
+    if (acknowledgeHere) {
+      if (updateShop) await interaction.deferUpdate();
+      else
+        await interaction.deferReply(
+          ephemeral ? { flags: MessageFlags.Ephemeral } : undefined,
+        );
+    }
+    if (acknowledgeHere) {
+      acknowledgementMs = Date.now() - startedAt;
+      acknowledgementAgeMs = Number.isFinite(interaction.createdTimestamp)
+        ? Date.now() - interaction.createdTimestamp
+        : acknowledgementMs;
+    }
     phase = 'execute';
     if (isStopping()) {
       outcome = 'STOPPING';
@@ -458,7 +498,7 @@ export async function handleXpInteraction(
       outcome = 'TRACKING_UNAVAILABLE';
       outcomeLevel = 'warning';
       phase = 'unavailable-reply';
-      await interaction.editReply(XP_KO.trackingUnavailable);
+      await finalReply(XP_KO.trackingUnavailable);
       return;
     }
     assertXpDiscordEpoch(store.database, tracker.guildId, interaction);
@@ -508,14 +548,14 @@ export async function handleXpInteraction(
           phase = 'result-reply';
           settledGame = result;
           if (!isStopping()) {
-            await interaction.editReply(response);
+            await finalReply(response);
             gameReplySent = true;
           }
         },
       });
       if (!isStopping() && !gameReplySent) {
         phase = 'reply';
-        await interaction.editReply(response);
+        await finalReply(response);
       }
       return;
     }
@@ -524,7 +564,7 @@ export async function handleXpInteraction(
       tracker.checkpoint(timestamp);
     }
     phase = 'reply';
-    await interaction.editReply(
+    await finalReply(
       isRankingButton
         ? xpRankingReply(
             store,
@@ -565,7 +605,7 @@ export async function handleXpInteraction(
       };
       await (
         interaction.deferred
-          ? interaction.editReply(response)
+          ? finalReply(response)
           : interaction.reply(
               isShopInteraction
                 ? { ...response, flags: MessageFlags.Ephemeral }
@@ -652,6 +692,7 @@ export async function runXpRuntime(
           databasePath: config.databasePath,
           store,
           guildId: config.guildId,
+          applicationId: config.applicationId,
         })
       : null;
   const client = makeClient({
@@ -696,6 +737,16 @@ export async function runXpRuntime(
   const economyAvailable = () =>
     tracker.active && !stopping && client.isReady();
   const isAvailable = () => economyAvailable() && !switching;
+  const httpInteractions = environment.XP_INTERACTIONS_HTTP === 'true';
+  if (httpInteractions && (!apiConfig || !environment.XP_INTERACTION_SECRET))
+    throw new Error(
+      'HTTP interaction intake requires the API and a private interaction secret.',
+    );
+  if (
+    environment.XP_INTERACTIONS_HTTP &&
+    !['true', 'false'].includes(environment.XP_INTERACTIONS_HTTP)
+  )
+    throw new Error('XP_INTERACTIONS_HTTP must be true or false.');
   const economy = new XpEconomy(store, {
     guildId: config.guildId,
     discord,
@@ -1002,6 +1053,7 @@ export async function runXpRuntime(
     invalidateChannelCache(channel),
   );
   client.on(Events.InteractionCreate, (interaction) => {
+    if (httpInteractions) return;
     const task = handleXpInteraction(
       interaction,
       store,
@@ -1046,6 +1098,28 @@ export async function runXpRuntime(
         discord,
         config: apiConfig,
         isAvailable,
+        interactionService: environment.XP_INTERACTION_SECRET
+          ? new XpInteractionService({
+              store,
+              client,
+              guildId: config.guildId,
+              secret: environment.XP_INTERACTION_SECRET,
+              isAvailable,
+              execute: (interaction) =>
+                handleXpInteraction(
+                  interaction,
+                  store,
+                  tracker,
+                  () => stopping || switching,
+                  economy,
+                  () => ({
+                    clientReady: client.isReady(),
+                    gatewayPingMs: client.ws?.ping,
+                    switching,
+                  }),
+                ),
+            })
+          : undefined,
         guildControl,
         hosting,
         onDatabaseRestore: (id) => {

@@ -5,7 +5,13 @@ import { randomUUID } from 'node:crypto';
 import sinon from 'sinon';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
-import { XpLogs } from '../src/xp-logs.js';
+import {
+  XpLogs,
+  withXpLogSource,
+  setXpLogSourceVisibility,
+  captureXpLogMessage,
+} from '../src/xp-logs.js';
+import { handleXpInteraction } from '../src/xp-bot.js';
 import {
   XP_OWNER_ID,
   defaultXpSettings,
@@ -13,6 +19,7 @@ import {
 } from '../src/xp-settings.js';
 import { migrateXpDatabase } from '../src/xp-migrations.js';
 import { XpError } from '../src/xp-errors.js';
+import { EmbedBuilder, escapeMarkdown, MessageFlagsBitField } from 'discord.js';
 
 const guildId = '111111111111111111';
 const alice = '222222222222222222';
@@ -141,9 +148,10 @@ describe('Durable configured Discord logs', () => {
     await economy.execute('gift.send', alice, input);
     expect(records()).to.have.length(1);
     const gift = JSON.parse(records()[0].payload_json);
-    expect(
-      gift.embeds[0].fields.map((field) => field.value),
-    ).to.include.members(['100 xp', '15 xp', '85 xp']);
+    expect(gift.embeds[0].fields).to.equal(undefined);
+    for (const amount of ['100 xp', '15 xp', '85 xp'])
+      expect(gift.embeds[0].description).to.include(amount);
+    expect(gift.embeds[0].description.split('\n')).to.have.length(3);
     await economy.execute('xp.adjust', XP_OWNER_ID, {
       userId: alice,
       amount: 200,
@@ -175,10 +183,8 @@ describe('Durable configured Discord logs', () => {
       'xp',
     ]);
     expect(
-      JSON.parse(records()[2].payload_json).embeds[0].fields.some(
-        (field) => field.name === '대상 회원 수' && field.value === '2',
-      ),
-    ).to.equal(true);
+      JSON.parse(records()[2].payload_json).embeds[0].description,
+    ).to.include('**대상 회원 수:** 2');
     for (const row of records())
       expect(JSON.parse(row.payload_json).allowed_mentions).to.deep.equal({
         parse: [],
@@ -226,7 +232,7 @@ describe('Durable configured Discord logs', () => {
     await economy.execute('purchase', alice, input);
     expect(records()).to.have.length(1);
     expect(JSON.parse(records()[0].payload_json).embeds[0].title).to.equal(
-      '역할 구매 완료',
+      '🛍️ 역할 구매 완료',
     );
     const order = store.database
       .prepare('SELECT * FROM xp_orders WHERE id=?')
@@ -241,7 +247,7 @@ describe('Durable configured Discord logs', () => {
     );
     expect(records()).to.have.length(2);
     expect(JSON.parse(records()[1].payload_json).embeds[0].title).to.equal(
-      '역할 구매 경험치 반환',
+      '↩️ 역할 구매 경험치 반환',
     );
   });
 
@@ -286,7 +292,7 @@ describe('Durable configured Discord logs', () => {
     expect(economy.order(result.order.id).state).to.equal('refunded');
     expect(records()).to.have.length(1);
     expect(JSON.parse(records()[0].payload_json).embeds[0].title).to.equal(
-      '역할 구매 경험치 반환',
+      '↩️ 역할 구매 경험치 반환',
     );
   });
 
@@ -301,11 +307,24 @@ describe('Durable configured Discord logs', () => {
       key: 'raffle',
     });
     expect(records()).to.have.length(0);
-    await economy.raffles.finish(row.id);
+    await withXpLogSource({ guildId, channelId }, async () => {
+      setXpLogSourceVisibility(true);
+      await economy.raffles.finish(row.id);
+      captureXpLogMessage({
+        id: '999999999999999999',
+        guildId,
+        channelId,
+        flags: 64,
+      });
+    });
     await economy.raffles.finish(row.id);
     expect(records()).to.have.length(1);
     const result = JSON.parse(records()[0].payload_json);
-    expect(result.embeds[0].title).to.equal('경험치 추첨 결과');
+    expect(result.embeds[0].title).to.equal('🎉 경험치 추첨 결과');
+    expect(result.embeds[0].description).to.include(
+      `https://discord.com/channels/${guildId}/${channelId}/777777777777777777`,
+    );
+    expect(result.embeds[0].description).not.to.include('/999999999999999999)');
     const second = await economy.execute('raffle.start', alice, {
       amount: 100,
       minutes: 5,
@@ -318,8 +337,428 @@ describe('Durable configured Discord logs', () => {
     await economy.raffles.finish(second.id);
     expect(records()).to.have.length(2);
     expect(JSON.parse(records()[1].payload_json).embeds[0].title).to.equal(
-      '경험치 추첨 취소',
+      '🚫 경험치 추첨 취소',
     );
+    expect(
+      JSON.parse(records()[1].payload_json).embeds[0].description,
+    ).to.include('/777777777777777777)');
+  });
+
+  it('uses four distinct kind colors and six event icons while compacting five details into three rows', async () => {
+    await configure({
+      purchase: channelId,
+      raffle: channelId,
+      gift: channelId,
+      xp: channelId,
+    });
+    const cases = [
+      ['purchase', 'purchase', '🛍️ 역할 구매 완료', 0x24805a],
+      ['purchase', 'refund', '↩️ 역할 구매 경험치 반환', 0x24805a],
+      ['raffle', 'raffle', '🎉 경험치 추첨 결과', 0x9b59b6],
+      ['raffle', 'cancelled', '🚫 경험치 추첨 취소', 0x9b59b6],
+      ['gift', 'gift', '🎁 경험치 선물', 0x3498db],
+      ['xp', 'xp', '🛠️ 관리자 경험치 조정', 0xf1c40f],
+    ];
+    for (const [kind, event, title, color] of cases) {
+      economy.logs.enqueue(kind, `style:${event}`, event, {
+        actorId: alice,
+        userId: bob,
+        amountXp: 100,
+        feeXp: 15,
+        receivedXp: 85,
+        privateValue: 'must-not-appear',
+      });
+      const payload = JSON.parse(records().at(-1).payload_json);
+      const embed = payload.embeds[0];
+      expect(embed.title).to.equal(title);
+      expect(embed.color).to.equal(color);
+      expect(embed.fields).to.equal(undefined);
+      expect(embed.description.split('\n')).to.have.length(3);
+      for (const detail of [
+        `**실행자:** <@${alice}>`,
+        `**대상 회원:** <@${bob}>`,
+        '**경험치:** 100 xp',
+        '**차감분:** 15 xp',
+        '**전달된 경험치:** 85 xp',
+      ])
+        expect(embed.description).to.include(detail);
+      expect(embed.description).not.to.include('must-not-appear');
+      expect(embed.timestamp).to.equal(new Date(now).toISOString());
+      expect(payload.allowed_mentions).to.deep.equal({
+        parse: [],
+        replied_user: false,
+      });
+      expect(() => new EmbedBuilder(embed).toJSON()).not.to.throw();
+    }
+    expect(
+      new Set(
+        records().map((row) => JSON.parse(row.payload_json).embeds[0].color),
+      ).size,
+    ).to.equal(4);
+  });
+
+  it('preserves escaped multiline reasons and surrogate-safe field limits', async () => {
+    await configure({ xp: channelId });
+    const reason = `**시험** @everyone\n${'😀'.repeat(700)}`;
+    economy.logs.enqueue('xp', 'multiline', 'xp', { actorId: alice, reason });
+    const payload = JSON.parse(records()[0].payload_json);
+    const expected = escapeMarkdown(reason)
+      .slice(0, 1024)
+      .replace(/[\uD800-\uDBFF]$/, '');
+    expect(payload.embeds[0].description).to.include(`**사유:** ${expected}`);
+    expect(payload.embeds[0].description).to.include(`**실행자:** <@${alice}>`);
+    expect(() => new EmbedBuilder(payload.embeds[0]).toJSON()).not.to.throw();
+  });
+
+  it('keeps the existing fields when compact details exceed the description limit', async () => {
+    await configure({ purchase: channelId });
+    economy.logs.enqueue('purchase', 'long-details', 'refund', {
+      title: 'x'.repeat(1200),
+      reason: 'y'.repeat(1200),
+      orderId: 'z'.repeat(1200),
+      raffleId: 'q'.repeat(1200),
+    });
+    const embed = JSON.parse(records()[0].payload_json).embeds[0];
+    expect(embed.description).to.equal(undefined);
+    expect(embed.fields).to.have.length(4);
+    expect(embed.fields.every((field) => field.value.length === 1024)).to.equal(
+      true,
+    );
+    expect(() => new EmbedBuilder(embed).toJSON()).not.to.throw();
+  });
+
+  it('waits for the existing public response, adds its link and preserves gift idempotency', async () => {
+    await configure({ gift: channelId });
+    const id = '888888888888888888';
+    const responseId = '999999999999999999';
+    const interaction = { id, guildId, channelId };
+    const input = { userId: bob, amount: 100, key: id };
+    await withXpLogSource(interaction, async () => {
+      setXpLogSourceVisibility(false);
+      await economy.execute('gift.send', alice, input);
+      await economy.execute('gift.send', alice, input);
+      await economy.logs.tick();
+      expect(deliveries).to.have.length(0);
+      expect(records()).to.have.length(1);
+      captureXpLogMessage({ id: responseId, guildId, channelId, flags: 0 });
+    });
+    const body = JSON.parse(records()[0].payload_json);
+    expect(body.embeds[0].description).to.include(
+      `**원본 메시지:** [메시지로 이동](https://discord.com/channels/${guildId}/${channelId}/${responseId})`,
+    );
+    for (const amount of ['100 xp', '15 xp', '85 xp'])
+      expect(body.embeds[0].description).to.include(amount);
+    expect(body.embeds[0].description.split('\n')).to.have.length(4);
+    await economy.logs.tick();
+    expect(deliveries).to.have.length(1);
+    expect(deliveries[0].body).to.deep.equal(body);
+    expect(deliveries[0].body.allowed_mentions.parse).to.deep.equal([]);
+    expect(() => new EmbedBuilder(body.embeds[0]).toJSON()).not.to.throw();
+  });
+
+  it('captures the actual final public gift response through the Discord handler', async () => {
+    await configure({ gift: channelId });
+    const responseId = '999999999999999999';
+    const interaction = {
+      id: '888888888888888888',
+      guildId,
+      channelId,
+      user: { id: alice },
+      commandName: '경험치선물',
+      deferred: true,
+      ephemeral: false,
+      isChatInputCommand: () => true,
+      options: { getUser: () => ({ id: bob }), get: () => ({ value: '100' }) },
+      editReply: async () => ({ id: responseId, guildId, channelId, flags: 0 }),
+    };
+    await handleXpInteraction(
+      interaction,
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    expect(records()).to.have.length(1);
+    expect(
+      JSON.parse(records()[0].payload_json).embeds[0].description,
+    ).to.include(`/${responseId})`);
+    await economy.logs.tick();
+    expect(deliveries).to.have.length(1);
+  });
+
+  it('never links ephemeral replies even when a message ID is returned', async () => {
+    await configure({ gift: channelId, purchase: channelId });
+    for (const [index, [privateReply, flags]] of [
+      [true, 0],
+      [false, 64],
+      [false, new MessageFlagsBitField(64)],
+    ].entries()) {
+      await withXpLogSource({ guildId, channelId }, async () => {
+        setXpLogSourceVisibility(privateReply);
+        economy.logs.enqueue('purchase', `private:${index}`, 'purchase', {
+          userId: alice,
+          amountXp: 100,
+        });
+        captureXpLogMessage({
+          id: '999999999999999999',
+          guildId,
+          channelId,
+          flags,
+        });
+      });
+    }
+    const interaction = {
+      id: '888888888888888888',
+      guildId,
+      channelId,
+      user: { id: alice },
+      commandName: '경험치선물',
+      deferred: true,
+      ephemeral: true,
+      isChatInputCommand: () => true,
+      options: { getUser: () => ({ id: bob }), get: () => ({ value: '100' }) },
+      editReply: async () => ({
+        id: '999999999999999999',
+        guildId,
+        channelId,
+        flags: 64,
+      }),
+    };
+    await handleXpInteraction(
+      interaction,
+      store,
+      { guildId, active: true },
+      () => false,
+      economy,
+    );
+    for (const row of records()) {
+      expect(row.next_attempt_at).to.be.at.most(now);
+      expect(row.payload_json).not.to.include('discord.com/channels');
+      expect(row.payload_json).not.to.include('999999999999999999');
+    }
+  });
+
+  it('falls back to the message ID without inventing an unavailable channel link', async () => {
+    await configure({ gift: channelId });
+    await withXpLogSource({ guildId }, async () => {
+      setXpLogSourceVisibility(false);
+      economy.logs.enqueue('gift', 'id-only', 'gift', { actorId: alice });
+      captureXpLogMessage({ id: '999999999999999999' });
+    });
+    expect(
+      JSON.parse(records()[0].payload_json).embeds[0].description,
+    ).to.include('**메시지 번호:** `999999999999999999`');
+    expect(records()[0].payload_json).not.to.include('discord.com/channels');
+  });
+
+  it('keeps concurrent response links isolated and leaves non-Discord actions without a source', async () => {
+    await configure({ gift: channelId });
+    await Promise.all(
+      ['888888888888888888', '999999999999999999'].map(async (id) => {
+        await withXpLogSource({ guildId, channelId }, async () => {
+          setXpLogSourceVisibility(false);
+          economy.logs.enqueue('gift', `concurrent:${id}`, 'gift', {
+            actorId: alice,
+          });
+          await Promise.resolve();
+          captureXpLogMessage({ id, guildId, channelId, flags: 0 });
+        });
+
+        it('does not attach a rolled-back request to a reused log row ID', async () => {
+          await configure({ gift: channelId });
+          let release;
+          const gate = new Promise((resolve) => {
+            release = resolve;
+          });
+          const first = withXpLogSource({ guildId, channelId }, async () => {
+            setXpLogSourceVisibility(false);
+            expect(() =>
+              store.transaction(() => {
+                economy.logs.enqueue('gift', 'reused', 'gift', {
+                  actorId: alice,
+                });
+                throw new Error('rollback');
+              }),
+            ).to.throw('rollback');
+            await gate;
+            captureXpLogMessage({
+              id: '888888888888888888',
+              guildId,
+              channelId,
+              flags: 0,
+            });
+          });
+          await withXpLogSource({ guildId, channelId }, async () => {
+            setXpLogSourceVisibility(false);
+            economy.logs.enqueue('gift', 'reused', 'gift', { actorId: alice });
+            captureXpLogMessage({
+              id: '999999999999999999',
+              guildId,
+              channelId,
+              flags: 0,
+            });
+          });
+          release();
+          await first;
+          expect(records()).to.have.length(1);
+          expect(records()[0].payload_json).to.include('/999999999999999999)');
+          expect(records()[0].payload_json).not.to.include(
+            '888888888888888888',
+          );
+        });
+
+        it('bounds the source wait to 30 seconds and never exposes internal metadata or rewrites delivered logs', async () => {
+          await configure({ gift: channelId });
+          let release;
+          const gate = new Promise((resolve) => {
+            release = resolve;
+          });
+          const pending = withXpLogSource({ guildId, channelId }, async () => {
+            setXpLogSourceVisibility(false);
+            economy.logs.enqueue('gift', 'bounded-source', 'gift', {
+              actorId: alice,
+            });
+            await gate;
+            captureXpLogMessage({
+              id: '999999999999999999',
+              guildId,
+              channelId,
+              flags: 0,
+            });
+          });
+          const restarted = new XpLogs(store, {
+            guildId,
+            discord,
+            clock: () => now,
+          });
+          now += 29999;
+          await restarted.tick();
+          expect(deliveries).to.have.length(0);
+          now += 1;
+          await restarted.tick();
+          expect(deliveries).to.have.length(1);
+          expect(deliveries[0].body).not.to.have.property('_source');
+          release();
+          await pending;
+          await restarted.tick();
+          expect(deliveries).to.have.length(1);
+          expect(deliveries[0].body.embeds[0].description).not.to.include(
+            '원본 메시지',
+          );
+        });
+      }),
+    );
+    for (const row of records()) {
+      const id = row.event_key.split(':')[1];
+      const description = JSON.parse(row.payload_json).embeds[0].description;
+      expect(description).to.include(`/${id})`);
+      expect(description.match(/discord\.com\/channels/g)).to.have.length(1);
+    }
+    economy.logs.enqueue('gift', 'no-discord', 'gift', { actorId: alice });
+    expect(records().at(-1).payload_json).not.to.include('원본 메시지');
+  });
+
+  it('releases logs after failed or missing replies and diagnoses source-write failures without repeating transactions', async () => {
+    await configure({ gift: channelId });
+    await withXpLogSource({ guildId, channelId }, async () => {
+      setXpLogSourceVisibility(false);
+      economy.logs.enqueue('gift', 'missing-response', 'gift', {
+        actorId: alice,
+      });
+    });
+    await economy.logs.tick();
+    expect(deliveries).to.have.length(1);
+    store.database.exec(
+      "CREATE TRIGGER fail_source BEFORE UPDATE OF payload_json ON xp_log_deliveries BEGIN SELECT RAISE(ABORT, 'source write failed'); END;",
+    );
+    await withXpLogSource({ guildId, channelId }, async () => {
+      setXpLogSourceVisibility(false);
+      await economy.execute('gift.send', alice, {
+        userId: bob,
+        amount: 100,
+        key: 'source-failure',
+      });
+      captureXpLogMessage({
+        id: '999999999999999999',
+        guildId,
+        channelId,
+        flags: 0,
+      });
+    });
+    expect(
+      store.database
+        .prepare(
+          "SELECT COUNT(*) AS n FROM xp_audit WHERE json_extract(details_json,'$.code') = 'LOG_SOURCE_UPDATE_FAILED'",
+        )
+        .get().n,
+    ).to.equal(1);
+    const before = store.profile(guildId, alice).xp;
+    now += 30000;
+    await economy.logs.tick();
+    expect(deliveries).to.have.length(2);
+    expect(store.profile(guildId, alice).xp).to.equal(before);
+    expect(records().at(-1).delivered_at).not.to.equal(null);
+  });
+
+  it('preserves retry backoff and retains the source link after a worker restart', async () => {
+    await configure({ gift: channelId });
+    await withXpLogSource({ guildId, channelId }, async () => {
+      setXpLogSourceVisibility(false);
+      economy.logs.enqueue('gift', 'linked-retry', 'gift', { actorId: alice });
+      captureXpLogMessage({
+        id: '999999999999999999',
+        guildId,
+        channelId,
+        flags: 0,
+      });
+    });
+    discord.logMessage = async () => {
+      throw new XpError('LOG_CHANNEL');
+    };
+    await economy.logs.tick();
+    expect(records()[0].next_attempt_at).to.equal(now + 5000);
+    await economy.close();
+    store.close();
+    store = new XpStore(filename);
+    discord.logMessage = async (id, body) => {
+      deliveries.push({ id, body });
+      return { id: '666666666666666666' };
+    };
+    economy = new XpEconomy(store, { guildId, discord, clock: () => now });
+    await economy.logs.tick();
+    expect(deliveries).to.have.length(0);
+    now += 5000;
+    await economy.logs.tick();
+    expect(deliveries).to.have.length(1);
+    expect(deliveries[0].body.embeds[0].description).to.include(
+      '/999999999999999999)',
+    );
+  });
+
+  it('keeps Discord limits when the existing description is full', async () => {
+    await configure({ gift: channelId });
+    await withXpLogSource({ guildId, channelId }, async () => {
+      setXpLogSourceVisibility(false);
+      economy.logs.enqueue('gift', 'full-description', 'gift', {
+        actorId: alice,
+      });
+      const row = records()[0];
+      const body = JSON.parse(row.payload_json);
+      body.embeds[0].description = 'x'.repeat(4096);
+      store.database
+        .prepare('UPDATE xp_log_deliveries SET payload_json = ? WHERE id = ?')
+        .run(JSON.stringify(body), row.id);
+      captureXpLogMessage({
+        id: '999999999999999999',
+        guildId,
+        channelId,
+        flags: 0,
+      });
+    });
+    const embed = JSON.parse(records()[0].payload_json).embeds[0];
+    expect(embed.description).to.have.length(4096);
+    expect(embed.fields[0].value).to.include('/999999999999999999)');
+    expect(() => new EmbedBuilder(embed).toJSON()).not.to.throw();
   });
 
   it('persists failed deliveries across restarts, retains original channel, retries without repeating XP, and supports disabled nickname workers', async () => {
@@ -431,7 +870,7 @@ describe('Durable configured Discord logs', () => {
     migrateXpDatabase(store.database);
     expect(
       store.database.prepare('PRAGMA user_version').get().user_version,
-    ).to.equal(12);
+    ).to.equal(13);
     expect(snapshot()).to.deep.equal(before);
     expect(records()).to.have.length(0);
   });

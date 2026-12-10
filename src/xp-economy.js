@@ -267,13 +267,22 @@ export class XpEconomy {
         ...(ledger ? { deltaXp: ledger.delta_milli / 1000 } : {}),
       });
     }
-    if (action === 'raffle.finish' || action === 'raffle.cancel')
+    if (action === 'raffle.finish' || action === 'raffle.cancel') {
+      const announcement = this.db
+        .prepare(
+          'SELECT channel_id, message_id FROM xp_timed_raffles WHERE guild_id = ? AND id = ?',
+        )
+        .get(this.guildId, details.id);
       this.logs.enqueue(
         'raffle',
         `raffle:${details.id}:final`,
         action === 'raffle.finish' ? 'raffle' : 'cancelled',
         { actorId, ...details, raffleId: details.id },
+        announcement?.message_id
+          ? { id: announcement.message_id, channelId: announcement.channel_id }
+          : null,
       );
+    }
   }
 
   requestRecord(action, actor, input) {
