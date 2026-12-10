@@ -4,6 +4,8 @@ import { XP_ERRORS_KO } from './xp-error-locale-ko.js';
 const memberName = (member) =>
   escapeMarkdown(member.displayName ?? XP_KO.departedMember);
 
+const gameRecordsRateHelp = '이익률 = 순이익 ÷ 사용한 총 자금 × 100';
+
 const wholeXpNumber = (value) => {
   if (!Number.isSafeInteger(value) || value < 0)
     throw new TypeError('XP must be a nonnegative safe integer.');
@@ -74,10 +76,33 @@ export const XP_KO = Object.freeze({
   departedMember: '탈퇴한 사용자',
   rankCommand: '랭크',
   rankDescription: '경험치, 레벨, 순위와 누적 활동을 확인합니다.',
+  levelCommand: '레벨',
+  levelDescription: '목표 레벨까지 필요한 경험치와 진행도를 확인합니다.',
+  levelTargetOption: '목표',
+  levelTargetDescription:
+    '목표 레벨입니다. 생략하면 대상의 다음 레벨을 확인합니다.',
+  levelMemberDescription:
+    '진행도를 확인할 회원입니다. 생략하면 본인을 조회합니다.',
+  levelCurrentXpLabel: '현재 경험치',
+  levelTargetXpLabel: '목표 경험치',
+  levelRemainingXpLabel: '남은 경험치',
+  levelProgressLabel: '진행률',
+  levelTargetCompleted: '이미 목표 레벨을 달성했습니다.',
+  levelTargetHelp:
+    '게이지는 현재 레벨 시작점부터 목표 레벨까지의 진행도입니다.',
+  levelTargetTitle: (name) => `${escapeMarkdown(name)}님의 레벨 목표`,
+  levelTargetGauge: ({ currentLevel, targetLevel, progress, completed }) => {
+    const filled = completed ? 20 : Math.min(19, Math.floor(progress * 20));
+    return `${currentLevel}레벨 \`${'▰'.repeat(filled)}${'▱'.repeat(20 - filled)}\` ${targetLevel}레벨`;
+  },
+  levelTargetPercent: ({ progress, completed }) =>
+    `${new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 }).format(
+      completed ? 100 : Math.min(99.99, Math.round(progress * 10000) / 100),
+    )}%`,
   leaderboardCommand: '순위',
   leaderboardDescription: '경험치와 출석 상위 열 명의 순위를 확인합니다.',
   statsCommand: '통계',
-  statsDescription: '최근 메시지와 음성 활동 통계를 확인합니다.',
+  statsDescription: '최근 활동과 서버 게임 전적 통계를 확인합니다.',
   attendanceCommand: '출석',
   attendanceDescription: '오늘의 출석 경험치를 받습니다.',
   memberOption: '대상',
@@ -342,7 +367,8 @@ export const XP_KO = Object.freeze({
   gameRecordsWageredLabel: '사용한 총 자금',
   gameRecordsNetLabel: '순이익',
   gameRecordsRateLabel: '이익률',
-  gameRecordsHelp: '이익률 = 순이익 ÷ 사용한 총 자금 × 100 · 전체 기간 기준',
+  gameRecordsHelp: `${gameRecordsRateHelp} · 전체 기간 기준`,
+  statsGameRecordsHelp: `${gameRecordsRateHelp} · 조회 기간·회원 합산 · 대전 횟수는 회원별 참여 기준`,
   gameRecordValue: (record) => {
     if (!Number.isSafeInteger(record.roundCount) || record.roundCount < 0)
       throw new TypeError('Invalid game round count.');

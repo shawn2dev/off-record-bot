@@ -355,6 +355,7 @@ describe('XP commands and configuration', () => {
     try {
       for (const commandName of [
         XP_KO.rankCommand,
+        XP_KO.levelCommand,
         XP_KO.leaderboardCommand,
         XP_KO.statsCommand,
         XP_KO.attendanceCommand,
@@ -459,6 +460,7 @@ describe('XP commands and configuration', () => {
     const commands = xpCommands();
     expect(commands.map((command) => command.name)).to.deep.equal([
       '랭크',
+      '레벨',
       '순위',
       '통계',
       '출석',
@@ -483,6 +485,7 @@ describe('XP commands and configuration', () => {
       for (const option of command.options ?? []) {
         expect([
           '대상',
+          '목표',
           '기간',
           '경험치',
           '사유',
@@ -535,6 +538,7 @@ describe('XP commands and configuration', () => {
       const responses = [];
       for (const commandName of [
         XP_KO.rankCommand,
+        XP_KO.levelCommand,
         XP_KO.leaderboardCommand,
         XP_KO.statsCommand,
         XP_KO.attendanceCommand,
@@ -565,7 +569,9 @@ describe('XP commands and configuration', () => {
         .replaceAll('Tester', '')
         .replace(/<@[^>]+>/g, '');
       expect(text).to.match(/[가-힣]/u);
-      expect(text.replace(/\d+(?:\.\d+)? xp\b/g, '')).not.to.match(/[A-Za-z]/);
+      expect(
+        text.replace(/\d+(?:\.\d+)? xp\b/g, '').replace(/\b(?:PVE|PVP)\b/g, ''),
+      ).not.to.match(/[A-Za-z]/);
       expect(text).to.include('순위 없음');
       expect(text).to.include('아직 기록된 활동이 없습니다.');
       expect(text).to.include('오늘은 이미 출석했습니다.');

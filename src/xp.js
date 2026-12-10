@@ -154,6 +154,19 @@ export function dayKey(timestamp) {
   return new Date(timestamp + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+export function statsPeriod(days, timestamp) {
+  if (!Number.isInteger(days) || days < 1 || days > 30)
+    throw new RangeError('Days must be between 1 and 30.');
+  const firstDay = dayKey(timestamp - (days - 1) * 86400000);
+  const lastDay = dayKey(timestamp);
+  return {
+    firstDay,
+    lastDay,
+    start: Date.parse(`${firstDay}T00:00:00+09:00`),
+    end: Date.parse(`${lastDay}T00:00:00+09:00`) + 86400000,
+  };
+}
+
 export function splitVoiceDays(start, end) {
   const segments = [];
   const dayMs = 86400000;

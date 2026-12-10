@@ -671,6 +671,30 @@ command. When the frontend is published before that backend, affected sections
 show an explicit update-required notice while existing profile/order/summary
 content remains available.
 
+### Server game statistics
+
+Without a `대상` member, `/통계` includes server game records below the compact
+activity summary: all-game totals, followed by PVE (slots/wheel) and PVP
+(odd/even/dice). Each record shows play count, total wagered XP, net profit and
+profit rate. Records use the same selected period as activity: 1-30 Korean
+calendar days including today, defaulting to seven. The first day's midnight is
+inclusive and the following day's midnight is exclusive, using stored game-round
+timestamps. Only recorded settlements count; pending bets and cancelled,
+unplayed matches do not create records.
+
+Server results sum all recorded participants, including departed members, and
+exclude other guilds. PVP counts are participant entries, so a settled two-player
+match counts twice in server totals. Net profit and ROI use the players'
+perspective, not house revenue or expected RTP; fees and historical fractional
+payouts retain their existing precision. Empty periods display zero counts,
+amounts and rates. The footer states the period, aggregation and ROI basis.
+
+Selecting a `대상` preserves activity-only personal statistics. `/도박전적` and
+existing game-record HTTP responses remain lifetime aggregates; dashboard
+administrator permissions are unchanged. These reads do not modify balances or
+history, and no schema migration is required. Re-register guild commands after
+deployment to update the `/통계` help text.
+
 ### Compact Discord summaries
 
 User-facing bot summaries use bold `label: value` entries, grouping short
@@ -993,7 +1017,7 @@ npm run xp:register
 npm run xp:start
 ```
 
-Commands: `/랭크 [대상]`, `/순위`, `/통계 [기간] [대상]`, `/출석`,
+Commands: `/랭크 [대상]`, `/레벨 [목표] [대상]`, `/순위`, `/통계 [기간] [대상]`, `/출석`,
 `/대시보드`, `/상점`, `/내구매`, `/경험치선물`, `/경험치추가`, `/경험치제거`,
 `/경험치추첨`, `/슬롯`, `/돌림판`, `/홀짝`,
 `/주사위`. Administrative commands require their current application
@@ -1005,6 +1029,22 @@ same message rather than creating new responses. Shop failures also stay private
 Clicking a legacy public shop opens a private continuation instead of updating
 the public message; another user's shop is never updated. Other commands retain
 their existing response visibility.
+
+`/레벨` defaults to the invoking member and that member's next level. An optional
+`목표` integer selects a specific level and an optional `대상` selects another
+member; omitting only the goal uses the selected member's next level. The public
+compact embed shows current and target levels on the left and right of a
+20-segment gauge, current cumulative XP, target cumulative XP, remaining XP and
+progress percentage without pinging the target.
+
+Calculations use the guild's configured level formula and stored milli-XP, not
+the default formula or rounded profile XP. The gauge starts at the current
+level's XP threshold and ends at the target threshold. Already reached goals
+(including level zero) show completion, a full gauge and zero remaining XP.
+Incomplete goals never show a full gauge or round up to 100%. Invalid goals and
+thresholds outside the safe milli-XP balance range return a localized error;
+the query itself does not change balances, attendance, receipts or history.
+Re-register guild commands after deployment to publish `/레벨`.
 
 `/대시보드` is available to ordinary members and displays a native URL button
 opening the dashboard. Shop menus and purchase results also include a native

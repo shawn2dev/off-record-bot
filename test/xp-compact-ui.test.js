@@ -156,8 +156,12 @@ describe('Compact user-facing Discord layouts', () => {
         '활동 회원 수',
       ])
         assert.ok(stats.embeds[0].description.includes(`**${label}:** `));
+      assert.deepEqual(
+        stats.embeds[0].fields.map((field) => field.name),
+        ['전체 게임 전적', 'PVE', 'PVP'],
+      );
       for (const reply of [attendance, profile, stats]) {
-        assert.equal(reply.embeds[0].fields, undefined);
+        if (reply !== stats) assert.equal(reply.embeds[0].fields, undefined);
         assert.deepEqual(reply.allowedMentions.parse, []);
         validEmbed(reply.embeds[0]);
       }

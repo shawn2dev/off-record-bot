@@ -25,7 +25,7 @@ import {
 } from './xp-data-epoch.js';
 import { XpTracker } from './xp-tracker.js';
 import { XP_KO } from './xp-locale-ko.js';
-import { compactXpEmbed } from './xp-embed.js';
+import { compactXpEmbed, gameRecordFields } from './xp-embed.js';
 import { gameAnimationFrames, uploadedSlotAttachment } from './xp-game-ui.js';
 import {
   GAME_ANIMATION_INTERVAL_MS,
@@ -158,6 +158,21 @@ export function xpCommands() {
       .setName(XP_KO.memberOption)
       .setDescription(XP_KO.profileMemberDescription),
   );
+  const level = new SlashCommandBuilder()
+    .setName(XP_KO.levelCommand)
+    .setDescription(XP_KO.levelDescription);
+  level.addIntegerOption((option) =>
+    option
+      .setName(XP_KO.levelTargetOption)
+      .setDescription(XP_KO.levelTargetDescription)
+      .setMinValue(0)
+      .setMaxValue(Number.MAX_SAFE_INTEGER),
+  );
+  level.addUserOption((option) =>
+    option
+      .setName(XP_KO.memberOption)
+      .setDescription(XP_KO.levelMemberDescription),
+  );
   const leaderboard = new SlashCommandBuilder()
     .setName(XP_KO.leaderboardCommand)
     .setDescription(XP_KO.leaderboardDescription);
@@ -180,7 +195,7 @@ export function xpCommands() {
     .setName(XP_KO.attendanceCommand)
     .setDescription(XP_KO.attendanceDescription);
   return [
-    ...[rank, leaderboard, stats, attendance].map((command) =>
+    ...[rank, level, leaderboard, stats, attendance].map((command) =>
       command.toJSON(),
     ),
     ...economyCommands(),
@@ -240,6 +255,41 @@ export function xpReply(store, interaction, timestamp) {
         inline: true,
       },
     );
+  } else if (interaction.commandName === XP_KO.levelCommand) {
+    const user =
+      interaction.options.getUser(XP_KO.memberOption) ?? interaction.user;
+    const target = store.levelTarget(
+      guildId,
+      user.id,
+      interaction.options.getInteger(XP_KO.levelTargetOption),
+    );
+    embed
+      .setTitle(XP_KO.levelTargetTitle(userName(user)))
+      .setDescription(
+        [
+          XP_KO.levelTargetGauge(target),
+          ...(target.completed ? [XP_KO.levelTargetCompleted] : []),
+        ].join('\n'),
+      )
+      .addFields(
+        {
+          name: XP_KO.levelCurrentXpLabel,
+          value: XP_KO.pvpXpValue(target.currentXp),
+        },
+        {
+          name: XP_KO.levelTargetXpLabel,
+          value: XP_KO.pvpXpValue(target.targetXp),
+        },
+        {
+          name: XP_KO.levelRemainingXpLabel,
+          value: XP_KO.pvpXpValue(target.remainingXp),
+        },
+        {
+          name: XP_KO.levelProgressLabel,
+          value: XP_KO.levelTargetPercent(target),
+        },
+      )
+      .setFooter({ text: XP_KO.levelTargetHelp });
   } else if (interaction.commandName === XP_KO.leaderboardCommand) {
     return xpRankingReply(store, guildId, interaction.user.id, 'xp', timestamp);
   } else if (interaction.commandName === XP_KO.statsCommand) {
@@ -272,6 +322,19 @@ export function xpReply(store, interaction, timestamp) {
           inline: true,
         },
       );
+    if (!user) {
+      const records = store.gameRecords(guildId, null, { days, timestamp });
+      return {
+        embeds: [
+          {
+            ...compactXpEmbed(embed.toJSON()),
+            fields: gameRecordFields(records),
+            footer: { text: XP_KO.statsGameRecordsHelp },
+          },
+        ],
+        allowedMentions: { parse: [] },
+      };
+    }
   } else if (interaction.commandName === XP_KO.attendanceCommand) {
     const result = store.checkIn(guildId, interaction.user.id, timestamp);
     embed.setTitle(XP_KO.attendanceTitle).addFields(

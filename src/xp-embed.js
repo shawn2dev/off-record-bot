@@ -1,5 +1,30 @@
 import { XP_KO } from './xp-locale-ko.js';
 
+export function gameRecordFields(records) {
+  return [
+    {
+      name: XP_KO.gameRecordsTotalLabel,
+      value: `${XP_KO.gameRecordValue(records.total)}\n\n${XP_KO.gameRecordsDivider}`,
+      inline: false,
+    },
+    ...[
+      { name: XP_KO.gameRecordsPveLabel, games: ['slots', 'wheel'] },
+      { name: XP_KO.gameRecordsPvpLabel, games: ['oddEven', 'dice'] },
+    ].map(({ name, games }, index) => ({
+      name,
+      value:
+        games
+          .map((game) => {
+            const record = records.games.find((item) => item.game === game);
+            return `**${XP_KO.games[game].command}**\n${XP_KO.gameRecordValue(record)}`;
+          })
+          .join('\n\n') +
+        (index === 0 ? `\n\n${XP_KO.gameRecordsDivider}` : ''),
+      inline: false,
+    })),
+  ];
+}
+
 export function compactXpEmbed(embed, { columns = 2, separator = '\n' } = {}) {
   if (!embed.fields?.length) return embed;
   const { fields, ...result } = embed;

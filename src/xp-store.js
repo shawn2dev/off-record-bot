@@ -26,7 +26,9 @@ import {
   advanceVoice,
   dayKey,
   levelProgress,
+  xpForLevel,
   splitVoiceDays,
+  statsPeriod,
   XP_SETTINGS,
 } from './xp.js';
 import { cancelMemberPvp } from './xp-pvp.js';
@@ -181,17 +183,28 @@ export class XpStore {
     };
   }
 
-  gameRecords(guildId, userId = null) {
+  gameRecords(guildId, userId = null, period = null) {
+    const conditions = ['guild_id = ?'];
+    const values = [guildId];
+    if (userId !== null) {
+      conditions.push('user_id = ?');
+      values.push(userId);
+    }
+    if (period !== null) {
+      const { start, end } = statsPeriod(period.days, period.timestamp);
+      conditions.push('created_at >= ? AND created_at < ?');
+      values.push(start, end);
+    }
     const rows = this.database
       .prepare(
         `
       SELECT game, COUNT(*) AS roundCount, SUM(amount_xp) AS wageredXp,
         SUM(payout_milli) AS payoutMilli
-      FROM xp_game_rounds WHERE guild_id = ? ${userId === null ? '' : 'AND user_id = ?'}
+      FROM xp_game_rounds WHERE ${conditions.join(' AND ')}
       GROUP BY game
     `,
       )
-      .all(...(userId === null ? [guildId] : [guildId, userId]));
+      .all(...values);
     const metrics = ({ roundCount, wageredXp, payoutMilli }) => {
       const wageredMilli = wageredXp * 1000;
       const netMilli = payoutMilli - wageredMilli;
@@ -1386,6 +1399,38 @@ export class XpStore {
     );
   }
 
+  levelTarget(guildId, userId, targetLevel = null) {
+    const xpMilli = this.member(guildId, userId)?.xp_milli ?? 0;
+    const formula = this.settings(guildId, 'activity').value.levelFormula;
+    const current = levelProgress(xpMilli, formula);
+    const goal = targetLevel ?? current.level + 1;
+    if (!Number.isSafeInteger(goal) || goal < 0)
+      throw new XpError('INVALID_LEVEL_TARGET');
+    let targetXp;
+    try {
+      targetXp = xpForLevel(goal, formula);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      throw new XpError('INVALID_LEVEL_TARGET', { cause: error });
+    }
+    const targetMilli = targetXp * 1000;
+    if (!Number.isSafeInteger(targetMilli))
+      throw new XpError('INVALID_LEVEL_TARGET');
+    const startMilli = xpForLevel(current.level, formula) * 1000;
+    const completed = current.level >= goal;
+    return {
+      currentLevel: current.level,
+      currentXp: xpMilli / 1000,
+      targetLevel: goal,
+      targetXp,
+      remainingXp: Math.max(0, targetMilli - xpMilli) / 1000,
+      progress: completed
+        ? 1
+        : (xpMilli - startMilli) / (targetMilli - startMilli),
+      completed,
+    };
+  }
+
   profile(guildId, userId) {
     const member = this.database
       .prepare('SELECT * FROM xp_members WHERE guild_id = ? AND user_id = ?')
@@ -1425,10 +1470,7 @@ export class XpStore {
   }
 
   stats(guildId, userId, days, timestamp) {
-    if (!Number.isInteger(days) || days < 1 || days > 30)
-      throw new RangeError('Days must be between 1 and 30.');
-    const firstDay = dayKey(timestamp - (days - 1) * 86400000);
-    const lastDay = dayKey(timestamp);
+    const { firstDay, lastDay } = statsPeriod(days, timestamp);
     const values = [guildId, firstDay, lastDay];
     if (userId) values.push(userId);
     return this.database

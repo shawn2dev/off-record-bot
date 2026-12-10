@@ -10,7 +10,7 @@ import {
 } from 'discord.js';
 import { randomBytes } from 'node:crypto';
 import { XP_KO } from './xp-locale-ko.js';
-import { compactXpEmbed } from './xp-embed.js';
+import { compactXpEmbed, gameRecordFields } from './xp-embed.js';
 import { XpError } from './xp-errors.js';
 import { levelProgress } from './xp.js';
 import { XP_GAMES, XP_PVP_GAMES } from './xp-games.js';
@@ -427,28 +427,7 @@ export async function economyReply(
       .setTitle(XP_KO.gameRecordsCommand)
       .setDescription(`<@${target.id}>`)
       .setColor(0x24805a)
-      .addFields(
-        {
-          name: XP_KO.gameRecordsTotalLabel,
-          value: `${XP_KO.gameRecordValue(records.total)}\n\n${XP_KO.gameRecordsDivider}`,
-          inline: false,
-        },
-        ...[
-          { name: XP_KO.gameRecordsPveLabel, games: ['slots', 'wheel'] },
-          { name: XP_KO.gameRecordsPvpLabel, games: ['oddEven', 'dice'] },
-        ].map(({ name, games }, index) => ({
-          name,
-          value:
-            games
-              .map((game) => {
-                const record = records.games.find((item) => item.game === game);
-                return `**${XP_KO.games[game].command}**\n${XP_KO.gameRecordValue(record)}`;
-              })
-              .join('\n\n') +
-            (index === 0 ? `\n\n${XP_KO.gameRecordsDivider}` : ''),
-          inline: false,
-        })),
-      )
+      .addFields(gameRecordFields(records))
       .setFooter({ text: XP_KO.gameRecordsHelp });
     return payload('', [], [embed.toJSON()]);
   }

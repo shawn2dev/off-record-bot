@@ -1,16 +1,18 @@
 import { expect } from 'chai';
 import { afterEach, beforeEach, describe, it } from 'mocha';
+import { EmbedBuilder } from 'discord.js';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
 import { XP_GAMES } from '../src/xp-games.js';
 import { XP_KO } from '../src/xp-locale-ko.js';
+import { statsPeriod } from '../src/xp.js';
 import {
   economyCommands,
   economyReply,
   isEconomyCommand,
 } from '../src/xp-economy-ui.js';
-import { handleXpInteraction, xpCommands } from '../src/xp-bot.js';
+import { handleXpInteraction, xpCommands, xpReply } from '../src/xp-bot.js';
 
 const guildId = '111111111111111111';
 const userId = '222222222222222222';
@@ -55,16 +57,17 @@ describe('Lifetime game records', () => {
     user = userId,
     guild = guildId,
     generation = 1,
+    timestamp = 0,
   ) {
     store.database
       .prepare(
         `
       INSERT INTO xp_game_rounds (guild_id,user_id,game,amount_xp,payout_milli,outcome,
         settings_version,snapshot_json,generation,created_at)
-      VALUES (?,?,?,?,?,'legacy',0,'{"mode":"basic"}',?,0)
+      VALUES (?,?,?,?,?,'legacy',0,'{"mode":"basic"}',?,?)
     `,
       )
-      .run(guild, user, game, amountXp, payoutMilli, generation);
+      .run(guild, user, game, amountXp, payoutMilli, generation, timestamp);
   }
   function history() {
     round('slots', 1000, 500000);
@@ -86,6 +89,354 @@ describe('Lifetime game records', () => {
     expect(XP_KO.gameRecordValue(records.total)).to.equal(
       '**총 플레이 횟수:** 0회 · **사용한 총 자금:** 0 xp\n**순이익:** 0 xp · **이익률:** 0%',
     );
+  });
+
+  for (const [days, firstDay] of [
+    [1, '2026-12-09'],
+    [7, '2026-12-03'],
+    [30, '2026-11-10'],
+  ])
+    it(`filters ${days}-day server game statistics at exact Korean midnight boundaries`, () => {
+      const timestamp = Date.parse('2026-12-09T23:59:59.999+09:00');
+      const start = Date.parse(`${firstDay}T00:00:00+09:00`);
+      const end = Date.parse('2026-12-10T00:00:00+09:00');
+      expect(statsPeriod(days, timestamp)).to.deep.equal({
+        firstDay,
+        lastDay: '2026-12-09',
+        start,
+        end,
+      });
+      round('slots', 100, 500000, userId, guildId, 1, start - 1);
+      round('slots', 100, 200000, userId, guildId, 1, start);
+      round('wheel', 100, 0, userId, guildId, 1, end - 1);
+      round('dice', 100, 100000000, userId, guildId, 1, end);
+      const records = store.gameRecords(guildId, null, { days, timestamp });
+      expect(records.total).to.deep.equal({
+        roundCount: 2,
+        wageredXp: 200,
+        payoutXp: 200,
+        netXp: 0,
+        profitRate: 0,
+      });
+      expect(
+        records.games.find((record) => record.game === 'slots'),
+      ).to.include({
+        roundCount: 1,
+        netXp: 100,
+        profitRate: 100,
+      });
+      expect(
+        records.games.find((record) => record.game === 'dice'),
+      ).to.deep.equal({
+        game: 'dice',
+        ...zero,
+      });
+      expect(store.gameRecords(guildId).total.roundCount).to.equal(4);
+      const reply = xpReply(
+        store,
+        {
+          guildId,
+          commandName: XP_KO.statsCommand,
+          user: { id: userId },
+          options: { getInteger: () => days, getUser: () => null },
+        },
+        timestamp,
+      );
+      expect(reply.embeds[0].fields[0].value).to.equal(
+        `${XP_KO.gameRecordValue(records.total)}\n\n${XP_KO.gameRecordsDivider}`,
+      );
+      expect(reply.embeds[0].title).to.equal(
+        XP_KO.statsTitle(XP_KO.serverName, days),
+      );
+    });
+
+  it('keeps Korean day ranges correct across midnight, year changes and leap days', () => {
+    for (const [now, firstDay, lastDay, nextDay] of [
+      ['2026-12-09T14:59:59.999Z', '2026-12-09', '2026-12-09', '2026-12-10'],
+      ['2026-12-09T15:00:00Z', '2026-12-10', '2026-12-10', '2026-12-11'],
+      ['2026-12-31T15:00:00Z', '2027-01-01', '2027-01-01', '2027-01-02'],
+      ['2028-02-29T15:00:00Z', '2028-03-01', '2028-03-01', '2028-03-02'],
+    ]) {
+      expect(statsPeriod(1, Date.parse(now))).to.deep.equal({
+        firstDay,
+        lastDay,
+        start: Date.parse(`${firstDay}T00:00:00+09:00`),
+        end: Date.parse(`${nextDay}T00:00:00+09:00`),
+      });
+    }
+    expect(
+      statsPeriod(7, Date.parse('2028-03-01T00:00:00+09:00')).firstDay,
+    ).to.equal('2028-02-24');
+  });
+
+  it('rejects invalid game-statistics periods instead of returning lifetime totals', () => {
+    for (const days of [0, -1, 31, 1.5, '7', NaN, undefined]) {
+      expect(() =>
+        store.gameRecords(guildId, null, { days, timestamp: 0 }),
+      ).to.throw(RangeError, 'Days must be between 1 and 30.');
+    }
+    expect(() =>
+      store.gameRecords(guildId, null, { days: 7, timestamp: NaN }),
+    ).to.throw(RangeError);
+  });
+
+  it('adds period-filtered server totals and all four games to the compact native statistics without writes', () => {
+    const timestamp = Date.parse('2026-12-09T12:00:00+09:00');
+    history();
+    store.database
+      .prepare('UPDATE xp_game_rounds SET created_at = ?')
+      .run(timestamp);
+    round(
+      'slots',
+      100000,
+      900000000,
+      userId,
+      guildId,
+      1,
+      Date.parse('2026-12-02T23:59:59.999+09:00'),
+    );
+    store.leave(guildId, departedId, timestamp);
+    store.message(guildId, userId, 'stats-message', timestamp);
+    const before = store.database
+      .prepare('SELECT total_changes() AS n')
+      .get().n;
+    const reply = xpReply(
+      store,
+      {
+        guildId,
+        commandName: XP_KO.statsCommand,
+        user: { id: userId },
+        options: { getInteger: () => null, getUser: () => null },
+      },
+      timestamp,
+    );
+    const embed = reply.embeds[0];
+    expect(embed.title).to.equal('서버 활동 통계: 최근 7일');
+    expect(embed.description.split('\n')).to.have.length(2);
+    expect(embed.description).to.include('**메시지 수:** 1');
+    expect(embed.fields.map((field) => field.name)).to.deep.equal([
+      '전체 게임 전적',
+      'PVE',
+      'PVP',
+    ]);
+    expect(embed.fields[0].value).to.equal(
+      '**총 플레이 횟수:** 7회 · **사용한 총 자금:** 3301 xp\n**순이익:** +3989.82 xp · **이익률:** +120.87%\n\n' +
+        XP_KO.gameRecordsDivider,
+    );
+    const expected = [
+      {
+        game: 'slots',
+        roundCount: 3,
+        wageredXp: 2100,
+        netXp: 5000,
+        profitRate: (5000 / 2100) * 100,
+      },
+      {
+        game: 'wheel',
+        roundCount: 2,
+        wageredXp: 1100,
+        netXp: -1100,
+        profitRate: -100,
+      },
+      {
+        game: 'oddEven',
+        roundCount: 1,
+        wageredXp: 100,
+        netXp: 88,
+        profitRate: 88,
+      },
+      {
+        game: 'dice',
+        roundCount: 1,
+        wageredXp: 1,
+        netXp: 1.82,
+        profitRate: 182,
+      },
+    ];
+    for (const record of expected) {
+      const group = ['slots', 'wheel'].includes(record.game) ? 1 : 2;
+      expect(embed.fields[group].value).to.include(
+        `**${XP_KO.games[record.game].command}**\n${XP_KO.gameRecordValue(record)}`,
+      );
+    }
+    expect(embed.footer.text).to.equal(XP_KO.statsGameRecordsHelp);
+    expect(embed.footer.text).to.include('조회 기간·회원 합산');
+    expect(reply.allowedMentions.parse).to.deep.equal([]);
+    expect(store.gameRecords(guildId).total.roundCount).to.equal(8);
+    expect(
+      store.gameRecords(guildId, userId, { days: 7, timestamp }).total,
+    ).to.include({ roundCount: 5, wageredXp: 2201, netXp: 89.82 });
+    expect(
+      store.database.prepare('SELECT total_changes() AS n').get().n,
+    ).to.equal(before);
+    expect(() => new EmbedBuilder(embed).toJSON()).not.to.throw();
+  });
+
+  it('shows zero server game statistics in an empty period even when older history exists', () => {
+    history();
+    const reply = xpReply(
+      store,
+      {
+        guildId,
+        commandName: XP_KO.statsCommand,
+        user: { id: userId },
+        options: { getInteger: () => null, getUser: () => null },
+      },
+      Date.parse('2026-12-09T12:00:00+09:00'),
+    );
+    expect(reply.embeds[0].fields).to.have.length(3);
+    for (const field of reply.embeds[0].fields) {
+      expect(field.value).to.include(XP_KO.gameRecordValue(zero));
+      expect(field.value).not.to.match(/NaN|Infinity/);
+    }
+  });
+
+  it('retains both PVP participants and fee losses without counting non-game income', () => {
+    const timestamp = Date.parse('2026-12-09T12:00:00+09:00');
+    round('dice', 100, 190000, userId, guildId, 1, timestamp);
+    round('dice', 100, 0, otherId, guildId, 1, timestamp);
+    store.attendance(guildId, userId, timestamp);
+    store.message(guildId, userId, 'income-not-game', timestamp);
+    const records = store.gameRecords(guildId, null, { days: 7, timestamp });
+    expect(records.total).to.deep.equal({
+      roundCount: 2,
+      wageredXp: 200,
+      payoutXp: 190,
+      netXp: -10,
+      profitRate: -5,
+    });
+    expect(
+      store.gameRecords(guildId, userId, { days: 7, timestamp }).total,
+    ).to.include({ roundCount: 1, netXp: 90, profitRate: 90 });
+    expect(
+      store.gameRecords(guildId, otherId, { days: 7, timestamp }).total,
+    ).to.include({ roundCount: 1, netXp: -100, profitRate: -100 });
+  });
+
+  it('excludes a reserved solo game until its result is revealed and recorded', async () => {
+    const timestamp = Date.parse('2026-12-09T12:00:00+09:00');
+    economy.clock = () => timestamp;
+    store.database
+      .prepare(
+        'UPDATE xp_members SET xp_milli=10000000 WHERE guild_id=? AND user_id=?',
+      )
+      .run(guildId, userId);
+    const period = { days: 7, timestamp };
+    const input = { game: 'slots', amount: 1000, key: 'stats-deferred' };
+    await economy.execute(
+      'game.play',
+      userId,
+      input,
+      async (preview, signal, reveal) => {
+        expect(preview.amountXp).to.equal(1000);
+        expect(store.gameRecords(guildId, null, period).total).to.deep.equal(
+          zero,
+        );
+        reveal();
+      },
+    );
+    await economy.execute('game.play', userId, input);
+    expect(store.gameRecords(guildId, null, period).total).to.deep.equal({
+      roundCount: 1,
+      wageredXp: 1000,
+      payoutXp: 1600,
+      netXp: 600,
+      profitRate: 60,
+    });
+  });
+
+  it('leaves explicit self and target-member activity statistics unchanged and skips game aggregation', () => {
+    const timestamp = Date.parse('2026-12-09T12:00:00+09:00');
+    const readRecords = store.gameRecords;
+    store.gameRecords = () => {
+      throw new Error('Personal statistics must not aggregate game records.');
+    };
+    try {
+      for (const id of [userId, otherId]) {
+        const reply = xpReply(
+          store,
+          {
+            guildId,
+            commandName: XP_KO.statsCommand,
+            user: { id: userId },
+            options: {
+              getInteger: () => 7,
+              getUser: () => ({ id, username: '회원' }),
+            },
+          },
+          timestamp,
+        );
+        expect(reply.embeds[0].description.split('\n')).to.have.length(2);
+        expect(reply.embeds[0].fields).to.equal(undefined);
+        expect(reply.embeds[0].footer).to.equal(undefined);
+        expect(reply.allowedMentions.parse).to.deep.equal([]);
+      }
+    } finally {
+      store.gameRecords = readRecords;
+    }
+  });
+
+  it('keeps large balances and fractional fees within Discord field and embed limits', () => {
+    const timestamp = Date.parse('2026-12-09T12:00:00+09:00');
+    for (const game of XP_GAMES)
+      round(game, 1000000000, 999999999999, userId, guildId, 1, timestamp);
+    const embed = xpReply(
+      store,
+      {
+        guildId,
+        commandName: XP_KO.statsCommand,
+        user: { id: userId },
+        options: { getInteger: () => 30, getUser: () => null },
+      },
+      timestamp,
+    ).embeds[0];
+    expect(embed.fields[0].value).to.include('**순이익:** -0.004 xp');
+    expect(embed.description.length).to.be.at.most(4096);
+    for (const field of embed.fields)
+      expect(field.value.length).to.be.at.most(1024);
+    const length =
+      embed.title.length +
+      embed.description.length +
+      embed.footer.text.length +
+      embed.fields.reduce(
+        (sum, field) => sum + field.name.length + field.value.length,
+        0,
+      );
+    expect(length).to.be.at.most(6000);
+    expect(() => new EmbedBuilder(embed).toJSON()).not.to.throw();
+  });
+
+  it('dispatches public server game statistics through /통계 without administrator permissions', async () => {
+    const timestamp = Date.now();
+    round('slots', 100, 200000, userId, guildId, 1, timestamp);
+    const responses = [];
+    await handleXpInteraction(
+      {
+        commandName: XP_KO.statsCommand,
+        guildId,
+        user: { id: userId },
+        options: { getInteger: () => null, getUser: () => null },
+        isChatInputCommand: () => true,
+        isButton: () => false,
+        async deferReply(options) {
+          this.deferred = true;
+          expect(options).to.equal(undefined);
+        },
+        async editReply(response) {
+          responses.push(response);
+        },
+      },
+      store,
+      { guildId, active: true, checkpoint() {} },
+      () => false,
+      economy,
+    );
+    expect(responses).to.have.length(1);
+    expect(responses[0].embeds[0].fields[0].value).to.include(
+      '**이익률:** +100%',
+    );
+    expect(responses[0].allowedMentions.parse).to.deep.equal([]);
+    await expectRejected(economy.execute('admin.summary', userId), 'FORBIDDEN');
   });
 
   it('reports active-member XP mean and the actual middle balance(s) for empty, odd, even and fractional distributions', async () => {
@@ -231,7 +582,7 @@ describe('Lifetime game records', () => {
     });
   });
 
-  it('allows selecting current members while restricting server totals to delegated admin.view, without any database mutations', async () => {
+  it('allows selecting current members while restricting dashboard server totals to delegated admin.view, without any database mutations', async () => {
     history();
     await expectRejected(economy.execute('admin.summary', userId), 'FORBIDDEN');
     store.updateSettings(
