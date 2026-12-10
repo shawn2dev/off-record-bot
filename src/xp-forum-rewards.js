@@ -94,13 +94,10 @@ export function validateForumRewardSettings(value, isObject) {
   const tierKeys = ['count', 'roleId', 'xp'];
   const forumKeys = ['addedAt', 'channelId', 'roleMode', 'tiers'];
   const forums = value.forums;
-  const roles = Array.isArray(forums)
-    ? forums.flatMap((forum) =>
-        Array.isArray(forum?.tiers)
-          ? forum.tiers.map((tier) => tier?.roleId).filter(Boolean)
-          : [],
-      )
-    : [];
+  const hasUniqueRoles = (forum) => {
+    const roles = forum.tiers.map((tier) => tier?.roleId).filter(Boolean);
+    return new Set(roles).size === roles.length;
+  };
   return (
     typeof value.enabled === 'boolean' &&
     Array.isArray(value.adminRoleIds) &&
@@ -110,7 +107,6 @@ export function validateForumRewardSettings(value, isObject) {
     Array.isArray(forums) &&
     forums.length <= FORUM_REWARD_LIMITS.forums &&
     new Set(forums.map((forum) => forum?.channelId)).size === forums.length &&
-    new Set(roles).size === roles.length &&
     forums.every(
       (forum) =>
         isObject(forum) &&
@@ -122,6 +118,7 @@ export function validateForumRewardSettings(value, isObject) {
         Array.isArray(forum.tiers) &&
         forum.tiers.length >= 1 &&
         forum.tiers.length <= FORUM_REWARD_LIMITS.tiers &&
+        hasUniqueRoles(forum) &&
         forum.tiers.every(
           (tier, index) =>
             isObject(tier) &&

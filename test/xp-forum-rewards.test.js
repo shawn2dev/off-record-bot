@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, it } from 'mocha';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
-import { forumPostHasImage } from '../src/xp-forum-rewards.js';
+import {
+  forumPostHasImage,
+  validateForumRewardSettings,
+} from '../src/xp-forum-rewards.js';
 
 const guildId = '111111111111111111';
 const userId = '222222222222222222';
@@ -15,6 +18,32 @@ const logChannel = '777777777777777777';
 const DISCORD_EPOCH = 1420070400000n;
 const snowflakeAt = (time, n = 0) =>
   String(((BigInt(time) - DISCORD_EPOCH) << 22n) + BigInt(n));
+
+describe('Forum reward settings validation', () => {
+  it('allows the same reward role across forums but not within one forum', () => {
+    const settings = {
+      enabled: true,
+      adminRoleIds: [],
+      forums: [
+        {
+          channelId: forumId,
+          roleMode: 'keep',
+          tiers: [{ count: 10, xp: 0, roleId: roleA }],
+        },
+        {
+          channelId: '888888888888888888',
+          roleMode: 'highest',
+          tiers: [{ count: 20, xp: 0, roleId: roleA }],
+        },
+      ],
+    };
+    const isObject = (value) =>
+      typeof value === 'object' && value !== null && !Array.isArray(value);
+    assert.equal(validateForumRewardSettings(settings, isObject), true);
+    settings.forums[1].tiers.push({ count: 30, xp: 0, roleId: roleA });
+    assert.equal(validateForumRewardSettings(settings, isObject), false);
+  });
+});
 
 describe('Forum reaction rewards', () => {
   let store, economy, members, posts, users, logs, now, access;
