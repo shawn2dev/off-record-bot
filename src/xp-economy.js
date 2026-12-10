@@ -7,7 +7,7 @@ import {
   sweepLevelRoles,
   runLevelRoleJob,
 } from './xp-level-roles.js';
-import { canManage, validateXpSettings } from './xp-settings.js';
+import { XP_OWNER_ID, canManage, validateXpSettings } from './xp-settings.js';
 import {
   drawGame,
   gameItems,
@@ -1506,7 +1506,7 @@ export class XpEconomy {
           Number(Boolean(nextCursor)),
         );
       return {
-        queued: rows.length,
+        queued: rows.filter((row) => row.user_id !== XP_OWNER_ID).length,
         nextCursor,
         scheduled: Boolean(nextCursor),
       };
@@ -1915,6 +1915,10 @@ export class XpEconomy {
   }
 
   async runNickname(job) {
+    if (job.user_id === XP_OWNER_ID) {
+      this.store.cancelOwnerNicknameJobs(this.guildId);
+      return;
+    }
     let error = null;
     let retryAfterMs = 0;
     try {

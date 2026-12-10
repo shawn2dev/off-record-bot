@@ -884,6 +884,12 @@ over resumed activity.
 Level nickname prefixes are disabled by default and require an explicit opt-in
 in dashboard settings. When enabled, the one-second durable worker updates
 prefixes on both level increases and decreases, including spending.
+The privately configured `XP_OWNER_ID` is always excluded before nickname jobs
+are queued or executed, including manual/full sweeps, role changes and name
+restoration. Legacy owner jobs in pending, processing or review states are
+cancelled without another member lookup, rename attempt or retry. Historical
+diagnostic records remain intact. Owner XP and automatic level-role grants are
+unaffected; manual sync counts exclude the owner.
 The default template is `[lv.{레벨}]`; template and
 excluded roles are configurable. Leading prefixes matching the current template,
 the default level template (case-insensitive), or the last applied prefix are
@@ -971,8 +977,9 @@ the bot member to the server.
 `View Channels` is required for the message channels being tracked. Grant
 `Manage Roles` for shop delivery and `Manage Nicknames` for level prefixes.
 Place the bot above the roles it sells and members it renames. Discord
-prevents renaming the guild owner or members above the bot; these become
-visible review/exclusion cases rather than repeated invisible failures.
+prevents renaming the guild owner or members above the bot. The configured
+owner is excluded automatically; other unmanageable members remain visible
+review/exclusion cases rather than repeated invisible failures.
 Administrator and permission to connect to voice channels are not required.
 
 Set `XP_DISCORD_TOKEN`, `XP_APPLICATION_ID`, `XP_GUILD_ID` and `XP_OWNER_ID` in a

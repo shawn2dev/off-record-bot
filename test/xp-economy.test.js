@@ -3055,6 +3055,134 @@ describe('XP economy transactions and durable recovery', () => {
     expect(members.get(alice).nickname).to.equal('등급0 새이름');
   });
 
+  it('never queues or retries owner nickname changes through XP, sweeps, manual sync or restoration', async () => {
+    members.get(owner).manageable = false;
+    members.get(owner).nickname = 'owner-original';
+    await enableNicknames();
+    await credit(owner, 1000);
+    const sync = await economy.execute('nickname.sync', owner, { after: bob });
+    expect(sync.queued).to.equal(0);
+    for (let index = 0; index < 5; index += 1) await economy.tick();
+    await economy.execute('settings.update', owner, {
+      section: 'nickname',
+      version: 1,
+      patch: { enabled: false },
+    });
+    for (let index = 0; index < 5; index += 1) await economy.tick();
+    expect(
+      store.database
+        .prepare(
+          "SELECT COUNT(*) AS n FROM xp_jobs WHERE user_id=? AND kind='nickname'",
+        )
+        .get(owner).n,
+    ).to.equal(0);
+    expect(nicknameCalls.some(([id]) => id === owner)).to.equal(false);
+    expect(members.get(owner).nickname).to.equal('owner-original');
+    expect(store.profile(guildId, owner).xp).to.equal(1000);
+  });
+
+  it('cancels legacy owner nickname work before fetching a member or touching a nickname', async () => {
+    const member = store.member(guildId, owner);
+    store.database
+      .prepare("DELETE FROM xp_jobs WHERE user_id=? AND kind='nickname'")
+      .run(owner);
+    for (const state of ['pending', 'processing', 'review'])
+      store.database
+        .prepare(
+          `INSERT INTO xp_jobs
+        (guild_id,user_id,kind,generation,reset_version,state,available_at,created_at,attempts,error_code,claim_token,claimed_until)
+        VALUES (?,?,'nickname',?,?,?,0,0,2,'NICKNAME_UNMANAGEABLE','old-claim',?)`,
+        )
+        .run(
+          guildId,
+          owner,
+          member.generation,
+          member.reset_version,
+          state,
+          now + 30000,
+        );
+    const claimed = store.database
+      .prepare("SELECT * FROM xp_jobs WHERE user_id=? AND state='processing'")
+      .get(owner);
+    const trusted = sinon.spy(economy, 'trusted');
+    try {
+      await economy.runNickname(claimed);
+      expect(trusted.callCount).to.equal(0);
+      const jobs = store.database
+        .prepare(
+          "SELECT state,error_code,claim_token,claimed_until,attempts FROM xp_jobs WHERE user_id=? AND kind='nickname'",
+        )
+        .all(owner);
+      expect(jobs).to.have.length(3);
+      expect(
+        jobs.every(
+          (job) =>
+            job.state === 'cancelled' &&
+            job.error_code === null &&
+            job.claim_token === null &&
+            job.claimed_until === null &&
+            job.attempts === 2,
+        ),
+      ).to.equal(true);
+      expect(nicknameCalls).to.deep.equal([]);
+      expect(
+        store.database
+          .prepare(
+            "SELECT COUNT(*) AS n FROM xp_audit WHERE action='diagnostic.nickname'",
+          )
+          .get().n,
+      ).to.equal(0);
+    } finally {
+      trusted.restore();
+    }
+  });
+
+  it('still grants automatic level roles to the owner while excluding only nickname jobs', async () => {
+    await economy.execute('settings.update', owner, {
+      section: 'levelroles',
+      version: 0,
+      patch: {
+        enabled: true,
+        rules: [{ roleId, fromLevel: 0, removeLevel: null }],
+      },
+    });
+    await credit(owner, 1000);
+    for (let index = 0; index < 8; index += 1) await economy.tick();
+    expect(members.get(owner).roleIds).to.include(roleId);
+    expect(
+      store.database
+        .prepare(
+          "SELECT COUNT(*) AS n FROM xp_jobs WHERE user_id=? AND kind='nickname'",
+        )
+        .get(owner).n,
+    ).to.equal(0);
+    expect(store.profile(guildId, owner).xp).to.equal(1000);
+  });
+
+  it('cancels legacy owner review jobs while claiming another member nickname without consuming owner attempts', () => {
+    const member = store.member(guildId, owner);
+    for (const state of ['pending', 'review'])
+      store.database
+        .prepare(
+          `INSERT INTO xp_jobs
+        (guild_id,user_id,kind,generation,reset_version,state,available_at,created_at,attempts,error_code)
+        VALUES (?,?,'nickname',?,?,?,0,0,2,'NICKNAME_UNMANAGEABLE')`,
+        )
+        .run(guildId, owner, member.generation, member.reset_version, state);
+    const claimed = store.claimJob(guildId, now);
+    expect(claimed.user_id).to.equal(alice);
+    expect(
+      store.database
+        .prepare(
+          "SELECT state,attempts FROM xp_jobs WHERE user_id=? AND kind='nickname'",
+        )
+        .all(owner),
+    ).to.deep.equal([
+      { state: 'cancelled', attempts: 2 },
+      { state: 'cancelled', attempts: 2 },
+    ]);
+  });
+
   it('persists nickname failures without reverting XP and stops after three automatic attempts', async () => {
     await enableNicknames();
     members.get(alice).manageable = false;
@@ -3168,11 +3296,11 @@ describe('XP economy transactions and durable recovery', () => {
     await economy.tick();
     expect(
       store.database.prepare('SELECT COUNT(*) AS n FROM xp_jobs').get().n,
-    ).to.equal(103);
+    ).to.equal(102);
     const status = await economy.execute('nickname.status', owner);
     expect(status.items).to.have.length(50);
     expect(status.sweep.active).to.equal(false);
-    expect(status.counts).to.include({ completed: 2, pending: 101 });
+    expect(status.counts).to.include({ completed: 2, pending: 100 });
   });
 
   it('honors provider retry delays for role delivery rather than retrying early', async () => {

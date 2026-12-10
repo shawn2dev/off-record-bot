@@ -888,6 +888,10 @@ export class XpStore {
 
   enqueueNickname(guildId, userId, timestamp) {
     enqueueLevelRoles(this, guildId, userId, timestamp);
+    if (userId === XP_OWNER_ID) {
+      this.cancelOwnerNicknameJobs(guildId);
+      return;
+    }
     const member = this.member(guildId, userId);
     const pending = this.database
       .prepare(
@@ -915,6 +919,17 @@ export class XpStore {
       );
   }
 
+  cancelOwnerNicknameJobs(guildId) {
+    this.database
+      .prepare(
+        `UPDATE xp_jobs SET state = 'cancelled', error_code = NULL,
+          claim_token = NULL, claimed_until = NULL
+        WHERE guild_id = ? AND user_id = ? AND kind = 'nickname'
+          AND state IN ('pending', 'processing', 'review')`,
+      )
+      .run(guildId, XP_OWNER_ID);
+  }
+
   claimJob(
     guildId,
     timestamp,
@@ -935,6 +950,7 @@ export class XpStore {
     if (!['nickname', 'levelrole'].includes(kind))
       throw new XpError('INVALID_JOB');
     return this.transaction(() => {
+      if (kind === 'nickname') this.cancelOwnerNicknameJobs(guildId);
       this.database
         .prepare(
           `

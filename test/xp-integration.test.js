@@ -1340,7 +1340,7 @@ describe('Dashboard and bot shared-service integration', () => {
     );
     const scheduled = await call(XP_OWNER_ID, '/api/jobs/sync', {});
     expect(scheduled).to.deep.equal({
-      queued: 3,
+      queued: 2,
       nextCursor: null,
       scheduled: false,
     });
