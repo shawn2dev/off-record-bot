@@ -220,7 +220,7 @@ describe('Lifetime game records', () => {
       'PVP',
     ]);
     expect(embed.fields[0].value).to.equal(
-      '**총 플레이 횟수:** 7회 · **사용한 총 자금:** 3301 xp\n**순이익:** +3989.82 xp · **이익률:** +120.87%\n\n' +
+      '**총 플레이 횟수:** 7회 · **사용한 총 자금:** 3301 xp\n**순이익:** +3990 xp · **이익률:** +120.87%\n\n' +
         XP_KO.gameRecordsDivider,
     );
     const expected = [
@@ -390,7 +390,7 @@ describe('Lifetime game records', () => {
       },
       timestamp,
     ).embeds[0];
-    expect(embed.fields[0].value).to.include('**순이익:** -0.004 xp');
+    expect(embed.fields[0].value).to.include('**순이익:** 0 xp');
     expect(embed.description.length).to.be.at.most(4096);
     for (const field of embed.fields)
       expect(field.value.length).to.be.at.most(1024);
@@ -772,7 +772,7 @@ describe('Lifetime game records', () => {
     expect(reply.embeds[0].fields[0].value).to.include(
       '사용한 총 자금:** 2201 xp',
     );
-    expect(reply.embeds[0].fields[0].value).to.include('순이익:** +89.82 xp');
+    expect(reply.embeds[0].fields[0].value).to.include('순이익:** +90 xp');
     expect(reply.embeds[0].fields[0].value).to.include('이익률:** +4.08%');
     expect(reply.embeds[0].fields[0].value).to.include('총 플레이 횟수:** 5회');
     const empty = await economyReply(economy, {

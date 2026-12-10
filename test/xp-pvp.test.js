@@ -672,16 +672,16 @@ describe('Actual two-player games, escrow and durable settlement', () => {
     assert.equal(store.gameRecords(guildId).total.roundCount, 2);
   });
 
-  it('displays small draw losses exactly in personal records instead of rounding them to zero', async () => {
+  it('rounds displayed draw XP while retaining exact milli-XP losses and wallet values', async () => {
     adjust(alice, -9999000);
     dice = [0, 0];
     const match = await action('join', await create('dice', 1), bob);
     await action('decide', match, alice, 'draw');
     const record = store.gameRecords(guildId, alice).total;
     assert.equal(record.netXp, -0.05);
-    assert.match(XP_KO.gameRecordValue(record), /-0\.05 xp/);
+    assert.match(XP_KO.gameRecordValue(record), /순이익:\*\* 0 xp/);
     assert.equal(store.member(guildId, alice).xp_milli, 950);
-    assert.equal(XP_KO.pvpXpValue(950 / 1000), '0.95 xp');
+    assert.equal(XP_KO.pvpXpValue(950 / 1000), '1 xp');
     assert.equal(balance(alice), 0);
   });
 
@@ -1507,7 +1507,8 @@ describe('Actual two-player games, escrow and durable settlement', () => {
     assert.equal(finished.result.payouts[0].balanceXp, 0);
     assert.equal(store.member(guildId, alice).xp_milli, 950);
     const texts = diceTexts(pvpMessage(finished));
-    assert.match(texts[2], /-0\.05 xp/);
+    assert.doesNotMatch(texts[2], /-0(?:\.05)? xp/);
+    assert.match(texts[2], /<@\d+> 0 xp/);
     assert.match(texts[2], /: 0 xp/);
   });
 

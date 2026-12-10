@@ -166,7 +166,7 @@ export function gameReply(
     embed.addFields(
       {
         name: XP_KO.gameNetLabel,
-        value: `${result.netXp > 0 ? '+' : ''}${XP_KO.xpValue(result.netXp)}`,
+        value: `${Math.round(result.netXp) > 0 ? '+' : ''}${XP_KO.xpValue(result.netXp)}`,
         inline: true,
       },
       { name: XP_KO.gameBalanceLabel, value: XP_KO.xpValue(result.profile.xp) },

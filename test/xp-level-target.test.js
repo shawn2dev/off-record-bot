@@ -203,7 +203,7 @@ describe('Target level progress', () => {
     });
   });
 
-  it('retains three-decimal XP and subtracts in milli-XP before formatting', () => {
+  it('retains milli-XP calculations while rounding level target display to whole XP', () => {
     setXp(userId, 1000125);
     const target = store.levelTarget(guildId, userId, 10);
     expect(target).to.include({
@@ -213,8 +213,8 @@ describe('Target level progress', () => {
     });
     const description = xpReply(store, interaction(10), timestamp).embeds[0]
       .description;
-    expect(description).to.include('**현재 경험치:** 1000.125 xp');
-    expect(description).to.include('**남은 경험치:** 2331.875 xp');
+    expect(description).to.include('**현재 경험치:** 1000 xp');
+    expect(description).to.include('**남은 경험치:** 2332 xp');
   });
 
   it('never displays 100% or a full gauge while even one milli-XP remains', () => {
@@ -226,7 +226,7 @@ describe('Target level progress', () => {
     });
     const embed = xpReply(store, interaction(10), timestamp).embeds[0];
     expect(embed.description).to.include(
-      '**남은 경험치:** 0.001 xp · **진행률:** 99.99%',
+      '**남은 경험치:** 0 xp · **진행률:** 99.99%',
     );
     expect(gauge(embed)).to.equal('▰'.repeat(19) + '▱');
     expect(embed.description).not.to.include(XP_KO.levelTargetCompleted);

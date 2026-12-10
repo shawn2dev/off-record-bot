@@ -181,8 +181,13 @@ Cumulative default level threshold: `max(0, floor(((10 * level)^2 - 5) / 3 + 1))
 The entire `10 * level` term is squared, and fractional thresholds are rounded
 down to match the reference table: levels 1-5 require cumulative XP of
 32, 132, 299, 532 and 832. Therefore, 520 XP is level 3 and 588 XP is level 4.
-Level numbering starts at 0. Fractional XP is stored in milli-XP; displayed XP
-is rounded down. All distinct messages count in statistics, including messages
+Level numbering starts at 0. Fractional XP is stored in milli-XP. User-facing XP
+amounts use `Math.round` to display whole XP, including level targets, PVP results
+and records. Spendable balance snapshots remain whole XP under their existing
+rules. Rounding is presentation-only: calculations, API data and stored balances
+retain their precision. Level completion and progress use exact milli-XP, so a
+remaining amount below 0.5 XP can display 0 XP without marking the goal complete.
+Percentages and multipliers retain their existing precision. All distinct messages count in statistics, including messages
 inside the award cooldown. Bots and webhooks are ignored.
 
 Voice XP is awarded even when a human is alone in a channel; no second member
@@ -580,7 +585,7 @@ winnings, not the winner's own stake. With stake `B`, the winner receives
 net +85/-100 XP; 1,000 XP dice yields +950/-1,000 XP. Fees round upward only to
 one milli-XP; balances, fees and payouts retain three decimal places.
 Normal balance cards keep showing spendable whole XP; residual milli-XP remains
-in the wallet, while PVP results and net records display exact fractional amounts.
+in the wallet, while PVP results and net records round their display to whole XP.
 Draw fees round upward per participant to preserve equal milli-XP refunds.
 Completed duels show each participant's remaining spendable whole XP immediately
 below the net-XP field. Both balances are captured after settlement and preserved
@@ -642,8 +647,8 @@ all-game totals first, then slots, wheel, odd/even and dice separately. Each
 section shows play count, total wagered XP, net profit and profit rate. Net profit is gross
 payout minus wagered XP; profit rate is `net profit / wagered XP * 100`, or 0%
 when no XP has been wagered. This is not RTP or the probability of winning.
-Net XP retains up to three decimal places for PVP fees; profit rates use at most
-two decimal places.
+Net XP displays round to whole XP, with no signed zero; exact PVP fees remain in
+the records and API. Profit rates use at most two decimal places.
 
 `GET /api/games/records` exposes the same read-only aggregate for the authenticated
 member without target-member, guild, date or pagination overrides. The dashboard's
@@ -659,7 +664,7 @@ balances for an even member count. An empty population returns both as 0.
 These distribution metrics use current balances, not lifetime game wagers.
 Both are calculated in the same database snapshot as member count and total XP,
 without rewriting member balances. The dashboard formats them with its standard
-number precision (up to three decimal places) and reports missing backend support
+whole-XP display rounding and reports missing backend support
 explicitly rather than estimating a median or fabricating zero.
 
 Aggregates read all committed `xp_game_rounds` directly, including legacy modes,

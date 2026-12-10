@@ -731,6 +731,37 @@ describe('Experience display terminology', () => {
       expect(XP_KO.xpValue(value)).to.equal(`${Math.round(value)} xp`);
   });
 
+  it('rounds every XP formatter consistently without signed zero or lost rate precision', () => {
+    for (const [value, expected] of [
+      [0.001, '0 xp'],
+      [0.499, '0 xp'],
+      [0.5, '1 xp'],
+      [1.5, '2 xp'],
+      [-0.001, '0 xp'],
+      [-0.5, '0 xp'],
+      [-1.5, '-1 xp'],
+      [-1.501, '-2 xp'],
+      [1234.5, '1235 xp'],
+    ]) {
+      expect(XP_KO.xpValue(value)).to.equal(expected);
+      expect(XP_KO.pvpXpValue(value)).to.equal(expected);
+      expect(XP_KO.shopOptionPrice(value)).to.equal(expected.replace(' ', ''));
+    }
+    for (const value of [undefined, null, NaN, Infinity, -Infinity, '1']) {
+      expect(() => XP_KO.xpValue(value)).to.throw(TypeError);
+      expect(() => XP_KO.pvpXpValue(value)).to.throw(TypeError);
+    }
+    expect(XP_KO.pvpNet('user', 0.49)).to.equal('<@user> 0 xp');
+    const record = XP_KO.gameRecordValue({
+      roundCount: 1,
+      wageredXp: 1,
+      netXp: 0.49,
+      profitRate: 49,
+    });
+    expect(record).to.include('**순이익:** 0 xp');
+    expect(record).to.include('**이익률:** +49%');
+  });
+
   it('preserves quantities, gross game results and user-written names, product titles and reasons', () => {
     const displayName = '금액 XP 이름';
     expect(

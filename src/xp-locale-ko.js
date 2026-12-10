@@ -310,10 +310,7 @@ export const XP_KO = Object.freeze({
   pvpCancelledAck: '대결이 취소되었습니다. 환급 결과를 확인해 주세요.',
   pvpDeliveryPending:
     '대결 메시지를 표시하지 못해 자동 재시도 중입니다. 미참여 대결은 기한 만료 시 전액 환급되며, 완료된 정산은 유지됩니다.',
-  pvpXpValue: (value) => {
-    if (!Number.isFinite(value)) throw new TypeError('XP must be finite.');
-    return `${new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 3, useGrouping: false }).format(value === 0 ? 0 : value)} ${XP_KO.xpUnit}`;
-  },
+  pvpXpValue: (value) => XP_KO.xpValue(value),
   pvpSelectHelp: (amount) =>
     `${XP_KO.pvpXpValue(amount)}를 예치했습니다.\n홀 또는 짝을 선택해 주세요. 상대에게는 선택 내용이 공개되지 않습니다.`,
   pvpWaitingHelp: (userId, amount, game) =>
@@ -331,7 +328,7 @@ export const XP_KO = Object.freeze({
   pvpAnswer: (answer) => `정답은 **${answer}**입니다.`,
   pvpWinner: (userId) => `🏆 ${userMention(userId)} 승리!`,
   pvpNet: (userId, amount) =>
-    `${userMention(userId)} ${amount > 0 ? '+' : ''}${XP_KO.pvpXpValue(amount)}`,
+    `${userMention(userId)} ${Math.round(amount) > 0 ? '+' : ''}${XP_KO.pvpXpValue(amount)}`,
   pvpRefund: (userId, amount) =>
     `${userMention(userId)} 환급 ${XP_KO.pvpXpValue(amount)}`,
   pvpCancelReasons: Object.freeze({
@@ -400,7 +397,7 @@ export const XP_KO = Object.freeze({
     if (!Number.isSafeInteger(record.roundCount) || record.roundCount < 0)
       throw new TypeError('Invalid game round count.');
     const count = new Intl.NumberFormat('ko-KR').format(record.roundCount);
-    const net = `${record.netXp > 0 ? '+' : ''}${XP_KO.pvpXpValue(record.netXp)}`;
+    const net = `${Math.round(record.netXp) > 0 ? '+' : ''}${XP_KO.xpValue(record.netXp)}`;
     const rate = new Intl.NumberFormat('ko-KR', {
       maximumFractionDigits: 2,
       signDisplay: 'exceptZero',
@@ -456,7 +453,7 @@ export const XP_KO = Object.freeze({
   shopEmpty: '현재 판매 중인 상품이 없습니다.',
   shopNoAvailable: '현재 구매 가능한 상품이 없습니다.',
   shopClosed: '현재 상점이 닫혀 있습니다.',
-  shopOptionPrice: (value) => `${value}xp`,
+  shopOptionPrice: (value) => XP_KO.xpValue(value).replace(' ', ''),
   shopPlaceholder: '상품을 선택하세요',
   shopBought: '구매 완료',
   shopOwned: '보유 중',

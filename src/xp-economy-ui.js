@@ -570,7 +570,7 @@ export async function economyReply(
     return payload(
       result.state === 'announcing'
         ? '추첨이 접수되었지만 안내 게시가 지연되고 있습니다. 자동으로 다시 시도하며, 게시하지 못하면 추첨을 취소하고 사용 경험치를 반환합니다.'
-        : `추첨을 시작했습니다. ${result.payout_xp} xp를 획득할 1명을 추첨합니다.\nhttps://discord.com/channels/${economy.guildId}/${result.channel_id}/${result.message_id}`,
+        : `추첨을 시작했습니다. ${XP_KO.xpValue(result.payout_xp)}를 획득할 1명을 추첨합니다.\nhttps://discord.com/channels/${economy.guildId}/${result.channel_id}/${result.message_id}`,
     );
   }
   const game = XP_GAMES.find((value) => XP_KO.games[value].command === name);

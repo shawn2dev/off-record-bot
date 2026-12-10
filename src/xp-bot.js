@@ -271,15 +271,15 @@ export function xpReply(store, interaction, timestamp) {
       .addFields(
         {
           name: XP_KO.levelCurrentXpLabel,
-          value: XP_KO.pvpXpValue(target.currentXp),
+          value: XP_KO.xpValue(target.currentXp),
         },
         {
           name: XP_KO.levelTargetXpLabel,
-          value: XP_KO.pvpXpValue(target.targetXp),
+          value: XP_KO.xpValue(target.targetXp),
         },
         {
           name: XP_KO.levelRemainingXpLabel,
-          value: XP_KO.pvpXpValue(target.remainingXp),
+          value: XP_KO.xpValue(target.remainingXp),
         },
         {
           name: XP_KO.levelProgressLabel,
