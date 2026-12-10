@@ -1103,6 +1103,7 @@ export async function runXpRuntime(
               store,
               client,
               guildId: config.guildId,
+              applicationId: config.applicationId,
               secret: environment.XP_INTERACTION_SECRET,
               isAvailable,
               execute: (interaction) =>

@@ -52,6 +52,10 @@ export class XpInteractionService {
       throw new Error(
         'XP_INTERACTION_SECRET must be a private 32-byte hex secret.',
       );
+    if (!snowflake(applicationId))
+      throw new Error(
+        'Set a valid Discord application ID before initializing HTTP interactions.',
+      );
     Object.assign(this, {
       store,
       client,
@@ -302,7 +306,7 @@ export class XpInteractionService {
     ) {
       send(this.isAvailable() ? 200 : 503, {
         ready: this.isAvailable(),
-        applicationId: this.client.application?.id,
+        applicationId: this.applicationId,
         guildId: this.guildId,
       });
       return;

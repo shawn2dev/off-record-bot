@@ -278,6 +278,15 @@ describe('Authoritative Discord HTTP execution and cancellation', () => {
     assert.equal(service.cancel(body).state, 'cancelled');
   });
 
+  it('fails startup when the HTTP application ID is missing or invalid', () => {
+    for (const applicationId of [undefined, 'invalid']) {
+      assert.throws(
+        () => create({ client: new Client({ intents: [] }), applicationId }),
+        /valid Discord application ID/,
+      );
+    }
+  });
+
   it('uses the existing Discord.js option resolver for HTTP slash commands', () => {
     const client = new Client({ intents: [] });
     const actual = create({
@@ -286,6 +295,8 @@ describe('Authoritative Discord HTTP execution and cancellation', () => {
       makeInteraction: undefined,
     });
     const body = envelope(now);
+    assert.equal(client.application, null);
+    assert.equal(actual.validate(body).id, requestId);
     body.payload.data.options = [{ name: '목표', type: 4, value: 10 }];
     const interaction = actual.interaction(body);
     assert.equal(interaction.options.getInteger('목표'), 10);
@@ -402,6 +413,16 @@ describe('Authoritative Discord HTTP execution and cancellation', () => {
       }).then((response) => response.json());
     try {
       assert.equal((await fetch(url + 'health')).status, 403);
+      assert.equal(
+        (
+          await (
+            await fetch(url + 'health', {
+              headers: { Authorization: `Bearer ${secret}` },
+            })
+          ).json()
+        ).applicationId,
+        applicationId,
+      );
       assert.equal((await call('cancel')).state, 'running');
       now += 30000;
       assert.equal((await call('cancel')).state, 'cancelled');

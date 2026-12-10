@@ -72,6 +72,67 @@ class FakeClient extends EventEmitter {
 }
 
 describe('Guild-bound runtime replacement', () => {
+  it('pins the configured HTTP application ID before Discord login populates the client', async () => {
+    const store = new XpStore(':memory:');
+    const client = new FakeClient();
+    client.application = null;
+    client.login = async () => {
+      client.application = { id: APP };
+      client.ready = true;
+      client.emit(Events.ClientReady);
+    };
+    let options;
+    let applicationBeforeLogin;
+    const completed = runXpRuntime(
+      {
+        token: 'test-token',
+        guildId: OLD,
+        applicationId: APP,
+        databasePath: ':memory:',
+        nicknamePaused: true,
+      },
+      store,
+      {
+        environment: { ...env, XP_INTERACTION_SECRET: 'a'.repeat(64) },
+        makeClient: () => client,
+        makeApi: async (value) => {
+          options = value;
+          applicationBeforeLogin = client.application;
+          return { close: async () => {} };
+        },
+      },
+    );
+    try {
+      for (let count = 0; count < 10 && !options?.isAvailable(); count++)
+        await setImmediate();
+      expect(applicationBeforeLogin).to.equal(null);
+      expect(options.isAvailable()).to.equal(true);
+      expect(options.interactionService.applicationId).to.equal(APP);
+      const now = Date.now();
+      expect(
+        options.interactionService.validate({
+          payload: {
+            id: '444444444444444444',
+            application_id: APP,
+            guild_id: OLD,
+            type: 2,
+            token: 'private-test-interaction-token',
+            member: { user: { id: XP_OWNER_ID } },
+            data: { type: 1, name: '순위' },
+          },
+          receivedAt: now,
+          deadline: now + 30000,
+          acknowledgement: 5,
+          flags: 0,
+        }).id,
+      ).to.equal('444444444444444444');
+    } finally {
+      options.onGuildChanged();
+      await completed;
+      await setImmediate();
+    }
+  });
+
   it('never replaces the DB when draining the runtime fails and reports the interrupted request on restart', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'offrecord-runtime-drain-'));
     const path = join(directory, 'xp.sqlite');

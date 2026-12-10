@@ -1153,6 +1153,10 @@ Configure `DISCORD_PUBLIC_KEY`, `DISCORD_APPLICATION_ID` and
 the private `XP_INTERACTION_SECRET` on the interaction Worker. Oracle must use
 the same 32-byte hex secret. Set `XP_INTERACTIONS_HTTP=true` only when HTTP
 intake is ready; the secret also enables the internal adapter while staging.
+Oracle pins the adapter's application ID from `XP_APPLICATION_ID` before
+Discord login; missing or invalid IDs fail startup instead of leaving a healthy
+process that rejects every interaction. Internal health reports this same
+validation ID, not a later-populated Discord client value.
 The internal `/internal/interactions/*` routes require the shared secret and
 are not exposed by the existing public API Worker.
 
