@@ -19,6 +19,7 @@ import {
 } from './xp-games.js';
 import { XpRaffles } from './xp-raffles.js';
 import { assertSafeShopRole, isUnsafeShopRole } from './xp-role-policy.js';
+import { XpForumRewards, forumRewardRoleIds } from './xp-forum-rewards.js';
 import { XpLogs } from './xp-logs.js';
 import { XpPvp } from './xp-pvp.js';
 import { XpBotControl } from './xp-bot-control.js';
@@ -187,6 +188,7 @@ export class XpEconomy {
       clock,
       isAvailable: () => !this.closed && this.isAvailable(),
     });
+    this.forum = new XpForumRewards(this);
   }
 
   assertAvailable() {
@@ -594,6 +596,31 @@ export class XpEconomy {
         await this.discord.logChannel(channelId);
       }
     }
+    if (input.section === 'forumrewards') {
+      const value = validateXpSettings(
+        'forumrewards',
+        input.patch,
+        this.store.settings(this.guildId, 'forumrewards').value,
+      );
+      const current = this.store
+        .settings(this.guildId, 'forumrewards')
+        .value.forums.map((forum) => forum.channelId);
+      const added = value.forums.filter(
+        (forum) => !current.includes(forum.channelId),
+      );
+      if (added.length) {
+        const forums = await this.discord.forums();
+        if (
+          added.some(
+            (forum) =>
+              !forums.some(
+                (item) => item.id === forum.channelId && item.readable,
+              ),
+          )
+        )
+          fail('FORUM_CHANNEL');
+      }
+    }
     const roles = ['logs', 'activity'].includes(input.section)
       ? undefined
       : await this.discord.roles();
@@ -856,6 +883,8 @@ export class XpEconomy {
         pendingLevelRoleIds(this.store, this.guildId).includes(product.roleId)
       )
         fail('LEVEL_ROLE_CONFLICT');
+      if (forumRewardRoleIds(this.store, this.guildId).includes(product.roleId))
+        fail('FORUM_ROLE_CONFLICT');
       this.assertCategory(product.categoryId);
       const previous = id
         ? this.db
@@ -2127,6 +2156,7 @@ export class XpEconomy {
   }
 
   async runTick() {
+    if (!this.closed && this.isAvailable()) void this.forum.tick();
     await this.pvp.tick();
     if (!this.closed && this.isAvailable()) sweepLevelRoles(this);
     if (this.activeOrders.size) {
@@ -2202,6 +2232,7 @@ export class XpEconomy {
         ...this.raffles.publishing.values(),
         ...this.pvp.publishing.values(),
         this.logs.running,
+        this.forum.running,
       ].filter(Boolean),
     );
   }

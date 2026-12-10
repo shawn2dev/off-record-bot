@@ -17,6 +17,8 @@ const personalTables = [
   'xp_attendance_summary',
   'xp_daily',
   'xp_entitlements',
+  'xp_forum_posts',
+  'xp_forum_rewards',
   'xp_game_rounds',
   'xp_jobs',
   'xp_ledger',
@@ -161,7 +163,7 @@ function assertInputs(db, inputs) {
     expectedTables,
     'Unexpected database tables; the reset inventory must be reviewed.',
   );
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 13);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 14);
   const runtime = db
     .prepare('SELECT guild_id,version FROM xp_runtime WHERE id=1')
     .get();

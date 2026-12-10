@@ -983,10 +983,29 @@ name restoration; XP tracking, commands and role delivery remain available.
 Pending jobs are preserved. Set it back to `false` and restart to resume.
 Unlike this pause, disabling nicknames in dashboard settings restores names.
 
+#### Forum reaction rewards (schema v14)
+
+Dashboard **활동 보상 > 포럼 반응** selects forum/media channels and ascending
+reaction tiers, each granting experience and/or a role. Only image posts created
+after the forum (or the feature) was enabled qualify. The highest single-emoji
+reaction count excludes the author and bots. Each tier is granted once per post
+and never revoked when reactions decrease. Deleting the post or all of its images
+revokes that post's rewards permanently, recovering experience only down to 0;
+the shortfall is logged and mentions the configured admin roles. Roles follow
+`xp_forum_rewards` through the durable level-role job and stay while another
+unrevoked post still earns them; each forum chooses whether to keep every tier
+role or only the highest. Reward roles cannot be reused by level roles, shop
+products or administrator roles. Grant/revoke logs use the `forum` log channel.
+Processing pauses (without revoking) whenever the application lacks the
+Message Content intent flag. Gateway events need `GuildMessageReactions`;
+active posts are rechecked every 6 hours to catch missed deletions.
+
 ### Discord Setup
 
 Create a **new** Discord application. Enable **Server Members Intent** in its
-Bot settings. Message Content and Presence intents are not needed. Leave
+Bot settings. Enable **Message Content Intent** only if forum reaction rewards
+are used; the bot never requests it at the Gateway, but Discord hides forum
+attachments over REST without it. Presence intent is not needed. Leave
 **Interactions Endpoint URL empty** for this application: commands are received
 through the Gateway. Invite it with `bot` and `applications.commands` scopes;
 include both scopes in **Installation > Guild Install > Default Install

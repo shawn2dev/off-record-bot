@@ -33,6 +33,7 @@ const settingsSections = [
   'gift',
   'nickname',
   'levelroles',
+  'forumrewards',
   'games',
   'raffle',
   'shop',
@@ -845,6 +846,16 @@ export class XpApi {
         assertQuery(url, []);
         requirePermission('logs.manage');
         return { items: await this.discord.channels({ cached: true }) };
+      }
+      if (path === '/api/forums') {
+        assertQuery(url, []);
+        requirePermission('forumrewards.manage');
+        return { items: await this.discord.forums() };
+      }
+      if (path === '/api/forumrewards/status') {
+        assertQuery(url, []);
+        requirePermission('forumrewards.manage');
+        return this.economy.forum.status();
       }
       if (path === '/api/logs') {
         assertQuery(url, []);

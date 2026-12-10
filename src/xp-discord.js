@@ -7,6 +7,16 @@ import {
 import { XpError } from './xp-errors.js';
 import { createHash } from 'node:crypto';
 import { XP_OWNER_ID } from './xp-settings.js';
+import { forumPostHasImage } from './xp-forum-rewards.js';
+
+function mentionRoles(body) {
+  const roles = (body.allowed_mentions?.roles ?? []).filter((id) =>
+    /^\d{17,20}$/.test(id),
+  );
+  return roles.length
+    ? { parse: [], replied_user: false, roles }
+    : { parse: [], replied_user: false };
+}
 import {
   DEFAULT_BLOCKED_ROLE_PERMISSIONS,
   blockedRolePermissions,
@@ -295,13 +305,98 @@ export function createXpDiscord(client, guildId, store) {
         client.rest.post(Routes.channelMessages(channelId), {
           body: {
             ...body,
-            allowed_mentions: { parse: [], replied_user: false },
+            allowed_mentions: mentionRoles(body),
             nonce,
             enforce_nonce: true,
           },
           signal,
         }),
       );
+    },
+    async forums() {
+      const current = guild();
+      const [channels, self] = await bounded(() =>
+        Promise.all([
+          current.channels.fetch(),
+          current.members.fetchMe({ force: true }),
+        ]),
+      );
+      return [...channels.values()]
+        .filter((channel) =>
+          [ChannelType.GuildForum, ChannelType.GuildMedia].includes(
+            channel?.type,
+          ),
+        )
+        .map((channel) => ({
+          id: channel.id,
+          name: channel.name,
+          type: channel.type,
+          categoryName: channel.parent?.name ?? null,
+          position: channel.rawPosition,
+          categoryPosition: channel.parent?.rawPosition ?? -1,
+          readable: Boolean(
+            channel
+              .permissionsFor(self)
+              ?.has([
+                PermissionFlagsBits.ViewChannel,
+                PermissionFlagsBits.ReadMessageHistory,
+              ]),
+          ),
+        }))
+        .sort(
+          (a, b) =>
+            a.categoryPosition - b.categoryPosition || a.position - b.position,
+        );
+    },
+    async messageContentAccess() {
+      guild();
+      const application = await bounded((signal) =>
+        client.rest.get(Routes.currentApplication(), { signal }),
+      );
+      // GatewayMessageContent (1 << 19) or GatewayMessageContentLimited (1 << 18).
+      return Boolean(Number(application?.flags ?? 0) & ((1 << 19) | (1 << 18)));
+    },
+    async forumPost(postId) {
+      guild();
+      try {
+        const [thread, message] = await bounded((signal) =>
+          Promise.all([
+            client.rest.get(Routes.channel(postId), { signal }),
+            client.rest.get(Routes.channelMessage(postId, postId), { signal }),
+          ]),
+        );
+        if (thread.guild_id !== guildId) return { deleted: true };
+        return {
+          id: postId,
+          deleted: false,
+          parentId: thread.parent_id ?? null,
+          authorId: message.author.id,
+          authorBot: Boolean(message.author.bot),
+          hasImage: forumPostHasImage(message),
+          reactions: (message.reactions ?? []).map((reaction) => ({
+            emoji: reaction.emoji.id
+              ? `${reaction.emoji.animated ? 'a:' : ''}${reaction.emoji.name ?? '_'}:${reaction.emoji.id}`
+              : encodeURIComponent(reaction.emoji.name),
+            count: reaction.count,
+            burst: (reaction.count_details?.burst ?? 0) > 0,
+          })),
+        };
+      } catch (error) {
+        if ([10003, 10008].includes(error.code)) return { deleted: true };
+        throw error;
+      }
+    },
+    async reactionUsers(postId, emoji, { type = 0, after } = {}) {
+      guild();
+      const query = new URLSearchParams({ limit: '100', type: String(type) });
+      if (after) query.set('after', after);
+      const users = await bounded((signal) =>
+        client.rest.get(Routes.channelMessageReaction(postId, postId, emoji), {
+          query,
+          signal,
+        }),
+      );
+      return users.map((user) => ({ id: user.id, bot: Boolean(user.bot) }));
     },
     async members(roleId) {
       const observedAt = Date.now();

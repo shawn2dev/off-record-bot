@@ -11,6 +11,7 @@ import {
   validateGameSettings,
   XP_GAMES,
 } from './xp-games.js';
+import { validateForumRewardSettings } from './xp-forum-rewards.js';
 
 export function readXpOwnerId(environment = process.env) {
   const ownerId = environment.XP_OWNER_ID;
@@ -32,6 +33,7 @@ export const XP_PERMISSIONS = Object.freeze([
   'gift.manage',
   'nickname.manage',
   'levelroles.manage',
+  'forumrewards.manage',
   'games.manage',
   'raffle.manage',
   'shop.manage',
@@ -60,7 +62,7 @@ const defaults = {
       ...XP_KO.levelTipMessages,
     },
   },
-  logs: { purchase: null, raffle: null, gift: null, xp: null },
+  logs: { purchase: null, raffle: null, gift: null, xp: null, forum: null },
   rolepolicy: { blockedPermissions: [...DEFAULT_BLOCKED_ROLE_PERMISSIONS] },
   attendance: { rewardXp: XP_SETTINGS.attendanceXp },
   lifecycle: { resetOnLeave: true },
@@ -68,6 +70,7 @@ const defaults = {
   gift: { enabled: true, feePercent: 15 },
   nickname: { enabled: false, template: '[lv.{레벨}]', excludedRoleIds: [] },
   levelroles: { enabled: false, rules: [] },
+  forumrewards: { enabled: false, adminRoleIds: [], forums: [] },
   raffle: {
     maxAmountXp: 10000,
     maxDurationMinutes: 1440,
@@ -130,6 +133,11 @@ export function validateXpSettings(section, patch, current) {
             (!Number.isSafeInteger(rule.removeLevel) ||
               rule.removeLevel <= rule.fromLevel)),
       ))
+  )
+    throw new XpError('INVALID_SETTINGS');
+  if (
+    section === 'forumrewards' &&
+    !validateForumRewardSettings(value, isObject)
   )
     throw new XpError('INVALID_SETTINGS');
   if (

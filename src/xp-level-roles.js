@@ -1,6 +1,11 @@
 import { XpError } from './xp-errors.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { assertSafeShopRole } from './xp-role-policy.js';
+import {
+  forumRoleDesired,
+  isForumRewardRole,
+  memberForumRoleIds,
+} from './xp-forum-rewards.js';
 
 const pendingStates = "state IN ('pending','processing','review')";
 export function pendingLevelRoleIds(store, guildId, userId = null) {
@@ -36,6 +41,7 @@ export function enqueueLevelRoles(
     ...new Set([
       ...roleIds,
       ...(config.enabled ? config.rules.map((rule) => rule.roleId) : []),
+      ...memberForumRoleIds(store, guildId, userId),
       ...pendingLevelRoleIds(store, guildId, userId),
     ]),
   ];
@@ -152,12 +158,14 @@ export async function runLevelRoleJob(economy, job) {
     }
     const roles = await discord.roles();
     const settings = store.settings(guildId, 'levelroles');
+    const forumVersion = store.settings(guildId, 'forumrewards').version;
     const guard = () => {
       economy.assertAvailable();
       economy.assertGeneration(member, job);
       if (
         economy.activeGames.has(job.user_id) ||
-        store.settings(guildId, 'levelroles').version !== settings.version
+        store.settings(guildId, 'levelroles').version !== settings.version ||
+        store.settings(guildId, 'forumrewards').version !== forumVersion
       ) {
         superseded = true;
         throw new XpError('LEVEL_ROLE_STALE');
@@ -175,7 +183,10 @@ export async function runLevelRoleJob(economy, job) {
       const rule =
         settings.value.enabled &&
         settings.value.rules.find((item) => item.roleId === roleId);
+      const forumRole = isForumRewardRole(store, guildId, roleId);
       const desired = () => {
+        if (forumRole)
+          return forumRoleDesired(store, guildId, job.user_id, roleId);
         const level = store.profile(guildId, job.user_id).level;
         return Boolean(
           rule &&

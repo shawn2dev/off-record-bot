@@ -1,7 +1,7 @@
 import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -450,6 +450,29 @@ export function migrateXpDatabase(database) {
           reason TEXT, summary TEXT, delivered INTEGER NOT NULL DEFAULT 0,
           created_at INTEGER NOT NULL
         );
+      `);
+    }
+    if (version < 14) {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_forum_posts (
+          guild_id TEXT NOT NULL, post_id TEXT NOT NULL, forum_id TEXT NOT NULL,
+          author_id TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('active', 'revoked')),
+          next_check_at INTEGER NOT NULL DEFAULT 0, checked_at INTEGER,
+          attempts INTEGER NOT NULL DEFAULT 0, revoked_at INTEGER, revoke_reason TEXT,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (guild_id, post_id)
+        );
+        CREATE INDEX IF NOT EXISTS xp_forum_posts_due ON xp_forum_posts (guild_id, state, next_check_at);
+        CREATE TABLE IF NOT EXISTS xp_forum_rewards (
+          guild_id TEXT NOT NULL, post_id TEXT NOT NULL, threshold INTEGER NOT NULL,
+          user_id TEXT NOT NULL, forum_id TEXT NOT NULL,
+          xp INTEGER NOT NULL CHECK (xp >= 0), role_id TEXT,
+          awarded_at INTEGER NOT NULL, revoked_at INTEGER,
+          recovered_xp INTEGER, shortfall_xp INTEGER,
+          PRIMARY KEY (guild_id, post_id, threshold)
+        );
+        CREATE INDEX IF NOT EXISTS xp_forum_rewards_user ON xp_forum_rewards (guild_id, user_id, revoked_at);
       `);
     }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);

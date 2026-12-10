@@ -740,6 +740,7 @@ export async function runXpRuntime(
       GatewayIntentBits.GuildMessages,
       GatewayIntentBits.GuildVoiceStates,
       GatewayIntentBits.GuildMembers,
+      GatewayIntentBits.GuildMessageReactions,
     ],
     makeCache: Options.cacheWithLimits({
       ...Options.DefaultMakeCacheSettings,
@@ -995,6 +996,37 @@ export async function runXpRuntime(
   client.on(
     Events.MessageCreate,
     protect((message) => tracker.message(message, message.createdTimestamp)),
+  );
+  // Forum posts use the thread ID as their starter message ID.
+  client.on(
+    Events.Raw,
+    protect((packet) => {
+      const data = packet?.d;
+      if (!tracker.active || data?.guild_id !== config.guildId) return;
+      const parentId = (id) => client.channels.cache.get(id)?.parentId ?? null;
+      if (
+        [
+          'MESSAGE_REACTION_ADD',
+          'MESSAGE_REACTION_REMOVE',
+          'MESSAGE_REACTION_REMOVE_ALL',
+          'MESSAGE_REACTION_REMOVE_EMOJI',
+        ].includes(packet.t) &&
+        data.message_id === data.channel_id
+      )
+        economy.forum.signal(data.channel_id, parentId(data.channel_id));
+      else if (
+        ['MESSAGE_UPDATE', 'MESSAGE_DELETE'].includes(packet.t) &&
+        data.id === data.channel_id
+      )
+        economy.forum.signal(data.channel_id, parentId(data.channel_id));
+      else if (
+        packet.t === 'MESSAGE_DELETE_BULK' &&
+        data.ids?.includes(data.channel_id)
+      )
+        economy.forum.signal(data.channel_id, parentId(data.channel_id));
+      else if (packet.t === 'THREAD_DELETE')
+        economy.forum.signal(data.id, data.parent_id ?? null);
+    }),
   );
   client.on(
     Events.VoiceStateUpdate,

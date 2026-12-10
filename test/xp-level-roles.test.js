@@ -438,7 +438,7 @@ describe('Durable level-range roles', () => {
       'DROP TABLE xp_level_role_sweeps; ALTER TABLE xp_jobs DROP COLUMN role_ids_json; PRAGMA user_version=11;',
     );
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 13);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 14);
     assert.deepEqual(
       db.prepare('SELECT * FROM xp_jobs ORDER BY id').all(),
       before,
@@ -474,6 +474,6 @@ describe('Durable level-range roles', () => {
     );
     db.exec('DROP VIEW xp_level_role_sweeps');
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 13);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 14);
   });
 });

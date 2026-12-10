@@ -11,7 +11,9 @@ const logColors = Object.freeze({
   raffle: 0x9b59b6,
   gift: 0x3498db,
   xp: 0xf1c40f,
+  forum: 0xe67e22,
 });
+export const XP_LOG_KINDS = Object.freeze(Object.keys(logColors));
 const sources = new AsyncLocalStorage();
 const snowflake = (value) =>
   typeof value === 'string' && /^\d{17,20}$/.test(value);
@@ -133,6 +135,10 @@ export function captureXpLogMessage(message) {
 const fieldValue = (key, value) => {
   if (['actorId', 'userId', 'winnerId'].includes(key)) return `<@${value}>`;
   if (key === 'roleId') return `<@&${value}>`;
+  if (key === 'roleIds') return value.map((id) => `<@&${id}>`).join(' ');
+  if (key === 'forumId') return `<#${value}>`;
+  if (['threshold', 'reactionCount'].includes(key))
+    return XP_KO.numberValue(value);
   if (key === 'operation') return XP_KO.logOperations[value];
   if (key === 'forfeited') return XP_KO.logFields.forfeited;
   if (key === 'reason')
@@ -160,10 +166,14 @@ export class XpLogs {
     this.running = null;
   }
 
-  enqueue(kind, eventKey, title, details, message = null) {
+  enqueue(kind, eventKey, title, details, message = null, mentionRoleIds = []) {
     const channelId = this.store.settings(this.guildId, 'logs').value[kind];
     if (!channelId) return;
+    const roles = mentionRoleIds.filter(snowflake);
     let body = {
+      ...(roles.length
+        ? { content: roles.map((id) => `<@&${id}>`).join(' ') }
+        : {}),
       embeds: [
         compactXpEmbed({
           title: XP_KO.logTitles[title],
@@ -185,7 +195,9 @@ export class XpLogs {
             })),
         }),
       ],
-      allowed_mentions: { parse: [], replied_user: false },
+      allowed_mentions: roles.length
+        ? { parse: [], replied_user: false, roles }
+        : { parse: [], replied_user: false },
     };
     const source = sources.getStore();
     const direct = messageDetail(message, null, this.guildId);
@@ -231,7 +243,7 @@ export class XpLogs {
   }
 
   status() {
-    return ['purchase', 'raffle', 'gift', 'xp'].map((kind) => ({
+    return XP_LOG_KINDS.map((kind) => ({
       kind,
       ...this.db
         .prepare(

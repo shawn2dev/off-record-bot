@@ -583,6 +583,7 @@ describe('Dashboard and bot shared-service integration', () => {
       raffle: null,
       gift: null,
       xp: null,
+      forum: null,
     });
     const saved = await call(
       XP_OWNER_ID,
@@ -625,7 +626,7 @@ describe('Dashboard and bot shared-service integration', () => {
     expect((await call(USER, '/api/channels')).items[0].name).to.equal(
       '▸역할구매로그',
     );
-    expect((await call(USER, '/api/logs')).items).to.have.length(4);
+    expect((await call(USER, '/api/logs')).items).to.have.length(5);
     expect((await call(USER, '/api/me')).permissionCatalog).to.include(
       'logs.manage',
     );

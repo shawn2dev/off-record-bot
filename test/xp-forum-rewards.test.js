@@ -1,0 +1,330 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, describe, it } from 'mocha';
+import { XpStore } from '../src/xp-store.js';
+import { XpEconomy } from '../src/xp-economy.js';
+import { XP_OWNER_ID } from '../src/xp-settings.js';
+import { forumPostHasImage } from '../src/xp-forum-rewards.js';
+
+const guildId = '111111111111111111';
+const userId = '222222222222222222';
+const forumId = '333333333333333333';
+const roleA = '444444444444444444';
+const roleB = '555555555555555555';
+const adminRole = '666666666666666666';
+const logChannel = '777777777777777777';
+const DISCORD_EPOCH = 1420070400000n;
+const snowflakeAt = (time, n = 0) =>
+  String(((BigInt(time) - DISCORD_EPOCH) << 22n) + BigInt(n));
+
+describe('Forum reaction rewards', () => {
+  let store, economy, members, posts, users, logs, now, access;
+  beforeEach(() => {
+    now = 1800000000000;
+    access = true;
+    store = new XpStore(':memory:');
+    members = new Map(
+      [XP_OWNER_ID, userId].map((id) => [
+        id,
+        {
+          userId: id,
+          bot: false,
+          joinedAt: 1,
+          roleIds: [],
+          nickname: null,
+          displayName: 'member',
+          manageable: true,
+        },
+      ]),
+    );
+    for (const id of members.keys()) store.activate(guildId, id, now, 1);
+    posts = new Map();
+    users = new Map();
+    logs = [];
+    const roles = [roleA, roleB, adminRole].map((id) => ({
+      id,
+      name: id,
+      managed: false,
+      dangerous: false,
+      manageable: true,
+    }));
+    const change = async (id, role, expected, add) => {
+      expected.guard();
+      const member = members.get(id);
+      member.roleIds = member.roleIds
+        .filter((value) => value !== role)
+        .concat(add ? [role] : []);
+    };
+    economy = new XpEconomy(store, {
+      guildId,
+      clock: () => now,
+      rng: () => 0,
+      discord: {
+        member: async (id) => structuredClone(members.get(id) ?? null),
+        roles: async () => structuredClone(roles),
+        addRole: (id, role, expected) => change(id, role, expected, true),
+        removeRole: (id, role, expected) => change(id, role, expected, false),
+        logChannel: async () => ({ id: logChannel }),
+        logMessage: async (channelId, body) => {
+          logs.push(body);
+          return { id: snowflakeAt(now, logs.length) };
+        },
+        forums: async () => [{ id: forumId, readable: true }],
+        messageContentAccess: async () => access,
+        forumPost: async (id) =>
+          posts.has(id) ? structuredClone(posts.get(id)) : { deleted: true },
+        reactionUsers: async (id, emoji, { type, after }) => {
+          const list = (users.get(`${id}:${emoji}:${type}`) ?? []).filter(
+            (user) => !after || BigInt(user.id) > BigInt(after),
+          );
+          return list.slice(0, 100);
+        },
+      },
+    });
+  });
+  afterEach(async () => {
+    await economy.close();
+    store.close();
+  });
+
+  const configure = (patch) =>
+    economy.execute('settings.update', XP_OWNER_ID, {
+      section: 'forumrewards',
+      version: store.settings(guildId, 'forumrewards').version,
+      patch,
+    });
+  const enable = (roleMode = 'keep') =>
+    configure({
+      enabled: true,
+      adminRoleIds: [adminRole],
+      forums: [
+        {
+          channelId: forumId,
+          roleMode,
+          tiers: [
+            { count: 2, xp: 100, roleId: roleA },
+            { count: 4, xp: 300, roleId: roleB },
+          ],
+        },
+      ],
+    });
+  const reactors = (count, extra = []) =>
+    Array.from({ length: count }, (_, index) => ({
+      id: String(800000000000000000n + BigInt(index)),
+      bot: false,
+    })).concat(extra);
+  const post = (reactions, { hasImage = true, created = now + 1 } = {}) => {
+    const id = snowflakeAt(created);
+    posts.set(id, {
+      id,
+      deleted: false,
+      parentId: forumId,
+      authorId: userId,
+      authorBot: false,
+      hasImage,
+      reactions: [
+        { emoji: '%F0%9F%91%8D', count: reactions.length, burst: false },
+      ],
+    });
+    users.set(`${id}:%F0%9F%91%8D:0`, reactions);
+    return id;
+  };
+  const process = async (id) => {
+    economy.forum.signal(id, forumId);
+    now += 5000;
+    await economy.forum.tick();
+  };
+  const drainRoles = async () => {
+    for (let i = 0; i < 10; i += 1) await economy.tick();
+    await economy.forum.running;
+  };
+  const balance = () =>
+    Math.floor(store.member(guildId, userId).xp_milli / 1000);
+  const deliveries = () =>
+    store.database
+      .prepare(
+        "SELECT event_key, payload_json FROM xp_log_deliveries WHERE kind = 'forum' ORDER BY id",
+      )
+      .all();
+
+  it('detects image attachments and image embeds only', () => {
+    assert.equal(
+      forumPostHasImage({ attachments: [{ content_type: 'image/png' }] }),
+      true,
+    );
+    assert.equal(
+      forumPostHasImage({ attachments: [{ filename: 'photo.JPG' }] }),
+      true,
+    );
+    assert.equal(forumPostHasImage({ embeds: [{ type: 'gifv' }] }), true);
+    assert.equal(
+      forumPostHasImage({
+        attachments: [{ filename: 'a.txt', content_type: 'text/plain' }],
+        embeds: [{ type: 'link' }],
+      }),
+      false,
+    );
+  });
+
+  it('rejects unordered tiers, duplicate roles and roles shared with other features', async () => {
+    await assert.rejects(
+      configure({
+        enabled: true,
+        adminRoleIds: [],
+        forums: [
+          {
+            channelId: forumId,
+            roleMode: 'keep',
+            tiers: [
+              { count: 4, xp: 1, roleId: null },
+              { count: 2, xp: 1, roleId: null },
+            ],
+          },
+        ],
+      }),
+      { code: 'INVALID_SETTINGS' },
+    );
+    await assert.rejects(
+      configure({
+        enabled: true,
+        adminRoleIds: [],
+        forums: [
+          {
+            channelId: forumId,
+            roleMode: 'keep',
+            tiers: [
+              { count: 2, xp: 1, roleId: roleA },
+              { count: 4, xp: 1, roleId: roleA },
+            ],
+          },
+        ],
+      }),
+      { code: 'INVALID_SETTINGS' },
+    );
+    await economy.execute('settings.update', XP_OWNER_ID, {
+      section: 'levelroles',
+      version: store.settings(guildId, 'levelroles').version,
+      patch: {
+        enabled: true,
+        rules: [{ roleId: roleA, fromLevel: 0, removeLevel: null }],
+      },
+    });
+    await assert.rejects(enable(), { code: 'FORUM_ROLE_CONFLICT' });
+  });
+
+  it('awards each reached tier once, excluding the author and bots, and ignores older posts', async () => {
+    await enable();
+    const old = post(reactors(5), { created: now - 1000 });
+    await process(old);
+    assert.equal(balance(), 0);
+
+    const id = post(
+      reactors(2, [
+        { id: userId, bot: false },
+        { id: '999999999999999999', bot: true },
+      ]),
+    );
+    await process(id);
+    assert.equal(balance(), 100);
+    users.set(`${id}:%F0%9F%91%8D:0`, reactors(5));
+    posts.get(id).reactions[0].count = 5;
+    await process(id);
+    await process(id);
+    assert.equal(balance(), 400);
+    await drainRoles();
+    assert.deepEqual(members.get(userId).roleIds.sort(), [roleA, roleB]);
+
+    users.set(`${id}:%F0%9F%91%8D:0`, reactors(1));
+    posts.get(id).reactions[0].count = 1;
+    await process(id);
+    await drainRoles();
+    assert.equal(balance(), 400);
+    assert.deepEqual(members.get(userId).roleIds.sort(), [roleA, roleB]);
+    assert.deepEqual(
+      deliveries().map((row) => row.event_key),
+      [],
+      'no log channel configured',
+    );
+  });
+
+  it('keeps only the highest tier role in highest mode', async () => {
+    await enable('highest');
+    const id = post(reactors(4));
+    await process(id);
+    await drainRoles();
+    assert.deepEqual(members.get(userId).roleIds, [roleB]);
+  });
+
+  it('revokes when images are removed, recovers up to the balance, mentions admins and never re-awards', async () => {
+    await economy.execute('settings.update', XP_OWNER_ID, {
+      section: 'logs',
+      version: store.settings(guildId, 'logs').version,
+      patch: { forum: logChannel },
+    });
+    await enable();
+    const first = post(reactors(2));
+    await process(first);
+    const second = post(reactors(2), { created: now + 2 });
+    await process(second);
+    await drainRoles();
+    assert.equal(balance(), 200);
+    assert.deepEqual(members.get(userId).roleIds, [roleA]);
+
+    await economy.execute('xp.adjust', XP_OWNER_ID, {
+      userId,
+      amount: 150,
+      operation: 'remove',
+      reason: 'test',
+      key: 'spend',
+    });
+    posts.get(first).hasImage = false;
+    await process(first);
+    await drainRoles();
+    assert.equal(balance(), 0);
+    assert.deepEqual(
+      members.get(userId).roleIds,
+      [roleA],
+      'role stays while another post still earns it',
+    );
+    const revoke = deliveries().find((row) =>
+      row.event_key.endsWith(`${first}:revoke`),
+    );
+    const payload = JSON.parse(revoke.payload_json);
+    assert.equal(payload.content, `<@&${adminRole}>`);
+    assert.deepEqual(payload.allowed_mentions.roles, [adminRole]);
+
+    posts.get(first).hasImage = true;
+    await process(first);
+    assert.equal(balance(), 0);
+
+    posts.delete(second);
+    await process(second);
+    await drainRoles();
+    assert.deepEqual(members.get(userId).roleIds, []);
+    assert.equal(
+      store.database
+        .prepare(
+          "SELECT COUNT(*) AS n FROM xp_forum_posts WHERE state = 'revoked'",
+        )
+        .get().n,
+      2,
+    );
+  });
+
+  it('pauses processing without content access instead of revoking', async () => {
+    await enable();
+    const id = post(reactors(2));
+    await process(id);
+    assert.equal(balance(), 100);
+    access = false;
+    posts.get(id).hasImage = false;
+    await process(id);
+    assert.equal(balance(), 100, 'stale cached access must not revoke');
+    economy.forum.access = null;
+    await process(id);
+    assert.equal(balance(), 100);
+    access = true;
+    economy.forum.access = null;
+    await process(id);
+    assert.equal(balance(), 0);
+  });
+});

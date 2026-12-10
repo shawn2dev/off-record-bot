@@ -1,0 +1,547 @@
+import { XpError } from './xp-errors.js';
+import { recordXpDiagnostic } from './xp-audit.js';
+import { enqueueLevelRoles } from './xp-level-roles.js';
+
+export const FORUM_REWARD_LIMITS = Object.freeze({
+  forums: 20,
+  tiers: 20,
+  adminRoles: 20,
+  count: 1000,
+  xp: 1000000,
+});
+const DISCORD_EPOCH = 1420070400000n;
+const AUDIT_INTERVAL_MS = 6 * 3600000;
+const SIGNAL_DELAY_MS = 4000;
+const RETRY_DELAY_MS = 60000;
+const ACCESS_CACHE_MS = 600000;
+const MAX_REACTION_PAGES = 20;
+const snowflake = (value) =>
+  typeof value === 'string' && /^\d{17,20}$/.test(value);
+const imageName = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|bmp|tiff?)$/i;
+
+export function snowflakeTime(id) {
+  return Number((BigInt(id) >> 22n) + DISCORD_EPOCH);
+}
+
+export function forumPostHasImage(message) {
+  return (
+    (message.attachments ?? []).some(
+      (file) =>
+        String(file.content_type ?? '').startsWith('image/') ||
+        imageName.test(String(file.filename ?? '')),
+    ) ||
+    (message.embeds ?? []).some((embed) =>
+      ['image', 'gifv'].includes(embed.type),
+    )
+  );
+}
+
+export function forumRewardSettings(store, guildId) {
+  return store.settings(guildId, 'forumrewards').value;
+}
+
+export function forumRewardRoleIds(store, guildId) {
+  const ids = new Set(
+    forumRewardSettings(store, guildId).forums.flatMap((forum) =>
+      forum.tiers.map((tier) => tier.roleId).filter(Boolean),
+    ),
+  );
+  for (const row of store.database
+    .prepare(
+      'SELECT DISTINCT role_id FROM xp_forum_rewards WHERE guild_id = ? AND role_id IS NOT NULL',
+    )
+    .all(guildId))
+    ids.add(row.role_id);
+  return [...ids];
+}
+
+export function memberForumRoleIds(store, guildId, userId) {
+  return store.database
+    .prepare(
+      'SELECT DISTINCT role_id FROM xp_forum_rewards WHERE guild_id = ? AND user_id = ? AND role_id IS NOT NULL',
+    )
+    .all(guildId, userId)
+    .map((row) => row.role_id);
+}
+
+export function isForumRewardRole(store, guildId, roleId) {
+  return forumRewardRoleIds(store, guildId).includes(roleId);
+}
+
+// Earned roles stay tied to the achievement; only the per-forum display mode is read from current settings.
+export function forumRoleDesired(store, guildId, userId, roleId) {
+  const rows = store.database
+    .prepare(
+      `SELECT forum_id, threshold, role_id FROM xp_forum_rewards
+       WHERE guild_id = ? AND user_id = ? AND revoked_at IS NULL AND role_id IS NOT NULL`,
+    )
+    .all(guildId, userId);
+  const forums = forumRewardSettings(store, guildId).forums;
+  return rows.some((row) => {
+    if (row.role_id !== roleId) return false;
+    const mode =
+      forums.find((forum) => forum.channelId === row.forum_id)?.roleMode ??
+      'keep';
+    if (mode !== 'highest') return true;
+    const highest = rows
+      .filter((item) => item.forum_id === row.forum_id)
+      .reduce((best, item) => (item.threshold > best.threshold ? item : best));
+    return highest.role_id === roleId;
+  });
+}
+
+export function validateForumRewardSettings(value, isObject) {
+  const tierKeys = ['count', 'roleId', 'xp'];
+  const forumKeys = ['addedAt', 'channelId', 'roleMode', 'tiers'];
+  const forums = value.forums;
+  const roles = Array.isArray(forums)
+    ? forums.flatMap((forum) =>
+        Array.isArray(forum?.tiers)
+          ? forum.tiers.map((tier) => tier?.roleId).filter(Boolean)
+          : [],
+      )
+    : [];
+  return (
+    typeof value.enabled === 'boolean' &&
+    Array.isArray(value.adminRoleIds) &&
+    value.adminRoleIds.length <= FORUM_REWARD_LIMITS.adminRoles &&
+    new Set(value.adminRoleIds).size === value.adminRoleIds.length &&
+    value.adminRoleIds.every(snowflake) &&
+    Array.isArray(forums) &&
+    forums.length <= FORUM_REWARD_LIMITS.forums &&
+    new Set(forums.map((forum) => forum?.channelId)).size === forums.length &&
+    new Set(roles).size === roles.length &&
+    forums.every(
+      (forum) =>
+        isObject(forum) &&
+        Object.keys(forum).every((key) => forumKeys.includes(key)) &&
+        snowflake(forum.channelId) &&
+        ['keep', 'highest'].includes(forum.roleMode) &&
+        (forum.addedAt === undefined ||
+          (Number.isSafeInteger(forum.addedAt) && forum.addedAt >= 0)) &&
+        Array.isArray(forum.tiers) &&
+        forum.tiers.length >= 1 &&
+        forum.tiers.length <= FORUM_REWARD_LIMITS.tiers &&
+        forum.tiers.every(
+          (tier, index) =>
+            isObject(tier) &&
+            Object.keys(tier).sort().join(',') === tierKeys.join(',') &&
+            Number.isSafeInteger(tier.count) &&
+            tier.count >= 1 &&
+            tier.count <= FORUM_REWARD_LIMITS.count &&
+            (index === 0 || tier.count > forum.tiers[index - 1].count) &&
+            Number.isSafeInteger(tier.xp) &&
+            tier.xp >= 0 &&
+            tier.xp <= FORUM_REWARD_LIMITS.xp &&
+            (tier.roleId === null || snowflake(tier.roleId)) &&
+            (tier.xp > 0 || tier.roleId !== null),
+        ),
+    )
+  );
+}
+
+export function stampForumRewardSettings(value, current, timestamp) {
+  const enabling = value.enabled && !current.enabled;
+  return {
+    ...value,
+    forums: value.forums.map((forum) => {
+      const previous = current.forums.find(
+        (item) => item.channelId === forum.channelId,
+      );
+      return {
+        ...forum,
+        addedAt:
+          !enabling && previous?.addedAt !== undefined
+            ? previous.addedAt
+            : timestamp,
+      };
+    }),
+  };
+}
+
+export class XpForumRewards {
+  constructor(economy) {
+    this.economy = economy;
+    this.store = economy.store;
+    this.db = economy.db;
+    this.guildId = economy.guildId;
+    this.signals = new Map();
+    this.running = null;
+    this.access = null;
+    this.lastAudit = 0;
+  }
+
+  get clock() {
+    return this.economy.clock;
+  }
+
+  settings() {
+    return forumRewardSettings(this.store, this.guildId);
+  }
+
+  signal(postId, parentId = null) {
+    if (!snowflake(postId)) return;
+    const config = this.settings();
+    if (!config.enabled) return;
+    if (
+      parentId &&
+      !config.forums.some((forum) => forum.channelId === parentId) &&
+      !this.tracked(postId)
+    )
+      return;
+    const due = this.clock() + SIGNAL_DELAY_MS;
+    if (!this.signals.has(postId) || this.signals.get(postId) > due)
+      this.signals.set(postId, due);
+    if (this.signals.size > 5000)
+      this.signals.delete(this.signals.keys().next().value);
+  }
+
+  tracked(postId) {
+    return this.db
+      .prepare(
+        'SELECT * FROM xp_forum_posts WHERE guild_id = ? AND post_id = ?',
+      )
+      .get(this.guildId, postId);
+  }
+
+  status() {
+    const counts = this.db
+      .prepare(
+        `SELECT COUNT(*) AS posts,
+           COALESCE(SUM(CASE WHEN state = 'revoked' THEN 1 ELSE 0 END), 0) AS revoked
+         FROM xp_forum_posts WHERE guild_id = ?`,
+      )
+      .get(this.guildId);
+    const recent = this.db
+      .prepare(
+        `SELECT post_id AS postId, threshold, user_id AS userId, forum_id AS forumId,
+           xp, role_id AS roleId, awarded_at AS awardedAt, revoked_at AS revokedAt,
+           recovered_xp AS recoveredXp, shortfall_xp AS shortfallXp
+         FROM xp_forum_rewards WHERE guild_id = ?
+         ORDER BY COALESCE(revoked_at, awarded_at) DESC LIMIT 20`,
+      )
+      .all(this.guildId);
+    return {
+      contentAccess: this.access?.value ?? null,
+      pending: this.signals.size,
+      posts: counts.posts,
+      revoked: counts.revoked,
+      recent: this.store.withMemberNames(this.guildId, recent),
+    };
+  }
+
+  tick() {
+    if (this.running) return this.running;
+    this.running = this.run()
+      .catch((error) =>
+        recordXpDiagnostic(
+          this.store,
+          this.guildId,
+          { source: 'forum', code: 'FORUM_REWARD_FAILED', level: 'error' },
+          error,
+        ),
+      )
+      .finally(() => {
+        this.running = null;
+      });
+    return this.running;
+  }
+
+  available() {
+    return !this.economy.closed && this.economy.isAvailable();
+  }
+
+  async contentAccess(fresh = false) {
+    if (!fresh && this.access && this.access.expiresAt > this.clock())
+      return this.access.value;
+    const value = await this.economy.discord.messageContentAccess();
+    if (!value && this.access?.value !== false)
+      recordXpDiagnostic(this.store, this.guildId, {
+        source: 'forum',
+        code: 'FORUM_CONTENT_INTENT_MISSING',
+        level: 'warning',
+      });
+    this.access = { value, expiresAt: this.clock() + ACCESS_CACHE_MS };
+    return value;
+  }
+
+  async run() {
+    if (
+      !this.available() ||
+      !this.settings().enabled ||
+      this.store.botStatus(this.guildId).paused
+    )
+      return;
+    const now = this.clock();
+    let postId = [...this.signals].find(([, due]) => due <= now)?.[0];
+    if (!postId && now - this.lastAudit >= 10000) {
+      this.lastAudit = now;
+      postId = this.db
+        .prepare(
+          `SELECT post_id FROM xp_forum_posts WHERE guild_id = ? AND state = 'active'
+           AND next_check_at <= ? ORDER BY next_check_at, post_id LIMIT 1`,
+        )
+        .get(this.guildId, now)?.post_id;
+    }
+    if (!postId) return;
+    if (!(await this.contentAccess())) return;
+    this.signals.delete(postId);
+    try {
+      await this.check(postId);
+    } catch (error) {
+      if (this.tracked(postId))
+        this.db
+          .prepare(
+            'UPDATE xp_forum_posts SET next_check_at = ?, attempts = attempts + 1 WHERE guild_id = ? AND post_id = ?',
+          )
+          .run(this.clock() + RETRY_DELAY_MS, this.guildId, postId);
+      else this.signals.set(postId, this.clock() + RETRY_DELAY_MS);
+      recordXpDiagnostic(
+        this.store,
+        this.guildId,
+        {
+          source: 'forum',
+          code: 'FORUM_REWARD_CHECK_FAILED',
+          level: error instanceof XpError ? 'warning' : 'error',
+          channelId: postId,
+        },
+        error,
+      );
+    }
+  }
+
+  async check(postId) {
+    const config = this.settings();
+    const tracked = this.tracked(postId);
+    if (tracked?.state === 'revoked') return;
+    const post = await this.economy.discord.forumPost(postId);
+    if (!this.available()) throw new XpError('UNAVAILABLE');
+    if (post.deleted) {
+      if (tracked) this.revoke(tracked, 'POST_DELETED');
+      return;
+    }
+    const forumId = tracked?.forum_id ?? post.parentId;
+    const forum = config.forums.find((item) => item.channelId === forumId);
+    if (!forum || post.authorBot) return this.checked(tracked);
+    if (!post.hasImage) {
+      // Without Message Content access Discord hides attachments; never revoke on that basis.
+      if (tracked && (await this.contentAccess(true)))
+        this.revoke(this.tracked(postId), 'IMAGES_REMOVED');
+      return;
+    }
+    if (!tracked && snowflakeTime(postId) < (forum.addedAt ?? Infinity)) return;
+    const awarded = new Set(
+      this.db
+        .prepare(
+          'SELECT threshold FROM xp_forum_rewards WHERE guild_id = ? AND post_id = ?',
+        )
+        .all(this.guildId, postId)
+        .map((row) => row.threshold),
+    );
+    const pending = forum.tiers.filter((tier) => !awarded.has(tier.count));
+    if (!pending.length) return this.checked(tracked);
+    const count = await this.reactionCount(post, pending[0].count);
+    const reached = pending.filter((tier) => tier.count <= count);
+    if (reached.length) this.award(post, forum, reached, count);
+    this.checked(this.tracked(postId));
+  }
+
+  checked(tracked) {
+    if (!tracked) return;
+    this.db
+      .prepare(
+        'UPDATE xp_forum_posts SET checked_at = ?, next_check_at = ?, attempts = 0 WHERE guild_id = ? AND post_id = ?',
+      )
+      .run(
+        this.clock(),
+        this.clock() + AUDIT_INTERVAL_MS,
+        this.guildId,
+        tracked.post_id,
+      );
+  }
+
+  async reactionCount(post, minimum) {
+    let best = 0;
+    for (const reaction of post.reactions) {
+      if (reaction.count < minimum || reaction.count <= best) continue;
+      const users = new Set();
+      for (const type of reaction.burst ? [0, 1] : [0]) {
+        let after;
+        for (let page = 0; page < MAX_REACTION_PAGES; page += 1) {
+          const batch = await this.economy.discord.reactionUsers(
+            post.id,
+            reaction.emoji,
+            { type, after },
+          );
+          for (const user of batch)
+            if (!user.bot && user.id !== post.authorId) users.add(user.id);
+          if (batch.length < 100) break;
+          after = batch.at(-1).id;
+        }
+      }
+      best = Math.max(best, users.size);
+    }
+    return best;
+  }
+
+  award(post, forum, tiers, reactionCount) {
+    const userId = post.authorId;
+    const timestamp = this.clock();
+    if (!this.store.member(this.guildId, userId)?.active) return;
+    if (this.economy.activeGames.has(userId))
+      throw new XpError('GAME_IN_PROGRESS');
+    const logs = [];
+    this.store.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO xp_forum_posts
+             (guild_id, post_id, forum_id, author_id, state, next_check_at, created_at)
+           VALUES (?, ?, ?, ?, 'active', ?, ?)`,
+        )
+        .run(
+          this.guildId,
+          post.id,
+          forum.channelId,
+          userId,
+          timestamp + AUDIT_INTERVAL_MS,
+          timestamp,
+        );
+      for (const tier of tiers) {
+        const inserted = this.db
+          .prepare(
+            `INSERT OR IGNORE INTO xp_forum_rewards
+               (guild_id, post_id, threshold, user_id, forum_id, xp, role_id, awarded_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            this.guildId,
+            post.id,
+            tier.count,
+            userId,
+            forum.channelId,
+            tier.xp,
+            tier.roleId,
+            timestamp,
+          );
+        if (!inserted.changes) continue;
+        if (tier.xp > 0)
+          this.store.applyXp(this.guildId, userId, tier.xp * 1000, {
+            key: `forum:${post.id}:${tier.count}`,
+            kind: 'forum_reward',
+            timestamp,
+          });
+        const details = {
+          userId,
+          forumId: forum.channelId,
+          threshold: tier.count,
+          reactionCount,
+          amountXp: tier.xp || null,
+          roleId: tier.roleId,
+        };
+        this.audit('forum.reward', { postId: post.id, ...details });
+        logs.push([
+          `forum:${post.id}:${tier.count}:reward`,
+          'forumReward',
+          details,
+        ]);
+      }
+      const roleIds = tiers.map((tier) => tier.roleId).filter(Boolean);
+      if (roleIds.length)
+        enqueueLevelRoles(this.store, this.guildId, userId, timestamp, roleIds);
+    });
+    for (const [key, title, details] of logs)
+      this.economy.logs.enqueue('forum', key, title, details, {
+        id: post.id,
+        channelId: post.id,
+      });
+  }
+
+  revoke(tracked, reason) {
+    const userId = tracked.author_id;
+    if (this.economy.activeGames.has(userId))
+      throw new XpError('GAME_IN_PROGRESS');
+    const timestamp = this.clock();
+    let log = null;
+    this.store.transaction(() => {
+      const rows = this.db
+        .prepare(
+          'SELECT * FROM xp_forum_rewards WHERE guild_id = ? AND post_id = ? AND revoked_at IS NULL ORDER BY threshold',
+        )
+        .all(this.guildId, tracked.post_id);
+      let recoveredXp = 0;
+      let shortfallXp = 0;
+      for (const row of rows) {
+        const member = this.store.member(this.guildId, userId);
+        const available = member?.active
+          ? Math.floor(member.xp_milli / 1000)
+          : 0;
+        const recovered = Math.min(row.xp, available);
+        if (recovered > 0)
+          this.store.applyXp(this.guildId, userId, -recovered * 1000, {
+            key: `forum-revoke:${row.post_id}:${row.threshold}`,
+            kind: 'forum_revoke',
+            timestamp,
+          });
+        recoveredXp += recovered;
+        shortfallXp += row.xp - recovered;
+        this.db
+          .prepare(
+            `UPDATE xp_forum_rewards SET revoked_at = ?, recovered_xp = ?, shortfall_xp = ?
+             WHERE guild_id = ? AND post_id = ? AND threshold = ?`,
+          )
+          .run(
+            timestamp,
+            recovered,
+            row.xp - recovered,
+            this.guildId,
+            row.post_id,
+            row.threshold,
+          );
+      }
+      this.db
+        .prepare(
+          `UPDATE xp_forum_posts SET state = 'revoked', revoked_at = ?, revoke_reason = ?
+           WHERE guild_id = ? AND post_id = ?`,
+        )
+        .run(timestamp, reason, this.guildId, tracked.post_id);
+      const roleIds = rows.map((row) => row.role_id).filter(Boolean);
+      if (roleIds.length)
+        enqueueLevelRoles(this.store, this.guildId, userId, timestamp, roleIds);
+      if (!rows.length) return;
+      const details = {
+        userId,
+        forumId: tracked.forum_id,
+        reason: `FORUM_${reason}`,
+        recoveredXp,
+        shortfallXp: shortfallXp || null,
+        roleIds: roleIds.length ? roleIds : null,
+      };
+      this.audit('forum.revoke', { postId: tracked.post_id, ...details });
+      log = details;
+    });
+    if (!log) return;
+    const mentions = log.shortfallXp ? this.settings().adminRoleIds : [];
+    this.economy.logs.enqueue(
+      'forum',
+      `forum:${tracked.post_id}:revoke`,
+      'forumRevoke',
+      log,
+      { id: tracked.post_id, channelId: tracked.post_id },
+      mentions,
+    );
+  }
+
+  audit(action, details) {
+    this.db
+      .prepare(
+        'INSERT INTO xp_audit (guild_id, actor_id, action, details_json, created_at) VALUES (?, ?, ?, ?, ?)',
+      )
+      .run(
+        this.guildId,
+        'system',
+        action,
+        JSON.stringify(details),
+        this.clock(),
+      );
+  }
+}

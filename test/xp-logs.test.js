@@ -106,6 +106,7 @@ describe('Durable configured Discord logs', () => {
       raffle: null,
       gift: null,
       xp: null,
+      forum: null,
     });
     for (const patch of [
       { gift: '' },
@@ -870,7 +871,7 @@ describe('Durable configured Discord logs', () => {
     migrateXpDatabase(store.database);
     expect(
       store.database.prepare('PRAGMA user_version').get().user_version,
-    ).to.equal(13);
+    ).to.equal(14);
     expect(snapshot()).to.deep.equal(before);
     expect(records()).to.have.length(0);
   });

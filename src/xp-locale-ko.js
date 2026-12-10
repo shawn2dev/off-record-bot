@@ -245,6 +245,8 @@ export const XP_KO = Object.freeze({
     cancelled: '🚫 경험치 추첨 취소',
     gift: '🎁 경험치 선물',
     xp: '🛠️ 관리자 경험치 조정',
+    forumReward: '🏆 포럼 반응 보상 지급',
+    forumRevoke: '🧹 포럼 반응 보상 회수',
   }),
   logFields: Object.freeze({
     actorId: '실행자',
@@ -263,6 +265,12 @@ export const XP_KO = Object.freeze({
     memberCount: '대상 회원 수',
     reason: '사유',
     forfeited: '초기화 이전 경험치 복원 없음',
+    forumId: '포럼',
+    threshold: '달성 단계(반응 수)',
+    reactionCount: '현재 최다 반응 수',
+    recoveredXp: '회수한 경험치',
+    shortfallXp: '보유량 부족으로 회수하지 못한 경험치',
+    roleIds: '회수 검토 역할',
   }),
   logOperations: Object.freeze({ add: '추가', remove: '제거', set: '설정' }),
   logReasons: Object.freeze({
@@ -271,6 +279,8 @@ export const XP_KO = Object.freeze({
     SERVER_CHANGED: '봇의 대상 서버가 변경되었습니다.',
     ANNOUNCEMENT_FAILED: '추첨 참여 안내를 게시하지 못했습니다.',
     NO_CANDIDATES: '조건에 맞는 참여자가 없습니다.',
+    FORUM_IMAGES_REMOVED: '포스트 원문의 사진이 모두 삭제되었습니다.',
+    FORUM_POST_DELETED: '포스트가 삭제되었습니다.',
   }),
   amountOption: '경험치',
   amountDescription:

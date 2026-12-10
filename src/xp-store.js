@@ -6,6 +6,10 @@ import { assertXpSchema, migrateXpDatabase } from './xp-migrations.js';
 import { XpError } from './xp-errors.js';
 import { assertSafeShopRole } from './xp-role-policy.js';
 import {
+  forumRewardRoleIds,
+  stampForumRewardSettings,
+} from './xp-forum-rewards.js';
+import {
   enqueueLevelRoles,
   pendingLevelRoleIds,
   scheduleLevelRoleSync,
@@ -179,6 +183,8 @@ export class XpStore {
       value.voiceMuteReductionPercent = fallback.voiceMuteReductionPercent;
     if (section === 'activity' && !Object.hasOwn(value, 'levelTips'))
       value.levelTips = fallback.levelTips;
+    if (section === 'logs' && !Object.hasOwn(value, 'forum'))
+      value.forum = null;
     if (section === 'games') {
       value.slots = unifiedSlotSettings(value.slots);
       for (const config of Object.values(value)) delete config.cooldownSeconds;
@@ -270,9 +276,50 @@ export class XpStore {
       }
       if (current.version !== expectedVersion)
         throw new XpError('SETTINGS_CONFLICT');
-      const value = validateXpSettings(section, patch, current.value);
+      let value = validateXpSettings(section, patch, current.value);
+      const forumRoles = forumRewardRoleIds(this, guildId);
+      if (section === 'forumrewards') {
+        value = stampForumRewardSettings(value, current.value, timestamp);
+        const levelRoles = this.settings(guildId, 'levelroles').value.rules.map(
+          (rule) => rule.roleId,
+        );
+        const adminRoles = [
+          ...Object.keys(this.settings(guildId, 'access').value.adminRoles),
+          ...this.settings(guildId, 'raffle').value.adminRoleIds,
+        ];
+        const previousRoles = current.value.forums.flatMap((forum) =>
+          forum.tiers.map((tier) => tier.roleId),
+        );
+        for (const forum of value.forums)
+          for (const tier of forum.tiers) {
+            if (!tier.roleId) continue;
+            if (
+              levelRoles.includes(tier.roleId) ||
+              adminRoles.includes(tier.roleId) ||
+              this.database
+                .prepare(
+                  'SELECT 1 FROM xp_products WHERE guild_id=? AND role_id=?',
+                )
+                .get(guildId, tier.roleId)
+            )
+              throw new XpError('FORUM_ROLE_CONFLICT');
+            if (value.enabled || !previousRoles.includes(tier.roleId))
+              assertSafeShopRole(
+                actor.roles?.find((role) => role.id === tier.roleId),
+                guildId,
+                this,
+              );
+          }
+        for (const roleId of value.adminRoleIds)
+          if (actor.roles && !actor.roles.some((role) => role.id === roleId))
+            throw Object.assign(new XpError('ADMIN_ROLE_MISSING'), {
+              roleName: roleId,
+            });
+      }
       if (section === 'levelroles') {
         for (const rule of value.rules) {
+          if (forumRoles.includes(rule.roleId))
+            throw new XpError('FORUM_ROLE_CONFLICT');
           if (
             value.enabled ||
             !current.value.rules.some((old) => old.roleId === rule.roleId)
@@ -310,6 +357,8 @@ export class XpStore {
             ? Object.keys(value.adminRoles)
             : value.adminRoleIds;
         for (const roleId of roleIds) {
+          if (forumRoles.includes(roleId))
+            throw new XpError('FORUM_ROLE_CONFLICT');
           if (
             this.settings(guildId, 'levelroles').value.rules.some(
               (rule) => rule.roleId === roleId,
@@ -378,6 +427,15 @@ export class XpStore {
           timestamp,
           actor.userId,
         );
+      if (section === 'forumrewards') {
+        const users = this.database
+          .prepare(
+            'SELECT DISTINCT user_id FROM xp_forum_rewards WHERE guild_id = ? AND role_id IS NOT NULL AND revoked_at IS NULL',
+          )
+          .all(guildId);
+        for (const { user_id: userId } of users)
+          enqueueLevelRoles(this, guildId, userId, timestamp);
+      }
       if (section === 'levelroles')
         scheduleLevelRoleSync(
           this,
@@ -672,6 +730,8 @@ export class XpStore {
         'game_payout',
         'raffle_reserve',
         'raffle',
+        'forum_reward',
+        'forum_revoke',
       ].includes(kind) ||
       ([
         'reset',
@@ -679,6 +739,7 @@ export class XpStore {
         'purchase',
         'game_bet',
         'raffle_reserve',
+        'forum_revoke',
       ].includes(kind)
         ? deltaMilli > 0
         : kind !== 'adjust' && deltaMilli < 0) ||
