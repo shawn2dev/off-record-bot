@@ -10,6 +10,7 @@ import { XpTracker } from '../src/xp-tracker.js';
 import { migrateXpDatabase } from '../src/xp-migrations.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
 import { XP_KO } from '../src/xp-locale-ko.js';
+import { attendancePhase } from '../src/xp-attendance-image.js';
 import { handleXpInteraction, xpRankingReply, xpReply } from '../src/xp-bot.js';
 
 const owner = { userId: XP_OWNER_ID, roleIds: [] };
@@ -580,6 +581,33 @@ describe('Attendance counters and ranking interactions', () => {
     expect(png.data.subarray(inside, inside + 3)).not.to.deep.equal(
       png.data.subarray(outside, outside + 3),
     );
+  });
+
+  it('themes the card by Seoul sunrise and sunset with two-hour twilight windows', () => {
+    const kst = (value) => Date.parse(`${value}+09:00`);
+    // Seoul on 2026-12-10: sunrise about 07:36, sunset about 17:14.
+    expect(attendancePhase(kst('2026-12-10T06:30'))).to.equal('night');
+    expect(attendancePhase(kst('2026-12-10T06:45'))).to.equal('twilight');
+    expect(attendancePhase(kst('2026-12-10T08:30'))).to.equal('twilight');
+    expect(attendancePhase(kst('2026-12-10T08:45'))).to.equal('day');
+    expect(attendancePhase(kst('2026-12-10T16:05'))).to.equal('day');
+    expect(attendancePhase(kst('2026-12-10T16:20'))).to.equal('twilight');
+    expect(attendancePhase(kst('2026-12-10T18:10'))).to.equal('twilight');
+    expect(attendancePhase(kst('2026-12-10T18:20'))).to.equal('night');
+    // Summer days are longer: 06:30 is already daytime in June.
+    expect(attendancePhase(kst('2026-06-21T06:30'))).to.equal('day');
+    const corner = (timestamp) => {
+      const reply = xpReply(
+        store,
+        { guildId: 'guild', user: { id: 'user' }, commandName: '출석' },
+        timestamp,
+      );
+      return [...PNG.sync.read(reply.files[0].attachment).data.subarray(0, 3)];
+    };
+    const day = corner(kst('2026-12-10T12:00'));
+    const night = corner(kst('2026-12-10T23:00'));
+    expect(day[2]).to.be.above(200);
+    expect(night[2]).to.be.below(100);
   });
 
   it('uses the Korean month for the calendar at midnight', () => {

@@ -25,7 +25,11 @@ import {
 } from './xp-data-epoch.js';
 import { XpTracker } from './xp-tracker.js';
 import { XP_KO } from './xp-locale-ko.js';
-import { attendanceImage } from './xp-attendance-image.js';
+import {
+  attendanceEmbedColor,
+  attendanceImage,
+  attendancePhase,
+} from './xp-attendance-image.js';
 import { compactXpEmbed, gameRecordFields } from './xp-embed.js';
 import { gameAnimationFrames, uploadedSlotAttachment } from './xp-game-ui.js';
 import {
@@ -345,8 +349,9 @@ export function xpReply(store, interaction, timestamp) {
       interaction.user.id,
       timestamp,
     );
+    const phase = attendancePhase(timestamp);
     embed
-      .setColor(0x80f6d5)
+      .setColor(attendanceEmbedColor(phase))
       .setTitle(XP_KO.attendanceTitle)
       .addFields(
         {
@@ -372,6 +377,7 @@ export function xpReply(store, interaction, timestamp) {
             ...calendar,
             streak: result.streak,
             total: result.total,
+            phase,
           }),
           name: 'attendance.png',
         },

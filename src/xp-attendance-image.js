@@ -7,17 +7,172 @@ const font = PNG.sync.read(Buffer.from(encodedFont.image, 'base64'));
 const { glyphs } = encodedFont;
 const copy = XP_KO.attendanceCard;
 const width = 768;
-const navy = [10, 17, 32];
-const panel = [17, 29, 47];
-const border = [42, 60, 80];
-const white = [241, 249, 255];
-const muted = [170, 191, 211];
-const future = [130, 151, 173];
-const mint = [128, 246, 213];
-const amber = [255, 210, 126];
-const blue = [163, 185, 255];
-const coral = [255, 169, 177];
-const mintShade = [26, 61, 65];
+const SEOUL = Object.freeze({ latitude: 37.5665, longitude: 126.978 });
+const KST_OFFSET_MINUTES = 540;
+const TWILIGHT_HALF_WINDOW_MINUTES = 60;
+
+const THEMES = Object.freeze({
+  day: {
+    embedColor: 0x3898f0,
+    sky: [
+      [0, [104, 190, 255]],
+      [0.45, [170, 222, 255]],
+      [1, [226, 244, 255]],
+    ],
+    glow: [255, 247, 214],
+    glowStrength: 0.55,
+    text: [30, 52, 88],
+    muted: [88, 110, 145],
+    future: [150, 168, 196],
+    accent: [40, 140, 235],
+    accentInk: [255, 255, 255],
+    accentTint: [214, 236, 255],
+    hero: [255, 255, 255, 0.82],
+    heroEdge: [255, 255, 255],
+    panel: [255, 255, 255, 0.78],
+    track: [205, 224, 245],
+    chip: [255, 255, 255, 0.6],
+    sunday: [232, 92, 108],
+    saturday: [64, 112, 232],
+    stats: [
+      [40, 140, 235],
+      [124, 98, 232],
+      [242, 150, 40],
+    ],
+    statTints: [
+      [214, 236, 255],
+      [232, 226, 255],
+      [255, 238, 212],
+    ],
+    gold: [242, 150, 40],
+    goldTint: [255, 238, 212],
+  },
+  twilight: {
+    embedColor: 0xff9a8b,
+    sky: [
+      [0, [66, 46, 122]],
+      [0.4, [176, 86, 140]],
+      [0.75, [242, 128, 118]],
+      [1, [255, 178, 120]],
+    ],
+    glow: [255, 214, 150],
+    glowStrength: 0.35,
+    text: [255, 246, 240],
+    muted: [246, 208, 214],
+    future: [214, 170, 186],
+    accent: [255, 196, 140],
+    accentInk: [70, 36, 78],
+    accentTint: [104, 56, 104],
+    hero: [52, 28, 72, 0.62],
+    heroEdge: [255, 196, 170],
+    panel: [48, 26, 66, 0.66],
+    track: [104, 66, 110],
+    chip: [255, 255, 255, 0.14],
+    sunday: [255, 156, 170],
+    saturday: [190, 186, 255],
+    stats: [
+      [255, 196, 140],
+      [255, 162, 196],
+      [255, 226, 130],
+    ],
+    statTints: [
+      [104, 56, 104],
+      [110, 48, 98],
+      [110, 70, 80],
+    ],
+    gold: [255, 226, 130],
+    goldTint: [110, 70, 80],
+  },
+  night: {
+    embedColor: 0xa8b8ff,
+    sky: [
+      [0, [16, 20, 56]],
+      [0.6, [12, 16, 42]],
+      [1, [8, 10, 28]],
+    ],
+    glow: [92, 84, 190],
+    glowStrength: 0.4,
+    text: [240, 244, 255],
+    muted: [172, 182, 222],
+    future: [116, 126, 168],
+    accent: [176, 196, 255],
+    accentInk: [18, 22, 58],
+    accentTint: [42, 50, 104],
+    hero: [30, 36, 84, 0.78],
+    heroEdge: [92, 104, 180],
+    panel: [24, 30, 70, 0.8],
+    track: [52, 60, 112],
+    chip: [255, 255, 255, 0.08],
+    sunday: [255, 160, 176],
+    saturday: [150, 182, 255],
+    stats: [
+      [176, 196, 255],
+      [208, 170, 255],
+      [255, 220, 130],
+    ],
+    statTints: [
+      [42, 50, 104],
+      [56, 44, 104],
+      [68, 58, 70],
+    ],
+    gold: [255, 220, 130],
+    goldTint: [68, 58, 70],
+  },
+});
+
+const radians = (degrees) => (degrees * Math.PI) / 180;
+
+// NOAA solar approximation; minutes after KST midnight for Seoul.
+export function seoulSunTimes(today) {
+  const [year, month, day] = today.split('-').map(Number);
+  const start = Date.UTC(year, 0, 1);
+  const dayOfYear = Math.round(
+    (Date.UTC(year, month - 1, day) - start) / 86400000,
+  );
+  const gamma = ((2 * Math.PI) / 365) * dayOfYear;
+  const equation =
+    229.18 *
+    (0.000075 +
+      0.001868 * Math.cos(gamma) -
+      0.032077 * Math.sin(gamma) -
+      0.014615 * Math.cos(2 * gamma) -
+      0.040849 * Math.sin(2 * gamma));
+  const declination =
+    0.006918 -
+    0.399912 * Math.cos(gamma) +
+    0.070257 * Math.sin(gamma) -
+    0.006758 * Math.cos(2 * gamma) +
+    0.000907 * Math.sin(2 * gamma) -
+    0.002697 * Math.cos(3 * gamma) +
+    0.00148 * Math.sin(3 * gamma);
+  const latitude = radians(SEOUL.latitude);
+  const hourAngle =
+    (Math.acos(
+      Math.cos(radians(90.833)) / (Math.cos(latitude) * Math.cos(declination)) -
+        Math.tan(latitude) * Math.tan(declination),
+    ) *
+      180) /
+    Math.PI;
+  const at = (angle) =>
+    720 - 4 * (SEOUL.longitude + angle) - equation + KST_OFFSET_MINUTES;
+  return { sunrise: at(hourAngle), sunset: at(-hourAngle) };
+}
+
+export function attendancePhase(timestamp) {
+  const local = new Date(timestamp + KST_OFFSET_MINUTES * 60000);
+  const today = local.toISOString().slice(0, 10);
+  const minutes = local.getUTCHours() * 60 + local.getUTCMinutes();
+  const { sunrise, sunset } = seoulSunTimes(today);
+  if (
+    Math.abs(minutes - sunrise) <= TWILIGHT_HALF_WINDOW_MINUTES ||
+    Math.abs(minutes - sunset) <= TWILIGHT_HALF_WINDOW_MINUTES
+  )
+    return 'twilight';
+  return minutes > sunrise && minutes < sunset ? 'day' : 'night';
+}
+
+export const attendanceEmbedColor = (phase) =>
+  (THEMES[phase] ?? THEMES.night).embedColor;
 
 const clamp = (value) => Math.max(0, Math.min(1, value));
 
@@ -44,7 +199,7 @@ function painter(image) {
     const endY = Math.min(h, bottom);
     for (let y = Math.max(0, Math.floor(top)); y < endY; y += 1)
       for (let x = startX; x < endX; x += 1) {
-        const alpha = clamp(coverage(x + 0.5, y + 0.5));
+        const alpha = clamp(coverage(x + 0.5, y + 0.5)) * (color[3] ?? 1);
         if (alpha > 0) pixel(x, y, color, alpha);
       }
   };
@@ -130,7 +285,7 @@ function painter(image) {
     x,
     baseline,
     size,
-    color = white,
+    color,
     { align = 'left', maxWidth = Infinity } = {},
   ) => {
     const measured = measure(value);
@@ -163,7 +318,7 @@ function painter(image) {
     }
     return measured * scale;
   };
-  return { rounded, circle, line, polygon, text };
+  return { paint, rounded, circle, line, polygon, text };
 }
 
 function drawIcon(
@@ -292,7 +447,143 @@ function drawIcon(
   }
 }
 
-export function attendanceImage({ today, days, streak, total, best }) {
+function hash(seed) {
+  let value = seed >>> 0;
+  return () => {
+    value = (value + 0x6d2b79f5) >>> 0;
+    let t = value;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function paintSky(image, theme) {
+  const { width: w, height: h, data } = image;
+  const stops = theme.sky;
+  for (let y = 0; y < h; y += 1) {
+    const t = y / (h - 1);
+    let index = 1;
+    while (index < stops.length - 1 && stops[index][0] < t) index += 1;
+    const [from, start] = stops[index - 1];
+    const [to, end] = stops[index];
+    const mix = clamp((t - from) / (to - from));
+    const base = start.map((value, i) => value + (end[i] - value) * mix);
+    const dy = ((y - 70) / 360) ** 2;
+    for (let x = 0; x < w; x += 1) {
+      const glow =
+        theme.glowStrength *
+        Math.max(0, 1 - Math.sqrt(((x - 640) / 560) ** 2 + dy)) ** 1.6;
+      const offset = (y * w + x) * 4;
+      for (let i = 0; i < 3; i += 1)
+        data[offset + i] = Math.round(
+          base[i] + (theme.glow[i] - base[i]) * glow,
+        );
+      data[offset + 3] = 255;
+    }
+  }
+}
+
+const PANELS = [
+  [32, 98, 736, 256],
+  [32, 272, 736, 354],
+  [32, 372, 736, Infinity],
+  [544, 37, 736, 75],
+];
+
+function paintScenery({ paint, circle, line }, phase, theme, height, seed) {
+  const random = hash(seed);
+  const halo = (cx, cy, radius, color, strength) =>
+    paint(
+      cx - radius,
+      cy - radius,
+      cx + radius,
+      cy + radius,
+      color,
+      (x, y) =>
+        strength * Math.max(0, 1 - Math.hypot(x - cx, y - cy) / radius) ** 2,
+    );
+  if (phase !== 'day') {
+    const count = phase === 'night' ? 90 : 34;
+    for (let i = 0; i < count; i += 1) {
+      const x = random() * width;
+      const y = random() * (phase === 'night' ? height : 260);
+      const size = random();
+      // Stars stay in the open sky so panels never show sparkles behind text.
+      if (
+        PANELS.some(
+          ([left, top, right, bottom]) =>
+            x > left - 6 && x < right + 6 && y > top - 6 && y < bottom + 6,
+        )
+      )
+        continue;
+      const tone = phase === 'night' ? [255, 255, 255] : [255, 236, 214];
+      if (size > 0.9) {
+        line(x - 4, y, x + 4, y, 1.2, [...tone, 0.7]);
+        line(x, y - 4, x, y + 4, 1.2, [...tone, 0.7]);
+      }
+      circle(x, y, 0.7 + size * 1.1, [...tone, 0.35 + size * 0.5]);
+    }
+  }
+  if (phase === 'night') {
+    const [cx, cy, r] = [490, 56, 21];
+    halo(cx, cy, r + 30, [255, 226, 160], 0.35);
+    paint(cx - r, cy - r, cx + r, cy + r, [255, 226, 150], (x, y) =>
+      Math.min(
+        r + 0.5 - Math.hypot(x - cx, y - cy),
+        Math.hypot(x - cx - 10, y - cy + 7) - r * 0.86 + 0.5,
+      ),
+    );
+  } else if (phase === 'day') {
+    const [cx, cy] = [490, 56];
+    halo(cx, cy, 52, [255, 246, 190], 0.6);
+    for (let i = 0; i < 8; i += 1) {
+      const angle = (i * Math.PI) / 4;
+      line(
+        cx + Math.cos(angle) * 22,
+        cy + Math.sin(angle) * 22,
+        cx + Math.cos(angle) * 29,
+        cy + Math.sin(angle) * 29,
+        3.4,
+        [255, 196, 64],
+      );
+    }
+    circle(cx, cy, 16, [255, 204, 72]);
+    circle(cx - 4, cy - 4, 6, [255, 232, 150, 0.8]);
+    const cloud = (x, y, s, alpha) => {
+      for (const [dx, dy, r] of [
+        [-18, 4, 12],
+        [0, -4, 17],
+        [19, 3, 13],
+        [8, 8, 12],
+        [-8, 9, 11],
+      ])
+        circle(x + dx * s, y + dy * s, r * s, [255, 255, 255, alpha]);
+    };
+    cloud(395, 74, 0.8, 0.85);
+    cloud(712, 16, 0.9, 0.6);
+    cloud(330, 18, 0.55, 0.5);
+  } else {
+    const [cx, cy, r] = [490, 70, 22];
+    halo(cx, cy, r + 44, [255, 214, 150], 0.5);
+    paint(cx - r, cy - r, cx + r, cy, [255, 196, 110], (x, y) =>
+      Math.min(r + 0.5 - Math.hypot(x - cx, y - cy), cy - y + 0.5),
+    );
+    line(cx - 46, cy + 2, cx + 46, cy + 2, 2.4, [255, 220, 170, 0.9]);
+    line(cx - 32, cy + 9, cx + 32, cy + 9, 2, [255, 220, 170, 0.6]);
+    line(cx - 18, cy + 15, cx + 18, cy + 15, 1.6, [255, 220, 170, 0.35]);
+  }
+}
+
+export function attendanceImage({
+  today,
+  days,
+  streak,
+  total,
+  best,
+  phase = 'night',
+}) {
+  const theme = THEMES[phase] ?? THEMES.night;
   const [year, month, day] = today.split('-').map(Number);
   const [first, count] = [
     new Date(`${today.slice(0, 7)}-01T00:00:00Z`).getUTCDay(),
@@ -304,77 +595,70 @@ export function attendanceImage({ today, days, streak, total, best }) {
   const draw = painter(image);
   const { rounded, circle, line, text } = draw;
   const icon = (...args) => drawIcon(draw, ...args);
+  const { accent, accentInk, accentTint } = theme;
 
-  const xDistances = Array.from(
-    { length: width },
-    (_, x) => ((x - 705) / 650) ** 2,
-  );
-  for (let y = 0; y < height; y += 1) {
-    const dy = ((y - 85) / 420) ** 2;
-    for (let x = 0; x < width; x += 1) {
-      const glow = Math.max(0, 1 - Math.sqrt(xDistances[x] + dy));
-      const offset = (y * width + x) * 4;
-      image.data[offset] = navy[0] + 9 * glow;
-      image.data[offset + 1] = navy[1] + 26 * glow;
-      image.data[offset + 2] = navy[2] + 31 * glow;
-      image.data[offset + 3] = 255;
-    }
-  }
+  paintSky(image, theme);
+  paintScenery(draw, phase, theme, height, year * 10000 + month * 100);
 
-  rounded(32, 30, 50, 50, 16, mintShade);
-  icon('calendar', 57, 55, mint, 27);
-  text(copy.title, 96, 68, 38);
-  rounded(544, 37, 192, 38, 19, border, 1);
-  text(copy.month(year, month), 640, 63, 22, muted, {
+  rounded(32, 30, 50, 50, 18, accentTint);
+  icon('calendar', 57, 55, accent, 27);
+  text(copy.title, 96, 68, 40, theme.text);
+  rounded(544, 37, 192, 38, 19, theme.chip);
+  text(copy.month(year, month), 640, 64, 23, theme.text, {
     align: 'center',
     maxWidth: 175,
   });
 
-  rounded(32, 98, 704, 158, 24, [17, 39, 50]);
-  rounded(32, 98, 704, 158, 24, [47, 87, 94], 1);
-  rounded(48, 114, 34, 34, 11, mintShade);
-  icon('bolt', 65, 131, mint, 19);
-  text(XP_KO.attendanceStreakLabel, 94, 139, 24, mint);
-  const valueWidth = text(XP_KO.numberValue(streak), 54, 219, 74, white, {
+  rounded(32, 98, 704, 158, 26, theme.hero);
+  rounded(32, 98, 704, 158, 26, [...theme.heroEdge, 0.55], 1.2);
+  rounded(48, 114, 34, 34, 12, accentTint);
+  icon('bolt', 65, 131, accent, 19);
+  text(XP_KO.attendanceStreakLabel, 94, 140, 25, accent);
+  const valueWidth = text(XP_KO.numberValue(streak), 54, 221, 78, theme.text, {
     maxWidth: 290,
   });
-  text(copy.dayUnit, 62 + valueWidth, 216, 32, mint);
+  text(copy.dayUnit, 62 + valueWidth, 217, 34, accent);
 
-  text(copy.progressLabel, 408, 137, 22, muted);
-  text(copy.progress(streak, best), 704, 222, 24, white, {
+  text(copy.progressLabel, 408, 138, 23, theme.muted);
+  text(copy.progress(streak, best), 704, 224, 26, theme.text, {
     align: 'right',
     maxWidth: streak > 0 && streak === best ? 150 : 295,
   });
-  rounded(408, 155, 296, 10, 5, border);
+  rounded(408, 155, 296, 12, 6, theme.track);
   if (streak > 0 && best > 0)
-    rounded(408, 155, 296 * clamp(streak / best), 10, 5, mint);
+    rounded(408, 155, Math.max(12, 296 * clamp(streak / best)), 12, 6, accent);
   if (streak > 0 && streak === best) {
-    rounded(408, 184, 138, 38, 19, mintShade);
-    icon('star', 429, 203, amber, 16);
-    text(copy.record, 445, 210, 19, amber);
+    rounded(408, 184, 140, 38, 19, theme.goldTint);
+    icon('star', 429, 203, theme.gold, 16);
+    text(copy.record, 446, 211, 21, theme.gold);
   }
 
   const stats = [
-    [copy.currentMonth, copy.days(days.length), 'calendar', mint, mintShade],
-    [copy.total, copy.count(total), 'layers', blue, [39, 50, 83]],
-    [copy.best, copy.days(best), 'trophy', amber, [63, 51, 49]],
+    [copy.currentMonth, copy.days(days.length), 'calendar'],
+    [copy.total, copy.count(total), 'layers'],
+    [copy.best, copy.days(best), 'trophy'],
   ];
-  stats.forEach(([label, value, symbol, color, tint], i) => {
+  stats.forEach(([label, value, symbol], i) => {
     const x = 32 + i * 237;
-    rounded(x, 272, 230, 82, 17, panel);
-    rounded(x + 12, 289, 47, 47, 14, tint);
-    icon(symbol, x + 35.5, 312.5, color, 23);
-    text(label, x + 71, 302, 19, muted);
-    text(value, x + 71, 334, 32, white, { maxWidth: 147 });
+    rounded(x, 272, 230, 82, 20, theme.panel);
+    rounded(x + 12, 289, 47, 47, 16, theme.statTints[i]);
+    icon(symbol, x + 35.5, 312.5, theme.stats[i], 23);
+    text(label, x + 71, 303, 20, theme.muted);
+    text(value, x + 71, 336, 33, theme.text, { maxWidth: 147 });
   });
 
-  rounded(32, 372, 704, height - 397, 22, panel);
-  line(51, 425, 717, 425, 1, border);
+  rounded(32, 372, 704, height - 397, 24, theme.panel);
+  line(51, 425, 717, 425, 1, [...theme.muted, 0.35]);
   const centers = Array.from({ length: 7 }, (_, i) => 90 + i * 98);
   copy.weekdays.forEach((label, i) =>
-    text(label, centers[i], 407, 22, i === 0 ? coral : i === 6 ? blue : muted, {
-      align: 'center',
-    }),
+    text(
+      label,
+      centers[i],
+      408,
+      23,
+      i === 0 ? theme.sunday : i === 6 ? theme.saturday : theme.muted,
+      { align: 'center' },
+    ),
   );
 
   const attended = new Set(days.map((value) => Number(value.slice(-2))));
@@ -385,28 +669,28 @@ export function attendanceImage({ today, days, streak, total, best }) {
     const checked = attended.has(date);
     const isToday = date === day;
     if (checked) {
-      rounded(x - 42, y - 17, 84, 43, 12, isToday ? mint : mintShade);
-      circle(x + 24, y + 4, 9, isToday ? navy : mint);
-      icon('check', x + 24, y + 4, isToday ? mint : navy, 16);
+      rounded(x - 42, y - 17, 84, 43, 14, isToday ? accent : accentTint);
+      circle(x + 24, y + 4, 9, isToday ? accentInk : accent);
+      icon('check', x + 24, y + 4, isToday ? accent : accentInk, 16);
     } else if (isToday) {
-      rounded(x - 42, y - 17, 84, 43, 12, mint, 1.5);
+      rounded(x - 42, y - 17, 84, 43, 14, accent, 1.8);
     } else if (date < day) {
-      circle(x, y + 19, 1.5, future);
+      circle(x, y + 19, 1.5, theme.future);
     }
     text(
       String(date),
       checked ? x - 10 : x,
-      y + 11,
-      24,
+      y + 12,
+      25,
       checked
         ? isToday
-          ? navy
-          : mint
+          ? accentInk
+          : accent
         : isToday
-          ? mint
+          ? accent
           : date > day
-            ? future
-            : muted,
+            ? theme.future
+            : theme.muted,
       { align: 'center' },
     );
   }
