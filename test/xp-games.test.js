@@ -735,21 +735,21 @@ describe('Manual game probabilities and immutable visual results', () => {
     );
   });
 
-  it('omits legacy stock names but preserves the selected custom wheel item name', () => {
+  it('uses the modern name for a legacy stock wheel item and preserves custom names', () => {
     const value = result('wheel');
     value.display.items[2].name = '두 번째 구간';
     const plain = gameReply(value).embeds[0].description;
-    expect(plain).to.include('### 🔥 ×1.88 당첨! 🔥');
+    expect(plain).to.include('\n# 🔥 추가 보상 🔥\n');
     expect(plain).not.to.include('두 번째 구간');
     value.display.items[2].name = '나만의 두 번째 구간';
     expect(gameReply(value).embeds[0].description).to.include(
-      '### 🔥 나만의 두 번째 구간 · ×1.88 🔥',
+      '\n# 🔥 나만의 두 번째 구간 🔥\n',
     );
   });
 
   for (const [ticket, heading] of [
-    [0, '### 💀 꽝! 💀'],
-    [8000, '### 🔥 ×1.88 당첨! 🔥'],
+    [0, '# 💀 꽝 💀'],
+    [8000, '# 🔥 추가 보상 🔥'],
   ]) {
     it(`keeps the wheel wager in the title and ${heading} only in the settled body`, function () {
       this.timeout(15000);
@@ -784,9 +784,7 @@ describe('Manual game probabilities and immutable visual results', () => {
           );
           expect(embed.description.split('\n').slice(0, -1)).to.deep.equal([
             '기대수익률: 94%',
-            '',
             heading,
-            '',
             `**대상:** <@${value.userId}>`,
           ]);
           expect(embed.description.split('\n').at(-1)).to.match(
@@ -806,21 +804,21 @@ describe('Manual game probabilities and immutable visual results', () => {
     });
     value.rtp = gameRtp('wheel', { outcomes: value.display.items });
     expect(gameReply(value).embeds[0].description).to.match(
-      /^기대수익률: 94%\n\n/,
+      /^기대수익률: 94%\n/,
     );
     value.display.items.forEach((item) => {
       item.multiplierMilli = 945;
     });
     value.rtp = gameRtp('wheel', { outcomes: value.display.items });
     expect(gameReply(value).embeds[0].description).to.match(
-      /^기대수익률: 95%\n\n/,
+      /^기대수익률: 95%\n/,
     );
     value.display.items.forEach((item) => {
       item.multiplierMilli = 0;
     });
     value.rtp = gameRtp('wheel', { outcomes: value.display.items });
     expect(gameReply(value).embeds[0].description).to.match(
-      /^기대수익률: 0%\n\n/,
+      /^기대수익률: 0%\n/,
     );
     value.display.items.forEach((item) => {
       item.weight = 0;
@@ -886,7 +884,7 @@ describe('Manual game probabilities and immutable visual results', () => {
       'attachment://wheel-1-result.png',
     );
     expect(final.embeds[0].description).to.include(
-      '### 🔥 \\*\\*보상\\*\\* @everyone · ×1.88 🔥',
+      '\n# 🔥 \\*\\*보상\\*\\* @everyone 🔥\n',
     );
     expect(final.allowedMentions.parse).to.deep.equal([]);
     expect(
@@ -1158,6 +1156,6 @@ describe('Manual game probabilities and immutable visual results', () => {
     ).to.throw('Invalid settled wheel animation.');
     expect(
       gameReply({ ...value, wheelFrames: ['unknown'] }).embeds[0].description,
-    ).to.include('×1.88');
+    ).to.include('\n# 🔥 추가 보상 🔥\n');
   });
 });

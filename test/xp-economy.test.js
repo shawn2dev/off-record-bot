@@ -5397,7 +5397,7 @@ describe('XP economy transactions and durable recovery', () => {
       economy,
     );
     expect(visible.embeds[0].title).to.equal('🎡 돌림판 | 10xp');
-    expect(visible.embeds[0].description).to.include('### 💀 꽝! 💀');
+    expect(visible.embeds[0].description).to.include('\n# 💀 꽝 💀\n');
     expect(visible.embeds[0].description).to.include('9,990 xp');
     expect(store.profile(guildId, alice).xp).to.equal(9990);
     expect(
@@ -5462,7 +5462,7 @@ describe('XP economy transactions and durable recovery', () => {
       '🎡 돌림판 | 10xp',
     );
     expect(interaction.responses.edited[0].embeds[0].description).to.include(
-      '### 💀 꽝! 💀',
+      '\n# 💀 꽝 💀\n',
     );
     expect(interaction.responses.edited[0].embeds[0].footer.text).to.equal(
       XP_KO.gameAnimationInterrupted,

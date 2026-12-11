@@ -85,22 +85,14 @@ export function uploadedSlotAttachment(result, message) {
   return attachment;
 }
 
-function wheelResultHeading(result, item, won) {
+function wheelResultHeading(item) {
   const legacyNames = Object.hasOwn(XP_KO.wheelLegacyNames, item.id)
     ? XP_KO.wheelLegacyNames[item.id]
     : [];
-  const stockName =
-    legacyNames.includes(item.name) ||
-    (legacyNames.length > 0 && item.name === XP_KO.gameOutcomes[item.id]);
-  const name = stockName ? '' : escapeMarkdown(item.name);
-  const outcome = won
-    ? XP_KO.wheelWinResult(result.multiplierMilli / 1000, name)
-    : result.multiplierMilli === 0 &&
-        name &&
-        item.name !== XP_KO.wheelBlankLabel
-      ? name
-      : XP_KO.wheelLossResult;
-  return `### ${item.emoji} ${outcome} ${item.emoji}`;
+  const name = legacyNames.includes(item.name)
+    ? XP_KO.gameOutcomes[item.id]
+    : item.name;
+  return `# ${item.emoji} ${escapeMarkdown(name)} ${item.emoji}`;
 }
 
 export function gameReply(
@@ -108,7 +100,6 @@ export function gameReply(
   { frame, interrupted = false, animate = false } = {},
 ) {
   const spinning = frame !== undefined;
-  const won = result.multiplierMilli > 0 && result.payoutXp > 0;
   const files = [];
   const embed = new EmbedBuilder()
     .setColor(spinning ? 0xf0b232 : result.netXp > 0 ? 0x24805a : 0xb44545)
@@ -126,6 +117,7 @@ export function gameReply(
           ),
     );
   if (result.game === 'slots') {
+    const won = result.multiplierMilli > 0 && result.payoutXp > 0;
     const reels = slotReels(result);
     embed.setDescription(`<@${result.userId}>`);
     const visibleReels = visibleSlotReels(reels, frame);
@@ -191,7 +183,7 @@ export function gameReply(
     embed.setDescription(
       spinning
         ? `${rtp}\n${player}`
-        : `${rtp}\n\n${wheelResultHeading(result, items[winner], won)}\n\n${player}`,
+        : `${rtp}\n${wheelResultHeading(items[winner])}\n${player}`,
     );
   }
   if (!spinning) {

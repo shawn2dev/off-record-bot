@@ -788,9 +788,11 @@ titles show the bet and spinning status without exposing the result early.
 Wheel titles likewise include the settled round's actual bet:
 `🎡 돌림판 | 1000xp | 돌리는 중…` during the spin and `🎡 돌림판 | 1000xp`
 after settlement. Neither embed lists items. The settled embed shows a single
-result heading between theoretical RTP and the player, with the selected
-item's emoji on both sides. Interrupted embeds and text-only recovery
-also retain the bet; recovery keeps the settled item's custom name.
+result using Discord's largest Markdown heading, between theoretical RTP and
+the player with no extra blank lines. It shows the selected item's name
+between two copies of its emoji, without appending a multiplier or punctuation.
+Interrupted embeds and text-only recovery also retain the bet; recovery keeps
+the settled item's custom name.
 
 Settled slot results include a persistent **확률·보상표** button. Any current
 server member may open it as a **new public message**, without editing the result,

@@ -388,11 +388,6 @@ export const XP_KO = Object.freeze({
     even: '짝',
   }),
   gameSpinning: '돌리는 중…',
-  wheelLossResult: '꽝!',
-  wheelWinResult: (multiplier, name) =>
-    name
-      ? `${name} · ×${numberValue(multiplier)}`
-      : `×${numberValue(multiplier)} 당첨!`,
   wheelLegacyNames: {
     one: ['첫 번째 칸', '첫 번째 구간'],
     two: ['두 번째 칸', '두 번째 구간'],
