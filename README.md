@@ -1061,12 +1061,20 @@ first change; posts that already earned every tier ignore reaction changes.
 Edits and deletions are checked within seconds, and rewarded posts are
 rechecked every 6 hours to catch missed deletions.
 
+#### Auto replies
+
+A message whose whole trimmed content is `엄`, or only the custom emoji
+`:2_ryn_z5:` (static or animated), gets the reply `준` without pinging the
+author. Each channel replies at most once every 5 seconds, matching happens in
+memory without database reads, and replies stop while the bot is paused.
+Channels where the bot cannot send messages are skipped.
+
 ### Discord Setup
 
 Create a **new** Discord application. Enable **Server Members Intent** in its
-Bot settings. Enable **Message Content Intent** only if forum reaction rewards
-are used; the bot never requests it at the Gateway, but Discord hides forum
-attachments over REST without it. Presence intent is not needed. Leave
+Bot settings. Also enable **Message Content Intent**: the Gateway requests it for
+auto replies, and Discord hides forum attachments over REST without it; the bot
+fails to log in if it is disabled. Presence intent is not needed. Leave
 **Interactions Endpoint URL empty** for this application: commands are received
 through the Gateway. Invite it with `bot` and `applications.commands` scopes;
 include both scopes in **Installation > Guild Install > Default Install

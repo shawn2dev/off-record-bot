@@ -23,6 +23,7 @@ const wholeXpNumber = (value) => {
 
 export const XP_KO = Object.freeze({
   numberValue,
+  autoReplyJun: '준',
   logMessageLabel: '원본 메시지',
   logMessageLinkText: '메시지로 이동',
   logMessageIdLabel: '메시지 번호',

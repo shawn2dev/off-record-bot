@@ -24,6 +24,7 @@ import {
   assertXpDiscordEpoch,
 } from './xp-data-epoch.js';
 import { XpTracker } from './xp-tracker.js';
+import { createAutoReplier } from './xp-auto-replies.js';
 import { XP_KO } from './xp-locale-ko.js';
 import {
   attendanceEmbedColor,
@@ -743,6 +744,7 @@ export async function runXpRuntime(
       GatewayIntentBits.GuildVoiceStates,
       GatewayIntentBits.GuildMembers,
       GatewayIntentBits.GuildMessageReactions,
+      GatewayIntentBits.MessageContent,
     ],
     makeCache: Options.cacheWithLimits({
       ...Options.DefaultMakeCacheSettings,
@@ -995,9 +997,35 @@ export async function runXpRuntime(
       error,
     ),
   );
+  const autoReply = createAutoReplier();
   client.on(
     Events.MessageCreate,
-    protect((message) => tracker.message(message, message.createdTimestamp)),
+    protect((message) => {
+      tracker.message(message, message.createdTimestamp);
+      if (
+        !tracker.active ||
+        message.guildId !== config.guildId ||
+        message.author.bot ||
+        message.webhookId
+      )
+        return;
+      const text = autoReply(message);
+      if (!text || store.botStatus(config.guildId).paused) return;
+      message
+        .reply({
+          content: text,
+          allowedMentions: { parse: [], repliedUser: false },
+          failIfNotExists: false,
+        })
+        .catch((error) => {
+          // Channels where the bot cannot speak are expected; skip them quietly.
+          if ([50001, 50013].includes(error?.code)) return;
+          runtimeDiagnostic(
+            { code: 'AUTO_REPLY_FAILED', level: 'warning' },
+            error,
+          );
+        });
+    }),
   );
   // Forum posts use the thread ID as their starter message ID.
   client.on(
