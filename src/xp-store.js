@@ -291,7 +291,7 @@ export class XpStore {
       if (
         (section === 'access' &&
           Object.hasOwn(value.adminRoles, CASINO_BAN_ROLE_ID)) ||
-        (section === 'raffle' &&
+        (['raffle', 'casinoban'].includes(section) &&
           value.adminRoleIds.includes(CASINO_BAN_ROLE_ID))
       )
         throw new XpError('CASINO_BAN_ROLE_CONFLICT');
@@ -304,6 +304,7 @@ export class XpStore {
         const adminRoles = [
           ...Object.keys(this.settings(guildId, 'access').value.adminRoles),
           ...this.settings(guildId, 'raffle').value.adminRoleIds,
+          ...this.settings(guildId, 'casinoban').value.adminRoleIds,
         ];
         const previousRoles = current.value.forums.flatMap((forum) =>
           forum.tiers.map((tier) => tier.roleId),
@@ -369,7 +370,7 @@ export class XpStore {
           before: current.value.excludedRoleIds,
           after: value.excludedRoleIds,
         };
-      if (section === 'access' || section === 'raffle') {
+      if (['access', 'raffle', 'casinoban'].includes(section)) {
         const roleIds =
           section === 'access'
             ? Object.keys(value.adminRoles)

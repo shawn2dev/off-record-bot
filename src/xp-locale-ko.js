@@ -31,7 +31,7 @@ export const XP_KO = Object.freeze({
     '금지 기간(일)입니다. 기본 1일이며 1일은 24시간입니다.',
   casinoTargetOption: '대상',
   casinoTargetDescription:
-    '카지노 금지 관리자만 다른 회원에게 부여할 수 있습니다.',
+    '본인은 누구나 지정할 수 있고, 다른 회원은 카지노 금지 관리자만 지정할 수 있습니다.',
   casinoActionOption: '옵션',
   casinoActionDescription:
     '본인의 남은기간을 조회하거나 경험치를 지불하여 해제합니다.',

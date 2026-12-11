@@ -36,6 +36,7 @@ const settingsSections = [
   'forumrewards',
   'games',
   'raffle',
+  'casinoban',
   'shop',
   'rolepolicy',
   'logs',

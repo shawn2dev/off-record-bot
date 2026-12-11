@@ -506,7 +506,10 @@ async function executeXpInteraction(
     const ephemeral =
       interaction.ephemeral === true ||
       isShopInteraction ||
-      interaction.commandName === XP_KO.casinoBanCommand ||
+      (isCommand &&
+        interaction.commandName === XP_KO.casinoBanCommand &&
+        interaction.options.getString(XP_KO.casinoActionOption) ===
+          'release') ||
       interaction.customId?.startsWith('xe:casino:') ||
       interaction.customId?.startsWith('xe:p:') ||
       (isCommand &&

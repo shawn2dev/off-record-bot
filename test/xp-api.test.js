@@ -1156,11 +1156,36 @@ describe('Authenticated HTTP API', () => {
     ).to.equal(count);
   });
 
-  it('protects the casino restriction list with its own delegated permission', async () => {
+  it('protects casino settings and the restriction list independently from command administrator roles', async () => {
     expect(
       (await request(base, config, token, '/api/casinobans')).status,
     ).to.equal(403);
     const adminRole = '333333333333333333';
+    const commandRole = '444444444444444444';
+    store.updateSettings(
+      GUILD,
+      'casinoban',
+      { adminRoleIds: [commandRole] },
+      0,
+      owner,
+      Date.now(),
+    );
+    membership.roleIds = [commandRole];
+    token = (await login(running.api.auth, config)).accessToken;
+    expect(
+      (await request(base, config, token, '/api/settings/casinoban')).status,
+    ).to.equal(403);
+    expect(
+      (await request(base, config, token, '/api/casinobans')).status,
+    ).to.equal(403);
+    expect(
+      (
+        await request(base, config, token, '/api/settings/casinoban', {
+          method: 'PUT',
+          body: JSON.stringify({ version: 1, patch: { adminRoleIds: [] } }),
+        })
+      ).status,
+    ).to.equal(403);
     store.updateSettings(
       GUILD,
       'access',
@@ -1173,6 +1198,23 @@ describe('Authenticated HTTP API', () => {
     );
     membership.roleIds = [adminRole];
     token = (await login(running.api.auth, config)).accessToken;
+    const settings = await request(base, config, token, '/api/settings');
+    expect((await settings.json()).sections).to.have.keys('casinoban');
+    const updated = await request(
+      base,
+      config,
+      token,
+      '/api/settings/casinoban',
+      {
+        method: 'PUT',
+        body: JSON.stringify({ version: 1, patch: { adminRoleIds: [] } }),
+      },
+    );
+    expect(updated.status).to.equal(200);
+    expect(store.settings(GUILD, 'casinoban')).to.deep.equal({
+      version: 2,
+      value: { adminRoleIds: [] },
+    });
     const response = await request(
       base,
       config,

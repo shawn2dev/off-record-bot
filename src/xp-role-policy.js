@@ -58,7 +58,8 @@ export function isUnsafeShopRole(role, guildId, store) {
       store.settings(guildId, 'access').value.adminRoles,
       role.id,
     ) ||
-    store.settings(guildId, 'raffle').value.adminRoleIds.includes(role.id),
+    store.settings(guildId, 'raffle').value.adminRoleIds.includes(role.id) ||
+    store.settings(guildId, 'casinoban').value.adminRoleIds.includes(role.id),
   );
 }
 

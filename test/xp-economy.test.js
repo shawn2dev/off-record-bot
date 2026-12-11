@@ -1758,6 +1758,14 @@ describe('XP economy transactions and durable recovery', () => {
     await product();
     await rejects(
       economy.execute('settings.update', owner, {
+        section: 'casinoban',
+        version: 0,
+        patch: { adminRoleIds: [roleId] },
+      }),
+      'ADMIN_ROLE_PRODUCT',
+    );
+    await rejects(
+      economy.execute('settings.update', owner, {
         section: 'access',
         version: 0,
         patch: { adminRoles: { [roleId]: ['xp.adjust'] } },

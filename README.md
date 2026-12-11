@@ -176,13 +176,18 @@ not reversed. The role cannot be sold, automated as a reward, or delegated as
 an administrator role.
 
 `/카지노금지 [기간:N]` applies a self-restriction for N rolling 24-hour days
-(default/minimum 1). Administrators with `casinoban.manage` may also supply
-`대상` to restrict another member. The owner delegates this permission through
-the dashboard's administrator permission settings; native Discord administrator
-permissions alone do not authorize the bot command. Existing restrictions cannot
-be shortened or overwritten by repeating the grant command.
+(default/minimum 1). An explicit `대상` pointing to the caller is also allowed.
+The owner and members with a role selected in **명령어 설정 → 카지노 금지 →
+카지노 금지 관리자 역할** may target another member. The independently delegated
+`casinoban.manage` permission only controls dashboard settings and list access;
+it does not authorize targeting other members. Command administrator roles default
+to empty and cannot be sold or assigned as automatic rewards. Native Discord
+administrator permissions alone do not authorize the bot command. Existing
+restrictions cannot be shortened or overwritten by repeating the grant command.
 
-`/카지노금지 옵션:남은기간` shows hours, minutes and seconds.
+Grant results and `/카지노금지 옵션:남은기간` replies are public; early-release
+quotes, confirmations and payment results remain private.
+Remaining time shows hours, minutes and seconds.
 Roles assigned directly in Discord are indefinite and show `관리자 문의`.
 Administrators may remove the role directly in Discord at any time.
 `/카지노금지 옵션:해제` previews the larger of 50% of the current balance and

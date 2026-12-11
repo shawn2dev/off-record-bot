@@ -17,6 +17,7 @@ const guildId = '111111111111111111';
 const alice = '222222222222222222';
 const bob = '333333333333333333';
 const adminRole = '444444444444444444';
+const commandRole = '777777777777777778';
 const channelId = '555555555555555555';
 const day = 86400000;
 const human = (userId) => ({
@@ -72,6 +73,8 @@ describe('Persistent casino restrictions', () => {
           manageable: true,
           managed: false,
         },
+        { id: adminRole, manageable: true, managed: false },
+        { id: commandRole, manageable: true, managed: false },
       ],
       addRole: async (id, role, expected) => {
         expected.guard();
@@ -123,11 +126,8 @@ describe('Persistent casino restrictions', () => {
     assert.equal(store.member(guildId, alice).xp_milli, 40000001);
   });
 
-  it('requires dashboard-delegated management for targets and supports owner grants', async () => {
+  it('separates settings managers from command administrators and supports owner grants', async () => {
     await assert.rejects(grant(alice, { userId: bob }), { code: 'FORBIDDEN' });
-    await assert.rejects(grant(alice, { userId: alice }), {
-      code: 'FORBIDDEN',
-    });
     store.updateSettings(
       guildId,
       'access',
@@ -139,9 +139,24 @@ describe('Persistent casino restrictions', () => {
       now,
     );
     members.get(alice).roleIds = [adminRole];
-    const result = await grant(alice, { userId: bob, days: 3 });
+    await assert.rejects(grant(alice, { userId: bob }), { code: 'FORBIDDEN' });
+    await economy.execute('settings.update', alice, {
+      section: 'casinoban',
+      version: 0,
+      patch: { adminRoleIds: [commandRole] },
+    });
+    members.get(bob).roleIds = [commandRole];
+    await assert.rejects(
+      economy.execute('settings.update', bob, {
+        section: 'casinoban',
+        version: 1,
+        patch: { adminRoleIds: [] },
+      }),
+      { code: 'FORBIDDEN' },
+    );
+    const result = await grant(bob, { userId: alice, days: 3 });
     assert.equal(result.expiresAt, now + 3 * day);
-    await grant(XP_OWNER_ID, { userId: alice });
+    await grant(XP_OWNER_ID, { userId: bob });
     await assert.rejects(economy.execute('casinoban.list', bob), {
       code: 'FORBIDDEN',
     });
@@ -150,6 +165,82 @@ describe('Persistent casino restrictions', () => {
       2,
     );
   });
+
+  it('accepts an explicit self target without command or dashboard administrator roles', async () => {
+    const result = await grant(alice, { userId: alice });
+    assert.equal(result.userId, alice);
+    assert.equal(result.state, 'active');
+    assert.deepEqual(members.get(alice).roleIds, [CASINO_BAN_ROLE_ID]);
+  });
+
+  it('validates administrator role settings and rejects the restriction role itself', () => {
+    for (const adminRoleIds of [
+      null,
+      'invalid',
+      [123],
+      ['invalid'],
+      [adminRole, adminRole],
+      Array.from({ length: 101 }, (_, index) =>
+        String(800000000000000000n + BigInt(index)),
+      ),
+    ])
+      assert.throws(
+        () =>
+          store.updateSettings(
+            guildId,
+            'casinoban',
+            { adminRoleIds },
+            0,
+            human(XP_OWNER_ID),
+            now,
+          ),
+        { code: 'INVALID_SETTINGS' },
+      );
+    assert.throws(
+      () =>
+        store.updateSettings(
+          guildId,
+          'casinoban',
+          { adminRoleIds: [CASINO_BAN_ROLE_ID] },
+          0,
+          human(XP_OWNER_ID),
+          now,
+        ),
+      { code: 'CASINO_BAN_ROLE_CONFLICT' },
+    );
+  });
+
+  for (const revoked of ['membership', 'settings'])
+    it(`rechecks command administrator ${revoked} after asynchronous role lookups`, async () => {
+      store.updateSettings(
+        guildId,
+        'casinoban',
+        { adminRoleIds: [commandRole] },
+        0,
+        human(XP_OWNER_ID),
+        now,
+      );
+      members.get(alice).roleIds = [commandRole];
+      const roles = discord.roles;
+      discord.roles = async () => {
+        if (revoked === 'membership') members.get(alice).roleIds = [];
+        else
+          store.updateSettings(
+            guildId,
+            'casinoban',
+            { adminRoleIds: [] },
+            1,
+            human(XP_OWNER_ID),
+            now,
+          );
+        return roles();
+      };
+      await assert.rejects(grant(alice, { userId: bob }), {
+        code: 'FORBIDDEN',
+      });
+      assert.equal(economy.casino.get(bob), undefined);
+      assert.equal(roleCalls.length, 0);
+    });
 
   it('reconciles manual indefinite grants/removals without inventing a deadline', async () => {
     updateRole(alice, true);
@@ -599,7 +690,46 @@ describe('Persistent casino restrictions', () => {
     );
   });
 
-  it('routes Korean commands, shows a confirmation first and acknowledges it privately', async () => {
+  for (const action of [null, 'remaining'])
+    it(`acknowledges casino ${action ?? 'grant'} commands publicly`, async () => {
+      if (action) await grant();
+      let acknowledgement = 'not-called';
+      let response;
+      const interaction = {
+        id: '777777777777777777',
+        guildId,
+        user: { id: alice },
+        commandName: '카지노금지',
+        isChatInputCommand: () => true,
+        options: {
+          getInteger: () => null,
+          getUser: () => (action ? null : { id: alice }),
+          getString: () => action,
+        },
+        async deferReply(value) {
+          acknowledgement = value;
+          this.deferred = true;
+        },
+        async editReply(value) {
+          response = value;
+          return {};
+        },
+      };
+      await handleXpInteraction(
+        interaction,
+        store,
+        { guildId, active: true },
+        () => false,
+        economy,
+      );
+      assert.equal(acknowledgement, undefined);
+      assert.match(
+        response.content,
+        action ? /카지노 금지 남은기간/ : /역할을 부여했습니다/,
+      );
+    });
+
+  it('routes Korean release commands, shows a confirmation first and acknowledges it privately', async () => {
     const command = economyCommands().find(
       (item) => item.name === '카지노금지',
     );

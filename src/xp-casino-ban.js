@@ -3,6 +3,7 @@ import { XpError } from './xp-errors.js';
 import { CASINO_BAN_ROLE_ID } from './xp-games.js';
 import { cancelMemberPvp } from './xp-pvp.js';
 import { recordXpDiagnostic } from './xp-audit.js';
+import { XP_OWNER_ID } from './xp-settings.js';
 
 const DAY_MS = 86400000;
 const token = () => randomBytes(16).toString('hex');
@@ -46,6 +47,13 @@ export class XpCasinoBan {
   assertAllowed(actor) {
     if (actor.roleIds.includes(CASINO_BAN_ROLE_ID) || this.get(actor.userId))
       fail('CASINO_BANNED');
+  }
+
+  assertAdmin(actor) {
+    if (actor.userId === XP_OWNER_ID) return;
+    const roles = this.e.store.settings(this.e.guildId, 'casinoban').value
+      .adminRoleIds;
+    if (!actor.roleIds.some((id) => roles.includes(id))) fail('FORBIDDEN');
   }
 
   stopGames(userId) {
@@ -219,7 +227,7 @@ export class XpCasinoBan {
     )
       fail('INVALID_TRANSACTION');
     const userId = input.userId ?? actor.userId;
-    if (input.userId !== undefined) this.e.allowed(actor, 'casinoban.manage');
+    if (userId !== actor.userId) this.assertAdmin(actor);
     const days = input.days ?? 1;
     const expiresAt = this.e.clock() + days * DAY_MS;
     if (
@@ -240,8 +248,7 @@ export class XpCasinoBan {
       currentActor,
       input,
       () => {
-        if (input.userId !== undefined)
-          this.e.allowed(currentActor, 'casinoban.manage');
+        if (userId !== currentActor.userId) this.assertAdmin(currentActor);
         this.e.assertGeneration(target);
         if (this.get(userId)) fail('CASINO_BAN_ALREADY');
         const id = token();

@@ -227,6 +227,18 @@ describe('Owner-only shop role permission policy', () => {
       expect(() => assertSafeShopRole(raffleRole, guild, store)).to.throw(
         'UNSAFE_ROLE',
       );
+      const casinoRole = { ...role, id: '444444444444444444' };
+      store.updateSettings(
+        guild,
+        'casinoban',
+        { adminRoleIds: [casinoRole.id] },
+        0,
+        { userId: XP_OWNER_ID, roleIds: [] },
+        4,
+      );
+      expect(() => assertSafeShopRole(casinoRole, guild, store)).to.throw(
+        'UNSAFE_ROLE',
+      );
     } finally {
       store.close();
     }

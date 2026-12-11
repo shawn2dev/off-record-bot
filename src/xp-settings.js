@@ -69,6 +69,7 @@ const defaults = {
   lifecycle: { resetOnLeave: true },
   access: { adminRoles: {} },
   gift: { enabled: true, feePercent: 15 },
+  casinoban: { adminRoleIds: [] },
   nickname: { enabled: false, template: '[lv.{레벨}]', excludedRoleIds: [] },
   levelroles: { enabled: false, rules: [] },
   forumrewards: { enabled: false, adminRoleIds: [], forums: [] },
@@ -321,14 +322,20 @@ export function validateXpSettings(section, patch, current) {
       value.feePercent < 0 ||
       value.feePercent > 100 ||
       Math.abs(value.feePercent * 100 - Math.round(value.feePercent * 100)) >
-        1e-8 ||
-      !Array.isArray(value.adminRoleIds) ||
-      value.adminRoleIds.length > 100 ||
-      new Set(value.adminRoleIds).size !== value.adminRoleIds.length ||
-      value.adminRoleIds.some((id) => !/^\d{17,20}$/.test(id))
+        1e-8
     )
       throw new XpError('INVALID_SETTINGS');
   }
+  if (
+    ['raffle', 'casinoban'].includes(section) &&
+    (!Array.isArray(value.adminRoleIds) ||
+      value.adminRoleIds.length > 100 ||
+      new Set(value.adminRoleIds).size !== value.adminRoleIds.length ||
+      value.adminRoleIds.some(
+        (id) => typeof id !== 'string' || !/^\d{17,20}$/.test(id),
+      ))
+  )
+    throw new XpError('INVALID_SETTINGS');
   if (section === 'games') {
     for (const game of XP_GAMES) {
       if (!isObject(value[game])) throw new XpError('INVALID_SETTINGS');
