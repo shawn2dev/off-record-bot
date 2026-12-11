@@ -14,6 +14,9 @@ const logColors = Object.freeze({
   forum: 0xe67e22,
 });
 export const XP_LOG_KINDS = Object.freeze(Object.keys(logColors));
+const FORUM_NOTICE_KIND = 'forumNotice';
+// Deleted, inaccessible, archived or locked posts can never accept the notice.
+const PERMANENT_NOTICE_ERRORS = new Set([10003, 50001, 50013, 50083, 160005]);
 const sources = new AsyncLocalStorage();
 const snowflake = (value) =>
   typeof value === 'string' && /^\d{17,20}$/.test(value);
@@ -242,6 +245,24 @@ export class XpLogs {
       source.rows.push({ logger: this, id: Number(inserted.lastInsertRowid) });
   }
 
+  enqueueNotice(eventKey, channelId, body) {
+    if (!snowflake(channelId)) return;
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO xp_log_deliveries
+          (guild_id, kind, event_key, channel_id, payload_json, created_at, next_attempt_at)
+        VALUES (?, ?, ?, ?, ?, ?, 0)`,
+      )
+      .run(
+        this.guildId,
+        FORUM_NOTICE_KIND,
+        eventKey,
+        channelId,
+        JSON.stringify(body),
+        this.clock(),
+      );
+  }
+
   status() {
     return XP_LOG_KINDS.map((kind) => ({
       kind,
@@ -275,14 +296,14 @@ export class XpLogs {
       )
       .get(this.guildId, this.clock());
     if (!row) return;
+    const notice = row.kind === FORUM_NOTICE_KIND;
     try {
       const body = JSON.parse(row.payload_json);
       delete body._source;
-      const message = await this.discord.logMessage(
-        row.channel_id,
-        body,
-        `xl${row.id}`,
-      );
+      if (notice && !this.discord.forumNotice) throw new XpError('LOG_CHANNEL');
+      const message = notice
+        ? await this.discord.forumNotice(row.channel_id, body, `xl${row.id}`)
+        : await this.discord.logMessage(row.channel_id, body, `xl${row.id}`);
       if (!message || typeof message.id !== 'string')
         throw new XpError('LOG_CHANNEL');
       this.db
@@ -302,7 +323,11 @@ export class XpLogs {
         {
           source: 'log',
           code: 'LOG_DELIVERY_FAILED',
-          level: error instanceof XpError ? 'warning' : 'error',
+          level:
+            error instanceof XpError ||
+            (notice && PERMANENT_NOTICE_ERRORS.has(error?.code))
+              ? 'warning'
+              : 'error',
           jobId: row.id,
           event: row.kind,
           attempt: row.attempts,
@@ -310,6 +335,20 @@ export class XpLogs {
         },
         error,
       );
+      if (
+        notice &&
+        (PERMANENT_NOTICE_ERRORS.has(error?.code) ||
+          !this.discord.forumNotice ||
+          row.attempts >= 9)
+      ) {
+        this.db
+          .prepare(
+            `UPDATE xp_log_deliveries SET delivered_at = ?, error_code = ?, attempts = attempts + 1
+            WHERE id = ? AND delivered_at IS NULL`,
+          )
+          .run(this.clock(), String(error?.code ?? code), row.id);
+        return;
+      }
       this.db
         .prepare(
           `

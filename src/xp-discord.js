@@ -313,6 +313,15 @@ export function createXpDiscord(client, guildId, store) {
         }),
       );
     },
+    async forumNotice(postId, body, nonce) {
+      guild();
+      return bounded((signal) =>
+        client.rest.post(Routes.channelMessages(postId), {
+          body: { ...body, nonce, enforce_nonce: true },
+          signal,
+        }),
+      );
+    },
     async forums() {
       const current = guild();
       const [channels, self] = await bounded(() =>

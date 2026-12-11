@@ -1,6 +1,7 @@
 import { XpError } from './xp-errors.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { enqueueLevelRoles } from './xp-level-roles.js';
+import { XP_KO } from './xp-locale-ko.js';
 
 export const FORUM_REWARD_LIMITS = Object.freeze({
   forums: 20,
@@ -70,25 +71,34 @@ export function isForumRewardRole(store, guildId, roleId) {
 }
 
 // Earned roles stay tied to the achievement; only the per-forum display mode is read from current settings.
-export function forumRoleDesired(store, guildId, userId, roleId) {
+function desiredForumRoleIds(store, guildId, userId) {
   const rows = store.database
     .prepare(
       `SELECT forum_id, threshold, role_id FROM xp_forum_rewards
        WHERE guild_id = ? AND user_id = ? AND revoked_at IS NULL AND role_id IS NOT NULL`,
     )
     .all(guildId, userId);
-  const forums = forumRewardSettings(store, guildId).forums;
-  return rows.some((row) => {
-    if (row.role_id !== roleId) return false;
-    const mode =
-      forums.find((forum) => forum.channelId === row.forum_id)?.roleMode ??
-      'keep';
-    if (mode !== 'highest') return true;
-    const highest = rows
-      .filter((item) => item.forum_id === row.forum_id)
-      .reduce((best, item) => (item.threshold > best.threshold ? item : best));
-    return highest.role_id === roleId;
-  });
+  const highestForums = new Set(
+    forumRewardSettings(store, guildId)
+      .forums.filter((forum) => forum.roleMode === 'highest')
+      .map((forum) => forum.channelId),
+  );
+  const desired = new Set();
+  const highest = new Map();
+  for (const row of rows) {
+    if (!highestForums.has(row.forum_id)) desired.add(row.role_id);
+    else if (
+      !highest.has(row.forum_id) ||
+      row.threshold > highest.get(row.forum_id).threshold
+    )
+      highest.set(row.forum_id, row);
+  }
+  for (const row of highest.values()) desired.add(row.role_id);
+  return desired;
+}
+
+export function forumRoleDesired(store, guildId, userId, roleId) {
+  return desiredForumRoleIds(store, guildId, userId).has(roleId);
 }
 
 export function validateForumRewardSettings(value, isObject) {
@@ -346,7 +356,12 @@ export class XpForumRewards {
     const post = await this.economy.discord.forumPost(postId);
     if (!this.available()) throw new XpError('UNAVAILABLE');
     if (post.deleted) {
-      if (tracked) this.revoke(tracked, 'POST_DELETED');
+      if (tracked)
+        this.revoke(
+          tracked,
+          'POST_DELETED',
+          await this.roleNames(postId, this.activeRoleIds(postId)),
+        );
       return;
     }
     const forumId = tracked?.forum_id ?? post.parentId;
@@ -355,7 +370,11 @@ export class XpForumRewards {
     if (!post.hasImage) {
       // Without Message Content access Discord hides attachments; never revoke on that basis.
       if (tracked && (await this.contentAccess(true)))
-        this.revoke(this.tracked(postId), 'IMAGES_REMOVED');
+        this.revoke(
+          this.tracked(postId),
+          'IMAGES_REMOVED',
+          await this.roleNames(postId, this.activeRoleIds(postId)),
+        );
       return;
     }
     if (!tracked && snowflakeTime(postId) < (forum.addedAt ?? Infinity)) return;
@@ -364,8 +383,55 @@ export class XpForumRewards {
     if (!pending.length) return this.checked(tracked);
     const count = await this.reactionCount(post, pending[0].count);
     const reached = pending.filter((tier) => tier.count <= count);
-    if (reached.length) this.award(post, forum, reached, count);
+    if (reached.length)
+      this.award(
+        post,
+        forum,
+        reached,
+        count,
+        await this.roleNames(
+          postId,
+          reached.map((tier) => tier.roleId),
+        ),
+      );
     this.checked(this.tracked(postId));
+  }
+
+  activeRoleIds(postId) {
+    return this.db
+      .prepare(
+        'SELECT role_id FROM xp_forum_rewards WHERE guild_id = ? AND post_id = ? AND revoked_at IS NULL AND role_id IS NOT NULL',
+      )
+      .all(this.guildId, postId)
+      .map((row) => row.role_id);
+  }
+
+  // Notices show plain role names; a failed lookup falls back to a generic label.
+  async roleNames(postId, roleIds) {
+    if (!roleIds.some(Boolean)) return new Map();
+    try {
+      const roles = await this.economy.discord.roles({ cached: true });
+      return new Map(roles.map((role) => [role.id, role.name]));
+    } catch (error) {
+      recordXpDiagnostic(
+        this.store,
+        this.guildId,
+        {
+          source: 'forum',
+          code: 'FORUM_NOTICE_ROLE_NAMES_FAILED',
+          level: 'warning',
+          channelId: postId,
+        },
+        error,
+      );
+      return new Map();
+    }
+  }
+
+  roleLabels(roleIds, names) {
+    return roleIds
+      .filter(Boolean)
+      .map((id) => names.get(id) ?? XP_KO.forumNoticeUnknownRole);
   }
 
   checked(tracked) {
@@ -406,7 +472,8 @@ export class XpForumRewards {
     return best;
   }
 
-  award(post, forum, tiers, reactionCount) {
+  award(post, forum, tiers, reactionCount, roleNames = new Map()) {
+    if (!this.available()) throw new XpError('UNAVAILABLE');
     const userId = post.authorId;
     const timestamp = this.clock();
     if (!this.store.member(this.guildId, userId)?.active) return;
@@ -466,6 +533,19 @@ export class XpForumRewards {
           'forumReward',
           details,
         ]);
+        this.economy.logs.enqueueNotice(
+          `forum:${post.id}:${tier.count}:notice`,
+          post.id,
+          {
+            content: XP_KO.forumRewardNotice(
+              userId,
+              tier.count,
+              tier.xp,
+              this.roleLabels([tier.roleId], roleNames),
+            ),
+            allowed_mentions: { parse: [], users: [userId] },
+          },
+        );
       }
       const roleIds = tiers.map((tier) => tier.roleId).filter(Boolean);
       if (roleIds.length)
@@ -478,7 +558,8 @@ export class XpForumRewards {
       });
   }
 
-  revoke(tracked, reason) {
+  revoke(tracked, reason, roleNames = new Map()) {
+    if (!this.available()) throw new XpError('UNAVAILABLE');
     const userId = tracked.author_id;
     if (this.economy.activeGames.has(userId))
       throw new XpError('GAME_IN_PROGRESS');
@@ -490,6 +571,12 @@ export class XpForumRewards {
           'SELECT * FROM xp_forum_rewards WHERE guild_id = ? AND post_id = ? AND revoked_at IS NULL ORDER BY threshold',
         )
         .all(this.guildId, tracked.post_id);
+      const roleIds = [
+        ...new Set(rows.map((row) => row.role_id).filter(Boolean)),
+      ];
+      const heldRewards = roleIds.length
+        ? desiredForumRoleIds(this.store, this.guildId, userId)
+        : new Set();
       let recoveredXp = 0;
       let shortfallXp = 0;
       for (const row of rows) {
@@ -526,7 +613,6 @@ export class XpForumRewards {
            WHERE guild_id = ? AND post_id = ?`,
         )
         .run(timestamp, reason, this.guildId, tracked.post_id);
-      const roleIds = rows.map((row) => row.role_id).filter(Boolean);
       if (roleIds.length)
         enqueueLevelRoles(this.store, this.guildId, userId, timestamp, roleIds);
       if (!rows.length) return;
@@ -540,6 +626,24 @@ export class XpForumRewards {
       };
       this.audit('forum.revoke', { postId: tracked.post_id, ...details });
       log = details;
+      const remainingRewards = heldRewards.size
+        ? desiredForumRoleIds(this.store, this.guildId, userId)
+        : new Set();
+      const labels = this.roleLabels(
+        roleIds.filter(
+          (id) => heldRewards.has(id) && !remainingRewards.has(id),
+        ),
+        roleNames,
+      );
+      if (recoveredXp > 0 || labels.length)
+        this.economy.logs.enqueueNotice(
+          `forum:${tracked.post_id}:revoke:notice`,
+          tracked.post_id,
+          {
+            content: XP_KO.forumRevokeNotice(reason, recoveredXp, labels),
+            allowed_mentions: { parse: [] },
+          },
+        );
     });
     if (!log) return;
     const mentions = log.shortfallXp ? this.settings().adminRoleIds : [];

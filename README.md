@@ -1047,6 +1047,13 @@ the shortfall is logged and mentions the configured admin roles. Roles follow
 unrevoked post still earns them; each forum chooses whether to keep every tier
 role or only the highest. Reward roles cannot be reused by level roles, shop
 products or administrator roles. Grant/revoke logs use the `forum` log channel.
+Post notices use the durable log queue (kind `forumNotice`) even without a
+configured log channel. Each new tier mentions the author and lists its
+required reaction count and reward. A revoke notice lists the total experience
+actually recovered and any roles no longer earned, omitting roles that stay
+earned from other posts. Role names are plain text. Notices require the bot's
+Send Messages in Threads permission and cannot appear in deleted or locked
+posts.
 Processing pauses (without revoking) whenever the application lacks the
 Message Content intent flag. Gateway events need `GuildMessageReactions`.
 Reaction changes are batched per post and checked about 5 minutes after the

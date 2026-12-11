@@ -46,7 +46,16 @@ describe('Forum reward settings validation', () => {
 });
 
 describe('Forum reaction rewards', () => {
-  let store, economy, members, posts, users, logs, now, access, fetches;
+  let store,
+    economy,
+    members,
+    posts,
+    users,
+    logs,
+    notices,
+    now,
+    access,
+    fetches;
   beforeEach(() => {
     now = 1800000000000;
     access = true;
@@ -70,9 +79,11 @@ describe('Forum reaction rewards', () => {
     posts = new Map();
     users = new Map();
     logs = [];
+    notices = [];
+    const roleNames = { [roleA]: '골드', [roleB]: '다이아' };
     const roles = [roleA, roleB, adminRole].map((id) => ({
       id,
-      name: id,
+      name: roleNames[id] ?? id,
       managed: false,
       dangerous: false,
       manageable: true,
@@ -97,6 +108,12 @@ describe('Forum reaction rewards', () => {
         logMessage: async (channelId, body) => {
           logs.push(body);
           return { id: snowflakeAt(now, logs.length) };
+        },
+        forumNotice: async (channelId, body) => {
+          if (!posts.has(channelId))
+            throw Object.assign(new Error('Unknown Channel'), { code: 10003 });
+          notices.push({ channelId, body });
+          return { id: snowflakeAt(now, 500 + notices.length) };
         },
         forums: async () => [{ id: forumId, readable: true }],
         messageContentAccess: async () => access,
@@ -279,14 +296,67 @@ describe('Forum reaction rewards', () => {
       [],
       'no log channel configured',
     );
+    assert.deepEqual(
+      notices.map(({ channelId, body }) => [channelId, body.content]),
+      [
+        [id, `<@${userId}>, 반응 2개 보상 100xp와 골드 지급해드렸습니다!`],
+        [id, `<@${userId}>, 반응 4개 보상 300xp와 다이아 지급해드렸습니다!`],
+      ],
+    );
+    assert.deepEqual(notices[0].body.allowed_mentions, {
+      parse: [],
+      users: [userId],
+    });
   });
 
-  it('keeps only the highest tier role in highest mode', async () => {
+  it('notifies the post of XP-only grants and the total XP recovered without role text', async () => {
+    await configure({
+      enabled: true,
+      adminRoleIds: [],
+      forums: [
+        {
+          channelId: forumId,
+          roleMode: 'keep',
+          tiers: [
+            { count: 2, xp: 100, roleId: null },
+            { count: 4, xp: 300, roleId: null },
+          ],
+        },
+      ],
+    });
+    const id = post(reactors(5));
+    await process(id);
+    await drainRoles();
+    posts.get(id).hasImage = false;
+    await edited(id);
+    await drainRoles();
+
+    assert.deepEqual(
+      notices.map(({ channelId, body }) => [channelId, body.content]),
+      [
+        [id, `<@${userId}>, 반응 2개 보상 100xp 지급해드렸습니다!`],
+        [id, `<@${userId}>, 반응 4개 보상 300xp 지급해드렸습니다!`],
+        [id, '포스트 파일 삭제로 인해, 지급되었던 보상 400xp 회수하였습니다.'],
+      ],
+    );
+    assert.equal(balance(), 0);
+  });
+
+  it('keeps only the highest tier role and names only that role when revoking it', async () => {
     await enable('highest');
     const id = post(reactors(4));
     await process(id);
     await drainRoles();
     assert.deepEqual(members.get(userId).roleIds, [roleB]);
+
+    posts.get(id).hasImage = false;
+    await edited(id);
+    await drainRoles();
+    assert.deepEqual(members.get(userId).roleIds, []);
+    assert.equal(
+      notices.at(-1).body.content,
+      '포스트 파일 삭제로 인해, 지급되었던 보상 400xp와 다이아 회수하였습니다.',
+    );
   });
 
   it('revokes when images are removed, recovers up to the balance, mentions admins and never re-awards', async () => {
@@ -327,6 +397,12 @@ describe('Forum reaction rewards', () => {
     assert.equal(payload.content, `<@&${adminRole}>`);
     assert.deepEqual(payload.allowed_mentions.roles, [adminRole]);
 
+    assert.equal(
+      notices.at(-1).body.content,
+      '포스트 파일 삭제로 인해, 지급되었던 보상 50xp 회수하였습니다.',
+    );
+    assert.deepEqual(notices.at(-1).body.allowed_mentions, { parse: [] });
+
     posts.get(first).hasImage = true;
     await edited(first);
     assert.equal(balance(), 0);
@@ -335,6 +411,14 @@ describe('Forum reaction rewards', () => {
     await edited(second);
     await drainRoles();
     assert.deepEqual(members.get(userId).roleIds, []);
+    const lost = store.database
+      .prepare(
+        'SELECT delivered_at, error_code, message_id FROM xp_log_deliveries WHERE event_key = ?',
+      )
+      .get(`forum:${second}:revoke:notice`);
+    assert.equal(lost.error_code, '10003', 'deleted posts are not retried');
+    assert.ok(lost.delivered_at);
+    assert.equal(lost.message_id, null);
     assert.equal(
       store.database
         .prepare(
