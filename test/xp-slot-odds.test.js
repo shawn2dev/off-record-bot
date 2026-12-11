@@ -368,9 +368,9 @@ describe('Compact game results and current probability tables', () => {
     const result = wheelOddsReply({ config });
     expect(result.embeds[0].title).to.equal('돌림판 확률표');
     expect(result.embeds[0].description).to.equal(
-      '💀 꽝 · 75%\n⭐ 2배 · 20%\n🔥 4배 · 4.99%\n🎊 잭팟 · 0.01%\n\n**잭팟 배율:** ×50.125',
+      '💀 꽝 · 75%\n⭐ 2배 · 20%\n🔥 4배 · 4.99%\n🎊 잭팟 · 0.01%',
     );
-    expect(result.embeds[0].footer.text).to.equal('현재 설정 기준');
+    expect(result.embeds[0].footer.text).to.equal('잭팟: ×50.125');
     expect(result.embeds[0]).not.to.have.property('image');
     expect(result.embeds[0]).not.to.have.property('fields');
     expect(result.allowedMentions).to.deep.equal({ parse: [] });

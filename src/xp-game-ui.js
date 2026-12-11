@@ -295,13 +295,14 @@ export function wheelOddsReply({ config }) {
         .map((item) => item.multiplierMilli / 1000),
     ),
   ];
-  if (jackpotMultipliers.length)
-    rows.push('', XP_KO.wheelOddsJackpotMultipliers(jackpotMultipliers));
   const embed = new EmbedBuilder()
     .setColor(0x24805a)
     .setTitle(XP_KO.wheelOddsTitle)
-    .setDescription(rows.join('\n'))
-    .setFooter({ text: XP_KO.wheelOddsCurrentSettings });
+    .setDescription(rows.join('\n'));
+  if (jackpotMultipliers.length)
+    embed.setFooter({
+      text: XP_KO.wheelOddsJackpotMultipliers(jackpotMultipliers),
+    });
   return {
     content: '',
     embeds: [embed.toJSON()],

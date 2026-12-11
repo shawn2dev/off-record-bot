@@ -4631,7 +4631,7 @@ describe('XP economy transactions and durable recovery', () => {
     const reply = interaction.responses.edited[0];
     expect(reply.embeds[0].title).to.equal('돌림판 확률표');
     expect(reply.embeds[0].description).to.match(/^💀 현재 꽝 · 70%\n/);
-    expect(reply.embeds[0].description).to.include('\n\n**잭팟 배율:** ×50');
+    expect(reply.embeds[0].footer.text).to.equal('잭팟: ×50');
     expect(reply.files).to.deep.equal([]);
     expect(reply.allowedMentions).to.deep.equal({ parse: [] });
     const applied = await economy.execute('game.odds', bob, {
@@ -4662,10 +4662,9 @@ describe('XP economy transactions and durable recovery', () => {
       () => false,
       economy,
     );
-    const updatedDescription =
-      interaction.responses.edited.at(-1).embeds[0].description;
-    expect(updatedDescription).to.match(/^💀 현재 꽝 · 90%\n/);
-    expect(updatedDescription).to.include('\n\n**잭팟 배율:** ×60');
+    const updatedEmbed = interaction.responses.edited.at(-1).embeds[0];
+    expect(updatedEmbed.description).to.match(/^💀 현재 꽝 · 90%\n/);
+    expect(updatedEmbed.footer.text).to.equal('잭팟: ×60');
     expect(JSON.stringify(reply)).to.equal(oldReply);
     expect(snapshot()).to.equal(beforeNext);
     expect(economy.activeGames.size).to.equal(0);

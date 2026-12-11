@@ -405,10 +405,9 @@ export const XP_KO = Object.freeze({
   wheelStopLabel: '스톱!',
   wheelSpinSong: ['띠리디리 띳디~', '띠리디리 띠띠~'],
   wheelOddsTitle: '돌림판 확률표',
-  wheelOddsCurrentSettings: '현재 설정 기준',
   wheelJackpotName: '잭팟',
   wheelOddsJackpotMultipliers: (multipliers) =>
-    `**${XP_KO.wheelJackpotName} 배율:** ${multipliers.map((value) => `×${numberValue(value)}`).join(' · ')}`,
+    `${XP_KO.wheelJackpotName}: ${multipliers.map((value) => `×${numberValue(value)}`).join(' · ')}`,
   gameExpectedRtpLabel: '기대수익률',
   gameExpectedRtp: (value) => {
     if (!Number.isFinite(value) || value < 0)

@@ -814,7 +814,8 @@ dashboard settings on every click, including from older results, rather than
 the original round's snapshot. Probabilities use item weight divided by total
 weight, with up to four decimal places so rare legacy items do not display as
 zero. Zero-weight items remain listed at 0%. Configured items named `잭팟`
-have their multipliers shown on a separate line below the rows. The table
+have their multipliers shown in the small footer as `잭팟: ×N`; without a
+jackpot item the table has no footer. The table
 does not list other payouts or an RTP breakdown, requires Embed Links but not
 Attach Files, and does not change XP.
 Any current server member may view it, including while games or the bot are
