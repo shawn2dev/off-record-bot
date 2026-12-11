@@ -20,3 +20,10 @@ These language rules apply to the Off Record project, not unrelated projects.
 - Never set a `description` (alt text) on Discord file attachments, including
   images, GIFs and cards. Discord shows it as an ALT badge on the image, which
   the owner does not want.
+
+## Server Load
+
+- Before implementing a requested change that increases server load, explain
+  what will increase (CPU, memory, SQLite/disk, network, or external API calls),
+  when it will occur, and how it could affect users. Quantify the impact where
+  there is evidence, and mention a lower-load alternative when available.

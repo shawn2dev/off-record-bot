@@ -1018,14 +1018,20 @@ export async function runXpRuntime(
         ['MESSAGE_UPDATE', 'MESSAGE_DELETE'].includes(packet.t) &&
         data.id === data.channel_id
       )
-        economy.forum.signal(data.channel_id, parentId(data.channel_id));
+        economy.forum.signal(data.channel_id, parentId(data.channel_id), {
+          content: true,
+        });
       else if (
         packet.t === 'MESSAGE_DELETE_BULK' &&
         data.ids?.includes(data.channel_id)
       )
-        economy.forum.signal(data.channel_id, parentId(data.channel_id));
+        economy.forum.signal(data.channel_id, parentId(data.channel_id), {
+          content: true,
+        });
       else if (packet.t === 'THREAD_DELETE')
-        economy.forum.signal(data.id, data.parent_id ?? null);
+        economy.forum.signal(data.id, data.parent_id ?? null, {
+          content: true,
+        });
     }),
   );
   client.on(

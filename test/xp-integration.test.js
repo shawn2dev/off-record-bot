@@ -42,6 +42,7 @@ describe('Dashboard and bot shared-service integration', () => {
   beforeEach(async () => {
     now = Date.parse('2026-11-25T10:00:00Z');
     store = new XpStore(':memory:');
+    store.levelJobDelayMs = 0;
     members = new Map([XP_OWNER_ID, USER, OTHER].map((id) => [id, member(id)]));
     for (const id of members.keys()) store.activate(GUILD, id, now, 1);
     roleCalls = 0;

@@ -72,6 +72,7 @@ describe('XP economy transactions and durable recovery', () => {
   let store, economy, members, roles, discord, now, roleCalls, nicknameCalls;
   beforeEach(() => {
     store = new XpStore(':memory:');
+    store.levelJobDelayMs = 0;
     now = 100000;
     members = new Map([owner, alice, bob].map((id) => [id, human(id)]));
     roles = [

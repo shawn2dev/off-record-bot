@@ -103,7 +103,9 @@ export class XpTracker {
   }
 
   checkpoint(timestamp) {
-    if (this.active) this.store.checkpoint(timestamp);
+    if (!this.active) return;
+    this.store.checkpoint(timestamp);
+    this.store.pruneHistory(timestamp);
   }
 
   member(member, timestamp, initializeOnly = false) {

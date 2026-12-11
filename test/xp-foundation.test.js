@@ -5,7 +5,11 @@ import { PNG } from 'pngjs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { XpStore } from '../src/xp-store.js';
+import {
+  HISTORY_RETENTION_MS,
+  LEVEL_JOB_DELAY_MS,
+  XpStore,
+} from '../src/xp-store.js';
 import { XpTracker } from '../src/xp-tracker.js';
 import { migrateXpDatabase } from '../src/xp-migrations.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
@@ -116,6 +120,82 @@ describe('XP settings, ledger and lifecycle', () => {
       ).to.throw('STALE_MEMBER');
     }
     expect(ledgerTotal(store)).to.equal(0);
+  });
+
+  it('collapses rapid level changes into one delayed nickname job', () => {
+    store.activate('guild', 'user', 0);
+    expect(store.claimJob('guild', 0)).not.to.equal(null);
+    const apply = (delta, key, timestamp) =>
+      store.transaction(() =>
+        store.applyXp('guild', 'user', delta, {
+          key,
+          kind: 'adjust',
+          timestamp,
+        }),
+      );
+    apply(10000000, 'up', 1000);
+    apply(-10000000, 'down', 5000);
+    const pending = store.database
+      .prepare(
+        "SELECT available_at FROM xp_jobs WHERE kind = 'nickname' AND state = 'pending'",
+      )
+      .all();
+    expect(pending).to.deep.equal([
+      { available_at: 5000 + LEVEL_JOB_DELAY_MS },
+    ]);
+    expect(store.claimJob('guild', LEVEL_JOB_DELAY_MS)).to.equal(null);
+    expect(store.claimJob('guild', 5000 + LEVEL_JOB_DELAY_MS)).not.to.equal(
+      null,
+    );
+  });
+
+  it('prunes finished history older than the retention window hourly', () => {
+    const day = 86400000;
+    const now = 1800000000000;
+    const old = now - HISTORY_RETENTION_MS - day;
+    const snowflakeAt = (ms) => String(BigInt(ms - 1420070400000) << 22n);
+    const db = store.database;
+    const insertRequest = db.prepare(
+      "INSERT INTO xp_requests (guild_id, user_id, action, request_key, fingerprint, response_json, created_at) VALUES ('guild', 'user', 'a', ?, 'f', '{}', ?)",
+    );
+    insertRequest.run('old', old);
+    insertRequest.run('new', now - day);
+    const insertJob = db.prepare(
+      "INSERT INTO xp_jobs (guild_id, user_id, kind, generation, reset_version, state, available_at, created_at) VALUES ('guild', 'user', 'nickname', 1, 0, ?, 0, ?)",
+    );
+    insertJob.run('completed', old);
+    insertJob.run('review', old);
+    insertJob.run('completed', now - day);
+    const insertReceipt = db.prepare(
+      "INSERT INTO xp_message_receipts (message_id, guild_id, user_id) VALUES (?, 'guild', 'user')",
+    );
+    insertReceipt.run(snowflakeAt(old));
+    insertReceipt.run(snowflakeAt(now - day));
+
+    store.pruneHistory(now);
+    const keys = (sql) =>
+      db
+        .prepare(sql)
+        .all()
+        .map((row) => row.k);
+    expect(keys('SELECT request_key AS k FROM xp_requests')).to.deep.equal([
+      'new',
+    ]);
+    expect(keys('SELECT state AS k FROM xp_jobs ORDER BY id')).to.deep.equal([
+      'review',
+      'completed',
+    ]);
+    expect(
+      keys('SELECT message_id AS k FROM xp_message_receipts'),
+    ).to.deep.equal([snowflakeAt(now - day)]);
+
+    insertRequest.run('again', old);
+    store.pruneHistory(now + 60000);
+    expect(keys('SELECT request_key AS k FROM xp_requests')).to.have.length(2);
+    store.pruneHistory(now + 3600000);
+    expect(keys('SELECT request_key AS k FROM xp_requests')).to.deep.equal([
+      'new',
+    ]);
   });
 
   it('does not regress a known join timestamp or reactivate stale membership snapshots', () => {
@@ -1075,7 +1155,7 @@ describe('XP schema upgrades and persistence', () => {
             2,
           ),
         ).to.throw('SETTINGS_CONFLICT');
-        const job = store.claimJob('guild', 0);
+        const job = store.claimJob('guild', LEVEL_JOB_DELAY_MS + 1);
         expect(job).not.to.equal(null);
         expect(second.claimJob('guild', 1)).to.equal(null);
         expect(second.attendance('guild', 'user', 1)).to.equal(false);

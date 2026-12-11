@@ -12,6 +12,7 @@ export const FORUM_REWARD_LIMITS = Object.freeze({
 const DISCORD_EPOCH = 1420070400000n;
 const AUDIT_INTERVAL_MS = 6 * 3600000;
 const SIGNAL_DELAY_MS = 4000;
+const REACTION_DELAY_MS = 5 * 60000;
 const RETRY_DELAY_MS = 60000;
 const ACCESS_CACHE_MS = 600000;
 const MAX_REACTION_PAGES = 20;
@@ -176,7 +177,7 @@ export class XpForumRewards {
     return forumRewardSettings(this.store, this.guildId);
   }
 
-  signal(postId, parentId = null) {
+  signal(postId, parentId = null, { content = false } = {}) {
     if (!snowflake(postId)) return;
     const config = this.settings();
     if (!config.enabled) return;
@@ -186,11 +187,35 @@ export class XpForumRewards {
       !this.tracked(postId)
     )
       return;
-    const due = this.clock() + SIGNAL_DELAY_MS;
-    if (!this.signals.has(postId) || this.signals.get(postId) > due)
-      this.signals.set(postId, due);
+    // Reactions are batched per post; edits and deletions stay prompt for revocation.
+    const due = this.clock() + (content ? SIGNAL_DELAY_MS : REACTION_DELAY_MS);
+    const current = this.signals.get(postId);
+    this.signals.set(postId, {
+      due: Math.min(current?.due ?? Infinity, due),
+      content: Boolean(current?.content || content),
+    });
     if (this.signals.size > 5000)
       this.signals.delete(this.signals.keys().next().value);
+  }
+
+  awardedThresholds(postId) {
+    return new Set(
+      this.db
+        .prepare(
+          'SELECT threshold FROM xp_forum_rewards WHERE guild_id = ? AND post_id = ?',
+        )
+        .all(this.guildId, postId)
+        .map((row) => row.threshold),
+    );
+  }
+
+  completed(tracked, config) {
+    const forum = config.forums.find(
+      (item) => item.channelId === tracked.forum_id,
+    );
+    if (!forum) return false;
+    const awarded = this.awardedThresholds(tracked.post_id);
+    return forum.tiers.every((tier) => awarded.has(tier.count));
   }
 
   tracked(postId) {
@@ -270,7 +295,8 @@ export class XpForumRewards {
     )
       return;
     const now = this.clock();
-    let postId = [...this.signals].find(([, due]) => due <= now)?.[0];
+    let [postId, signal] =
+      [...this.signals].find(([, item]) => item.due <= now) ?? [];
     if (!postId && now - this.lastAudit >= 10000) {
       this.lastAudit = now;
       postId = this.db
@@ -284,7 +310,7 @@ export class XpForumRewards {
     if (!(await this.contentAccess())) return;
     this.signals.delete(postId);
     try {
-      await this.check(postId);
+      await this.check(postId, signal?.content ?? true);
     } catch (error) {
       if (this.tracked(postId))
         this.db
@@ -292,7 +318,11 @@ export class XpForumRewards {
             'UPDATE xp_forum_posts SET next_check_at = ?, attempts = attempts + 1 WHERE guild_id = ? AND post_id = ?',
           )
           .run(this.clock() + RETRY_DELAY_MS, this.guildId, postId);
-      else this.signals.set(postId, this.clock() + RETRY_DELAY_MS);
+      else
+        this.signals.set(postId, {
+          due: this.clock() + RETRY_DELAY_MS,
+          content: signal?.content ?? true,
+        });
       recordXpDiagnostic(
         this.store,
         this.guildId,
@@ -307,10 +337,12 @@ export class XpForumRewards {
     }
   }
 
-  async check(postId) {
+  async check(postId, content = true) {
     const config = this.settings();
     const tracked = this.tracked(postId);
     if (tracked?.state === 'revoked') return;
+    // Rewards are never revoked for fewer reactions, so finished posts skip reaction-only checks.
+    if (!content && tracked && this.completed(tracked, config)) return;
     const post = await this.economy.discord.forumPost(postId);
     if (!this.available()) throw new XpError('UNAVAILABLE');
     if (post.deleted) {
@@ -327,14 +359,7 @@ export class XpForumRewards {
       return;
     }
     if (!tracked && snowflakeTime(postId) < (forum.addedAt ?? Infinity)) return;
-    const awarded = new Set(
-      this.db
-        .prepare(
-          'SELECT threshold FROM xp_forum_rewards WHERE guild_id = ? AND post_id = ?',
-        )
-        .all(this.guildId, postId)
-        .map((row) => row.threshold),
-    );
+    const awarded = this.awardedThresholds(postId);
     const pending = forum.tiers.filter((tier) => !awarded.has(tier.count));
     if (!pending.length) return this.checked(tracked);
     const count = await this.reactionCount(post, pending[0].count);

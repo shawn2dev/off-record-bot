@@ -924,6 +924,11 @@ Saving nickname settings still schedules a full sweep automatically. The setting
 page links to an authenticated JSON log viewer for `GET /api/jobs` rather than
 showing individual jobs inline. Role and nickname jobs have
 leases, stale-worker fencing, bounded retries and visible review states.
+Jobs caused by a level change wait 20 seconds so rapid changes (for example
+consecutive games) collapse into one nickname and one role update. Completed
+and cancelled jobs, idempotency records and message receipts older than 30 days
+are pruned hourly (`HISTORY_RETENTION_MS`); job counts therefore cover that
+window. Ledger, audit, game and order history are kept.
 
 #### Level-range roles
 
@@ -997,8 +1002,11 @@ unrevoked post still earns them; each forum chooses whether to keep every tier
 role or only the highest. Reward roles cannot be reused by level roles, shop
 products or administrator roles. Grant/revoke logs use the `forum` log channel.
 Processing pauses (without revoking) whenever the application lacks the
-Message Content intent flag. Gateway events need `GuildMessageReactions`;
-active posts are rechecked every 6 hours to catch missed deletions.
+Message Content intent flag. Gateway events need `GuildMessageReactions`.
+Reaction changes are batched per post and checked about 5 minutes after the
+first change; posts that already earned every tier ignore reaction changes.
+Edits and deletions are checked within seconds, and rewarded posts are
+rechecked every 6 hours to catch missed deletions.
 
 ### Discord Setup
 

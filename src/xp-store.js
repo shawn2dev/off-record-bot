@@ -37,6 +37,11 @@ import {
 } from './xp.js';
 import { cancelMemberPvp } from './xp-pvp.js';
 
+// Rapid level changes (e.g. consecutive games) collapse into one nickname/role update.
+export const LEVEL_JOB_DELAY_MS = 20000;
+export const HISTORY_RETENTION_MS = 30 * 86400000;
+const HISTORY_PRUNE_INTERVAL_MS = 3600000;
+
 export class XpStore {
   constructor(filename) {
     if (filename !== ':memory:')
@@ -49,6 +54,8 @@ export class XpStore {
     this.activityRoleRevision = 0;
     this.missingActivityRoles = new Set();
     this.gameReservations = new Map();
+    this.levelJobDelayMs = LEVEL_JOB_DELAY_MS;
+    this.lastHistoryPrune = -Infinity;
     try {
       assertXpSchema(this.database);
       this.database.exec(`
@@ -834,7 +841,7 @@ export class XpStore {
       this.progress(guildId, member.xp_milli).level !==
       this.progress(guildId, balance).level
     ) {
-      this.enqueueNickname(guildId, userId, timestamp);
+      this.enqueueNickname(guildId, userId, timestamp, this.levelJobDelayMs);
     }
     return {
       id: Number(result.lastInsertRowid),
@@ -938,8 +945,8 @@ export class XpStore {
     enqueueLevelRoles(this, guildId, userId, timestamp, levelRoleIds);
   }
 
-  enqueueNickname(guildId, userId, timestamp) {
-    enqueueLevelRoles(this, guildId, userId, timestamp);
+  enqueueNickname(guildId, userId, timestamp, delayMs = 0) {
+    enqueueLevelRoles(this, guildId, userId, timestamp, [], delayMs);
     if (userId === XP_OWNER_ID) {
       this.cancelOwnerNicknameJobs(guildId);
       return;
@@ -953,7 +960,13 @@ export class XpStore {
     `,
       )
       .get(guildId, userId, member.generation, member.reset_version);
-    if (pending) return;
+    if (pending) {
+      if (delayMs > 0)
+        this.database
+          .prepare('UPDATE xp_jobs SET available_at = ? WHERE id = ?')
+          .run(timestamp + delayMs, pending.id);
+      return;
+    }
     this.database
       .prepare(
         `
@@ -966,7 +979,7 @@ export class XpStore {
         userId,
         member.generation,
         member.reset_version,
-        timestamp,
+        timestamp + delayMs,
         timestamp,
       );
   }
@@ -1450,6 +1463,32 @@ export class XpStore {
         .prepare('DELETE FROM xp_messages WHERE timestamp < ?')
         .run(timestamp - 7 * 86400000);
     });
+  }
+
+  // Idempotency keys are Discord snowflakes or expiring shop buttons, so old ones are never replayed.
+  pruneHistory(timestamp) {
+    if (timestamp - this.lastHistoryPrune < HISTORY_PRUNE_INTERVAL_MS) return;
+    const cutoff = timestamp - HISTORY_RETENTION_MS;
+    const snowflake = BigInt(Math.max(0, cutoff - 1420070400000)) << 22n;
+    this.transaction(() => {
+      this.database
+        .prepare('DELETE FROM xp_requests WHERE created_at < ?')
+        .run(cutoff);
+      this.database
+        .prepare(
+          "DELETE FROM xp_jobs WHERE state IN ('completed', 'cancelled') AND created_at < ?",
+        )
+        .run(cutoff);
+      this.database
+        .prepare('DELETE FROM xp_interaction_requests WHERE created_at < ?')
+        .run(cutoff);
+      this.database
+        .prepare(
+          'DELETE FROM xp_message_receipts WHERE CAST(message_id AS INTEGER) < ?',
+        )
+        .run(snowflake);
+    });
+    this.lastHistoryPrune = timestamp;
   }
 
   resetVoice() {

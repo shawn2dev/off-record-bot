@@ -30,6 +30,7 @@ describe('Durable level-range roles', () => {
     directory = null;
     now = 100000;
     store = new XpStore(':memory:');
+    store.levelJobDelayMs = 0;
     members = new Map(
       [XP_OWNER_ID, userId].map((id) => [
         id,
@@ -389,6 +390,7 @@ describe('Durable level-range roles', () => {
     await economy.close();
     store.close();
     store = new XpStore(path);
+    store.levelJobDelayMs = 0;
     economy = new XpEconomy(store, { guildId, discord, clock: () => now });
     await drain();
     assert.equal(has(), false);

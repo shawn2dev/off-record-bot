@@ -46,10 +46,11 @@ describe('Forum reward settings validation', () => {
 });
 
 describe('Forum reaction rewards', () => {
-  let store, economy, members, posts, users, logs, now, access;
+  let store, economy, members, posts, users, logs, now, access, fetches;
   beforeEach(() => {
     now = 1800000000000;
     access = true;
+    fetches = 0;
     store = new XpStore(':memory:');
     members = new Map(
       [XP_OWNER_ID, userId].map((id) => [
@@ -99,8 +100,12 @@ describe('Forum reaction rewards', () => {
         },
         forums: async () => [{ id: forumId, readable: true }],
         messageContentAccess: async () => access,
-        forumPost: async (id) =>
-          posts.has(id) ? structuredClone(posts.get(id)) : { deleted: true },
+        forumPost: async (id) => {
+          fetches += 1;
+          return posts.has(id)
+            ? structuredClone(posts.get(id))
+            : { deleted: true };
+        },
         reactionUsers: async (id, emoji, { type, after }) => {
           const list = (users.get(`${id}:${emoji}:${type}`) ?? []).filter(
             (user) => !after || BigInt(user.id) > BigInt(after),
@@ -157,11 +162,12 @@ describe('Forum reaction rewards', () => {
     users.set(`${id}:%F0%9F%91%8D:0`, reactions);
     return id;
   };
-  const process = async (id) => {
-    economy.forum.signal(id, forumId);
-    now += 5000;
+  const process = async (id, options) => {
+    economy.forum.signal(id, forumId, options);
+    now += 5 * 60000;
     await economy.forum.tick();
   };
+  const edited = (id) => process(id, { content: true });
   const drainRoles = async () => {
     for (let i = 0; i < 10; i += 1) await economy.tick();
     await economy.forum.running;
@@ -306,7 +312,7 @@ describe('Forum reaction rewards', () => {
       key: 'spend',
     });
     posts.get(first).hasImage = false;
-    await process(first);
+    await edited(first);
     await drainRoles();
     assert.equal(balance(), 0);
     assert.deepEqual(
@@ -322,11 +328,11 @@ describe('Forum reaction rewards', () => {
     assert.deepEqual(payload.allowed_mentions.roles, [adminRole]);
 
     posts.get(first).hasImage = true;
-    await process(first);
+    await edited(first);
     assert.equal(balance(), 0);
 
     posts.delete(second);
-    await process(second);
+    await edited(second);
     await drainRoles();
     assert.deepEqual(members.get(userId).roleIds, []);
     assert.equal(
@@ -346,14 +352,40 @@ describe('Forum reaction rewards', () => {
     assert.equal(balance(), 100);
     access = false;
     posts.get(id).hasImage = false;
-    await process(id);
+    await edited(id);
     assert.equal(balance(), 100, 'stale cached access must not revoke');
     economy.forum.access = null;
-    await process(id);
+    await edited(id);
     assert.equal(balance(), 100);
     access = true;
     economy.forum.access = null;
+    await edited(id);
+    assert.equal(balance(), 0);
+  });
+
+  it('batches reaction checks and skips reaction checks on finished posts', async () => {
+    await enable();
+    const id = post(reactors(4));
+    economy.forum.signal(id, forumId);
+    now += 60000;
+    economy.forum.signal(id, forumId);
+    await economy.forum.tick();
+    assert.equal(fetches, 0, 'reaction checks wait for the batch window');
+    now += 4 * 60000;
+    await economy.forum.tick();
+    assert.equal(fetches, 1);
+    assert.equal(balance(), 400);
+
     await process(id);
+    await process(id);
+    assert.equal(fetches, 1, 'finished posts ignore reaction signals');
+
+    posts.get(id).hasImage = false;
+    economy.forum.signal(id, forumId);
+    economy.forum.signal(id, forumId, { content: true });
+    now += 5000;
+    await economy.forum.tick();
+    assert.equal(fetches, 2, 'edits stay prompt even after reactions');
     assert.equal(balance(), 0);
   });
 });

@@ -33,6 +33,7 @@ export function enqueueLevelRoles(
   userId,
   timestamp,
   roleIds = [],
+  delayMs = 0,
 ) {
   const member = store.member(guildId, userId);
   if (!member?.active) return;
@@ -56,9 +57,17 @@ export function enqueueLevelRoles(
     store.database
       .prepare(
         `UPDATE xp_jobs SET role_ids_json=?, reset_version=?, state='pending', attempts=0,
-       available_at=?, error_code=NULL WHERE id=?`,
+       available_at=CASE WHEN ? > 0 THEN ? ELSE ? END,
+       error_code=NULL WHERE id=?`,
       )
-      .run(JSON.stringify(ids), member.reset_version, timestamp, pending.id);
+      .run(
+        JSON.stringify(ids),
+        member.reset_version,
+        delayMs,
+        timestamp + delayMs,
+        timestamp,
+        pending.id,
+      );
   } else {
     store.database
       .prepare(
@@ -70,7 +79,7 @@ export function enqueueLevelRoles(
         userId,
         member.generation,
         member.reset_version,
-        timestamp,
+        timestamp + delayMs,
         timestamp,
         JSON.stringify(ids),
       );
