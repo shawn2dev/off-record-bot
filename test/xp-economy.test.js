@@ -38,7 +38,7 @@ import { handleXpInteraction } from '../src/xp-bot.js';
 import { readXpDashboardUrl } from '../src/xp-api-config.js';
 import { DEFAULT_BLOCKED_ROLE_PERMISSIONS } from '../src/xp-role-policy.js';
 import { XpError } from '../src/xp-errors.js';
-import { slotOddsReply } from '../src/xp-game-ui.js';
+import { gameReply, slotOddsReply } from '../src/xp-game-ui.js';
 import { slotOddsImage } from '../src/xp-slot-image.js';
 
 const guildId = '111111111111111111';
@@ -2505,6 +2505,7 @@ describe('XP economy transactions and durable recovery', () => {
       },
       async (preview, _signal, reveal) => {
         expect(calls).to.equal(1);
+        const image = gameReply(preview).files[0].attachment;
         const frames = [...preview.wheelFrames];
         preview.wheelFrames.fill('not-the-prepared-animation');
         const wheel = store.settings(guildId, 'games').value.wheel;
@@ -2515,6 +2516,15 @@ describe('XP economy transactions and durable recovery', () => {
           version: 0,
         });
         const settled = reveal();
+        expect(settled.id).not.to.equal(preview.id);
+        expect(settled.wheelVisualSeed).to.equal(preview.wheelVisualSeed);
+        expect(gameReply(settled).files[0].attachment).to.deep.equal(image);
+        const snapshot = JSON.parse(
+          store.database
+            .prepare('SELECT snapshot_json FROM xp_game_rounds WHERE id = ?')
+            .get(settled.id).snapshot_json,
+        );
+        expect(snapshot.wheelVisualSeed).to.equal(preview.wheelVisualSeed);
         expect(settled.settingsVersion).to.equal(0);
         expect(settled.payoutXp).to.equal(1880);
         expect(settled.wheelFrames).to.deep.equal(frames);

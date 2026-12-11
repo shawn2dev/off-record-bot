@@ -852,9 +852,9 @@ describe('Manual game probabilities and immutable visual results', () => {
     expect(gif.loopCount()).to.equal(null);
     expect(gif.numFrames()).to.equal(30);
     const fixedPoints = [
-      [178, 325],
-      [218, 325],
-      [258, 325],
+      [178, 340],
+      [218, 348],
+      [258, 340],
     ];
     let reference;
     for (let index = 0; index < gif.numFrames(); index += 1) {
@@ -923,7 +923,7 @@ describe('Manual game probabilities and immutable visual results', () => {
             });
             const segments = wheelSegments(items, rotation);
             expect(frames[0].fingerAngle).to.be.closeTo(
-              segments[start].center,
+              segments.find(({ itemIndex }) => itemIndex === start).center,
               1e-9,
             );
             expect(frames.at(-1).stopped).to.equal(true);
@@ -1000,15 +1000,20 @@ describe('Manual game probabilities and immutable visual results', () => {
   it('sizes slices by probability without giving zero-weight items visible area', () => {
     const items = gameItems('wheel', defaultGameSettings('wheel'));
     const segments = wheelSegments(items);
-    segments.forEach(({ start, end }, index) => {
-      expect((end - start) / (Math.PI * 2)).to.be.closeTo(
+    items.forEach((_, index) => {
+      const area = segments
+        .filter(({ itemIndex }) => itemIndex === index)
+        .reduce((sum, { start, end }) => sum + end - start, 0);
+      expect(area / (Math.PI * 2)).to.be.closeTo(
         [0.5, 0.3, 0.15, 0.05][index],
         1e-12,
       );
     });
     const disabled = { id: 'disabled', weight: 0, multiplierMilli: 1000 };
     const withDisabled = [items[0], disabled, ...items.slice(1)];
-    const disabledSegment = wheelSegments(withDisabled)[1];
+    const disabledSegment = wheelSegments(withDisabled).find(
+      ({ itemIndex }) => itemIndex === 1,
+    );
     expect(disabledSegment.end).to.equal(disabledSegment.start);
     expect(() => wheelFrames(withDisabled, { start: 0, winner: 1 })).to.throw(
       'Invalid wheel stop.',
@@ -1021,16 +1026,57 @@ describe('Manual game probabilities and immutable visual results', () => {
     );
   });
 
+  it('interleaves blank slices with rewards while preserving odds and targeting each blank slice', () => {
+    for (const prizeCount of [1, 2, 3, 8, 24]) {
+      const items = [
+        { multiplierMilli: 0, weight: 900 },
+        ...Array.from({ length: prizeCount }, (_, index) => ({
+          multiplierMilli: 1000 * (index + 1),
+          weight: 100,
+        })),
+      ];
+      const segments = wheelSegments(items);
+      const blanks = segments.filter(({ itemIndex }) => itemIndex === 0);
+      expect(blanks.length).to.be.at.least(3);
+      expect(segments.at(-1).end - segments[0].start).to.be.closeTo(
+        Math.PI * 2,
+        1e-12,
+      );
+      items.forEach((item, index) => {
+        const area = segments
+          .filter(({ itemIndex }) => itemIndex === index)
+          .reduce((sum, segment) => sum + segment.end - segment.start, 0);
+        expect(area / (Math.PI * 2)).to.be.closeTo(
+          item.weight / (900 + prizeCount * 100),
+          1e-12,
+        );
+      });
+      blanks.forEach((blank, slice) => {
+        const next = segments[segments.indexOf(blank) + 1];
+        expect(next.itemIndex).not.to.equal(0);
+        const frames = wheelFrames(items, { start: 1, winner: 0, slice });
+        expect(frames.at(-1).winnerSlice).to.equal(segments.indexOf(blank));
+        expect(wheelStopAngle(items, frames)).to.equal(0);
+      });
+    }
+    expect(wheelSegments([{ multiplierMilli: 0, weight: 1 }])).to.have.length(
+      1,
+    );
+  });
+
   it('keeps the settled wheel image identical to the last GIF frame', function () {
     this.timeout(10000);
     const value = result('wheel');
+    value.wheelVisualSeed = 221645057243911;
     const gif = new GifReader(
       gameAnimationFrames(value)[0].files[0].attachment,
     );
     const last = new Uint8Array(gif.width * gif.height * 4);
     for (let index = 0; index < gif.numFrames(); index += 1)
       gif.decodeAndBlitFrameRGBA(index, last);
-    const settled = PNG.sync.read(gameReply(value).files[0].attachment);
+    const settled = PNG.sync.read(
+      gameReply({ ...value, id: 123 }).files[0].attachment,
+    );
     let bubbleWhite = 0;
     let bubbleBlack = 0;
     for (let y = 340; y < 428; y += 1)

@@ -104,12 +104,44 @@ export function wheelSegments(items, rotation = 0) {
   const total = items.reduce((sum, item) => sum + item.weight, 0);
   if (!Number.isSafeInteger(total) || total <= 0)
     throw new Error('Invalid game return rate.');
+  const indexed = items.map((item, itemIndex) => ({
+    ...item,
+    itemIndex,
+  }));
+  const blanks = indexed.filter(
+    (item) => item.weight > 0 && item.multiplierMilli === 0,
+  );
+  const prizes = indexed.filter(
+    (item) => item.weight > 0 && item.multiplierMilli !== 0,
+  );
+  let layout = indexed;
+  if (blanks.length > 0 && prizes.length > 0) {
+    const groups = Math.max(3, Math.min(6, prizes.length));
+    layout = Array.from({ length: groups }, (_, group) => {
+      const rewards =
+        prizes.length >= groups
+          ? prizes.filter((_, index) => index % groups === group)
+          : [
+              {
+                ...prizes[group % prizes.length],
+                weight:
+                  prizes[group % prizes.length].weight /
+                  Math.ceil((groups - (group % prizes.length)) / prizes.length),
+              },
+            ];
+      return [
+        ...blanks.map((item) => ({ ...item, weight: item.weight / groups })),
+        ...rewards,
+      ];
+    }).flat();
+    layout.push(...indexed.filter((item) => item.weight === 0));
+  }
   let cumulative = 0;
-  return items.map((item) => {
+  return layout.map((item) => {
     const start = base + (cumulative / total) * TAU;
     cumulative += item.weight;
     const end = base + (cumulative / total) * TAU;
-    return { start, end, center: (start + end) / 2 };
+    return { start, end, center: (start + end) / 2, itemIndex: item.itemIndex };
   });
 }
 
@@ -138,7 +170,7 @@ function discImage(items, segments) {
   const visible = segments
     .map((segment, index) => ({ ...segment, index }))
     .filter(({ start, end }) => end > start);
-  const labels = segments.map(({ start, end }, index) => {
+  const labels = segments.map(({ start, end, itemIndex }) => {
     const span = end - start;
     if (span < 0.055) return null;
     const radial = span < 0.65;
@@ -150,7 +182,7 @@ function discImage(items, segments) {
       height: size + 8,
     });
     painter(label, font).text(
-      wheelLabel(items[index].multiplierMilli),
+      wheelLabel(items[itemIndex].multiplierMilli),
       label.width / 2,
       size * 0.86 + 4,
       size,
@@ -168,13 +200,13 @@ function discImage(items, segments) {
     if (radius > inner) return rim;
     const angle = angleFrom(dx, dy, base);
     const segment = visible.find(({ end }) => angle < end);
-    const { start, end, center, index } = segment;
+    const { start, end, center, index, itemIndex } = segment;
     if (
       visible.length > 1 &&
       Math.min(angle - start, end - angle) * radius < 0.7
     )
       return [255, 255, 255];
-    let color = segmentColor(items, index);
+    let color = segmentColor(items, itemIndex);
     const label = labels[index];
     if (!label) return color;
     const u = dx * Math.cos(center) + dy * Math.sin(center);
@@ -190,7 +222,7 @@ function discImage(items, segments) {
       const alpha = glyph.data[(y * glyph.width + x) * 4 + 3] / 255;
       color = mix(
         color,
-        items[index].multiplierMilli === 0 ? [255, 255, 255] : ink,
+        items[itemIndex].multiplierMilli === 0 ? [255, 255, 255] : ink,
         alpha,
       );
     }
@@ -290,7 +322,7 @@ function frameImage(items, segments, frame) {
   image.data.set(discImage(items, segments).data);
   const draw = painter(image, font);
   if (frame.stopped) {
-    const segment = segments[frame.winner];
+    const segment = segments[frame.winnerSlice];
     draw.paint(
       cx - inner,
       cy - inner,
@@ -340,7 +372,7 @@ function frameImage(items, segments, frame) {
 
 export function wheelFrames(
   items,
-  { start, winner, landing = 0, rotation = 0 },
+  { start, winner, landing = 0, rotation = 0, slice = 0 },
 ) {
   const segments = wheelSegments(items, rotation);
   if (
@@ -351,12 +383,17 @@ export function wheelFrames(
     start >= items.length ||
     winner >= items.length ||
     items[winner].weight === 0 ||
+    !Number.isSafeInteger(slice) ||
+    slice < 0 ||
     !Number.isFinite(landing) ||
     Math.abs(landing) > 0.35
   )
     throw new Error('Invalid wheel stop.');
-  const initial = segments[start].center;
-  const segment = segments[winner];
+  const initial = segments.find(({ itemIndex }) => itemIndex === start).center;
+  const winners = segments
+    .map((segment, index) => ({ ...segment, index }))
+    .filter(({ itemIndex }) => itemIndex === winner);
+  const segment = winners[slice % winners.length];
   const target = segment.center + landing * (segment.end - segment.start);
   const travel = 4 * TAU + modulo(target - initial, TAU);
   const totalSteps = frameSteps.reduce((sum, step) => sum + step, 0);
@@ -371,6 +408,7 @@ export function wheelFrames(
           ? initial + travel
           : initial + (travel * moved) / totalSteps,
       winner,
+      winnerSlice: segment.index,
       stopScale: pop < 0 ? 0 : pop === 0 ? 0.6 : pop === 1 ? 1.15 : 1,
       stopped: index === frameDelays.length - 1,
     };
@@ -381,9 +419,10 @@ export function wheelStopAngle(items, frames, rotation = 0) {
   const segments = wheelSegments(items, rotation);
   const base = segments[0].start;
   const angle = base + modulo(frames.at(-1).fingerAngle - base, TAU);
-  return segments.findIndex(
+  const stopped = segments.find(
     ({ start, end }) => end > start && angle >= start && angle < end,
   );
+  return stopped?.itemIndex ?? -1;
 }
 
 export function wheelAnimationImage(items, stop) {

@@ -744,9 +744,12 @@ required.
 Discord slots use three spin segments, fixing one reel after each segment.
 Wheel commands upload one non-looping 432×432 GIF. The wheel stays stationary
 during a round: slice angles are proportional to the settled snapshot's item
-probabilities, and the whole layout is turned by a deterministic per-round
-angle derived from the round ID, so the same item appears in a different
-direction each round while the GIF and result PNG still match. Labels are
+probabilities. Blank items are split across three to six groups interleaved
+with reward items; each item's combined angle still matches its probability.
+When there are fewer than three reward items, those are split as well to
+separate the blank groups. This changes only the drawing, not odds or payouts.
+The whole layout is turned by a deterministic per-round angle derived from a
+stored visual seed shared by the preview GIF and settled PNG. Labels are
 turned 180° where they would otherwise read upside down. Zero-weight items have
 no visible slice but remain in the embed list. A hand and forearm sweep
 clockwise around the wheel at a constant speed (80 ms frames, at least four
@@ -827,7 +830,10 @@ omitted while administrator-customized names are retained. Each new wheel round
 still stores four random item IDs using visual RNG, independent of the paid
 outcome; the first one is the finger's starting slice and
 differs from that user's previous wheel round. The landing point inside the
-winning slice varies by round ID. Equal
+winning slice and the chosen blank sub-slice vary by the stored visual seed.
+The seed is persisted in the round snapshot and receipt, so settlement's
+database ID cannot change the animation's layout or landing point. Older
+receipts without a visual seed use their round ID. Equal
 creation timestamps are resolved by the newer round ID. The settled outcome
 may legitimately repeat according to its configured probability. Replays use
 the stored path and names without drawing or charging again; older responses

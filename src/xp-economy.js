@@ -1402,6 +1402,8 @@ export class XpEconomy {
         this.visualRng,
         previousWheelFirst,
       );
+      const previewId = randomInt(1, 2 ** 48 - 1);
+      if (input.game === 'wheel') result.wheelVisualSeed = previewId;
       if (lease)
         this.store.reserveGameXp(
           this.guildId,
@@ -1418,7 +1420,7 @@ export class XpEconomy {
         settingsVersion: settings.version,
         result,
         preview: {
-          id: randomInt(1, 2 ** 48 - 1),
+          id: previewId,
           game: input.game,
           amountXp: amount,
           ...structuredClone(result),
@@ -1466,6 +1468,9 @@ export class XpEconomy {
                 : {}),
               ...(result.wheelFrames
                 ? { wheelFrames: result.wheelFrames }
+                : {}),
+              ...(result.wheelVisualSeed !== undefined
+                ? { wheelVisualSeed: result.wheelVisualSeed }
                 : {}),
             }),
             member.generation,

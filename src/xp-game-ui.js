@@ -153,11 +153,13 @@ export function gameReply(
         : items.findIndex((item) => item.id === path[0]);
     if (start < 0) throw new Error('Unknown settled wheel animation item.');
     // Vary where the pointer lands inside the slice without extra state.
+    const visualSeed = result.wheelVisualSeed ?? result.id;
     const stop = {
       start,
       winner,
-      landing: ((result.id % 7) - 3) / 10,
-      rotation: wheelRotation(result.id),
+      landing: ((visualSeed % 7) - 3) / 10,
+      rotation: wheelRotation(visualSeed),
+      slice: visualSeed,
     };
     const name = `wheel-${result.id}-${spinning ? 'spin.gif' : 'result.png'}`;
     files.push({
