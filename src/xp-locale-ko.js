@@ -388,8 +388,11 @@ export const XP_KO = Object.freeze({
     even: '짝',
   }),
   gameSpinning: '돌리는 중…',
-  gameWon: '당첨!',
-  gameLost: '꽝',
+  wheelLossResult: '꽝!',
+  wheelWinResult: (multiplier, name) =>
+    name
+      ? `${name} · ×${numberValue(multiplier)}`
+      : `×${numberValue(multiplier)} 당첨!`,
   wheelLegacyNames: {
     one: ['첫 번째 칸', '첫 번째 구간'],
     two: ['두 번째 칸', '두 번째 구간'],
@@ -408,6 +411,9 @@ export const XP_KO = Object.freeze({
   wheelSpinSong: ['띠리디리 띳디~', '띠리디리 띠띠~'],
   wheelOddsTitle: '돌림판 확률표',
   wheelOddsCurrentSettings: '현재 설정 기준',
+  wheelJackpotName: '잭팟',
+  wheelOddsJackpotMultipliers: (multipliers) =>
+    `**${XP_KO.wheelJackpotName} 배율:** ${multipliers.map((value) => `×${numberValue(value)}`).join(' · ')}`,
   gameExpectedRtpLabel: '기대수익률',
   gameExpectedRtp: (value) => {
     if (!Number.isFinite(value) || value < 0)
@@ -460,7 +466,7 @@ export const XP_KO = Object.freeze({
   slotTitle: (amount, result) =>
     `🎰 ${XP_KO.games.slots.command} | ${XP_KO.xpValue(amount).replace(' ', '')} | ${result}`,
   wheelTitle: (amount, result) =>
-    `🎡 ${XP_KO.games.wheel.command} | ${XP_KO.xpValue(amount).replace(' ', '')} | ${result}`,
+    `🎡 ${XP_KO.games.wheel.command} | ${XP_KO.xpValue(amount).replace(' ', '')}${result ? ` | ${result}` : ''}`,
   slotBlankOddsLabel: '꽝 확률',
   gameCompactResult: (result) => {
     const outcome = `결과: ${result.outcomeLabel ?? XP_KO.gameOutcomes[result.outcome] ?? result.outcome}`;

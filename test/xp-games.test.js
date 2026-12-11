@@ -735,33 +735,23 @@ describe('Manual game probabilities and immutable visual results', () => {
     );
   });
 
-  it('removes only known stock wheel labels, preserving custom names even when they contain ordinal words', () => {
+  it('omits legacy stock names but preserves the selected custom wheel item name', () => {
     const value = result('wheel');
-    value.display.items[1].name = '첫 번째 칸';
     value.display.items[2].name = '두 번째 구간';
     const plain = gameReply(value).embeds[0].description;
-    expect(plain).not.to.match(/번째|구간|칸/);
-    value.display.items[1].name = '나만의 첫 번째 칸';
-    value.display.items.push({
-      id: 'constructor',
-      name: '첫 번째 칸',
-      emoji: '🎁',
-      multiplierMilli: 1000,
-      weight: 0,
-    });
+    expect(plain).to.include('### 🔥 ×1.88 당첨! 🔥');
+    expect(plain).not.to.include('두 번째 구간');
+    value.display.items[2].name = '나만의 두 번째 구간';
     expect(gameReply(value).embeds[0].description).to.include(
-      '나만의 첫 번째 칸',
-    );
-    expect(gameReply(value).embeds[0].description).to.include(
-      '🎁 첫 번째 칸 · ×1',
+      '### 🔥 나만의 두 번째 구간 · ×1.88 🔥',
     );
   });
 
-  for (const [ticket, status] of [
-    [0, '꽝'],
-    [8000, '×1.88 당첨!'],
+  for (const [ticket, heading] of [
+    [0, '### 💀 꽝! 💀'],
+    [8000, '### 🔥 ×1.88 당첨! 🔥'],
   ]) {
-    it(`shows the settled wager beside the wheel title in spinning, ${status} and interrupted states`, function () {
+    it(`keeps the wheel wager in the title and ${heading} only in the settled body`, function () {
       this.timeout(15000);
       for (const amount of [1, 100, 333, 1000]) {
         const drawn = drawGame(
@@ -783,10 +773,24 @@ describe('Manual game probabilities and immutable visual results', () => {
           expect(frame.embeds[0].title).to.equal(
             `🎡 돌림판 | ${amount.toLocaleString('ko-KR')}xp | 돌리는 중…`,
           );
+          expect(frame.embeds[0].description).to.equal(
+            `기대수익률: 94%\n**대상:** <@${value.userId}>`,
+          );
         }
         for (const options of [{}, { interrupted: true }]) {
-          expect(gameReply(value, options).embeds[0].title).to.equal(
-            `🎡 돌림판 | ${amount.toLocaleString('ko-KR')}xp | ${status}`,
+          const [embed] = gameReply(value, options).embeds;
+          expect(embed.title).to.equal(
+            `🎡 돌림판 | ${amount.toLocaleString('ko-KR')}xp`,
+          );
+          expect(embed.description.split('\n').slice(0, -1)).to.deep.equal([
+            '기대수익률: 94%',
+            '',
+            heading,
+            '',
+            `**대상:** <@${value.userId}>`,
+          ]);
+          expect(embed.description.split('\n').at(-1)).to.match(
+            /^\*\*경험치 변동:\*\* .+ xp · \*\*보유 경험치:\*\* .+ xp$/,
           );
         }
         expect(value).to.deep.equal(snapshot);
@@ -794,18 +798,8 @@ describe('Manual game probabilities and immutable visual results', () => {
     });
   }
 
-  it('places integer theoretical wheel RTP before items in every animation, final and interrupted embed using snapshot weights', () => {
+  it('rounds theoretical wheel RTP using snapshot weights and rejects invalid RTP', () => {
     const value = result('wheel');
-    const before = structuredClone(value);
-    for (const reply of [
-      ...gameAnimationFrames(value),
-      gameReply(value),
-      gameReply(value, { interrupted: true }),
-    ]) {
-      expect(reply.embeds[0].description).to.match(/^기대수익률: 94%\n\n/);
-      expect(reply.embeds[0].description.split('\n')[2]).to.include('💀');
-    }
-    expect(value).to.deep.equal(before);
     value.display.items.forEach((item) => {
       item.weight = 1;
       item.multiplierMilli = 944;
@@ -892,7 +886,7 @@ describe('Manual game probabilities and immutable visual results', () => {
       'attachment://wheel-1-result.png',
     );
     expect(final.embeds[0].description).to.include(
-      '▶ **🔥 \\*\\*보상\\*\\* @everyone · ×1.88** ◀',
+      '### 🔥 \\*\\*보상\\*\\* @everyone · ×1.88 🔥',
     );
     expect(final.allowedMentions.parse).to.deep.equal([]);
     expect(
@@ -1163,7 +1157,7 @@ describe('Manual game probabilities and immutable visual results', () => {
       gameAnimationFrames({ ...value, wheelFrames: ['unknown'] }),
     ).to.throw('Invalid settled wheel animation.');
     expect(
-      gameReply({ ...value, wheelFrames: ['unknown'] }).embeds[0].title,
+      gameReply({ ...value, wheelFrames: ['unknown'] }).embeds[0].description,
     ).to.include('×1.88');
   });
 });

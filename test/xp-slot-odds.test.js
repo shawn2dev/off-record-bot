@@ -356,18 +356,19 @@ describe('Compact game results and current probability tables', () => {
     }
   });
 
-  it('lists only current wheel item names and probabilities, retaining rare items without changing settings', () => {
+  it('lists current wheel probabilities and only the named jackpot multiplier below them', () => {
     const config = defaultGameSettings('wheel');
     config.outcomes.forEach((item, index) => {
       item.name = ['꽝', '2배', '4배', '잭팟'][index];
       item.emoji = ['💀', '⭐', '🔥', '🎊'][index];
       item.weight = [7500, 2000, 499, 1][index];
     });
+    config.outcomes[3].multiplierMilli = 50125;
     const before = structuredClone(config);
     const result = wheelOddsReply({ config });
     expect(result.embeds[0].title).to.equal('돌림판 확률표');
     expect(result.embeds[0].description).to.equal(
-      '💀 꽝 · 75%\n⭐ 2배 · 20%\n🔥 4배 · 4.99%\n🎊 잭팟 · 0.01%',
+      '💀 꽝 · 75%\n⭐ 2배 · 20%\n🔥 4배 · 4.99%\n🎊 잭팟 · 0.01%\n\n**잭팟 배율:** ×50.125',
     );
     expect(result.embeds[0].footer.text).to.equal('현재 설정 기준');
     expect(result.embeds[0]).not.to.have.property('image');

@@ -755,7 +755,7 @@ separate the blank groups. This changes only the drawing, not odds or payouts.
 The whole layout is turned by a deterministic per-round angle derived from a
 stored visual seed shared by the preview GIF and settled PNG. Labels are
 turned 180° where they would otherwise read upside down. Zero-weight items have
-no visible slice but remain in the embed list. A hand and forearm sweep
+no visible slice but remain in the probability table. A hand and forearm sweep
 clockwise around the wheel at a constant speed (80 ms frames, at least four
 turns); the **스톱!** bubble pops while the finger is still moving, then it
 coasts for about 0.26 s and rests in the settled winning slice. The GIF uses 30
@@ -775,7 +775,6 @@ Settlement starts as soon as the GIF duration elapses, with no extra result
 hold.
 Slices show their multiplier (`꽝` for zero); exceptionally narrow slices omit
 their label rather than enlarging the slice or overlapping adjacent labels.
-The embed list keeps all item emojis, names and exact multipliers.
 Slots upload one non-looping, fixed-canvas GIF (224×80 pixels) during animation.
 The final embed replaces it with one same-sized PNG of the settled colored cells
 and explicitly removes the old GIF attachment. Both uploads use an
@@ -787,9 +786,11 @@ Settled slot titles use `🎰 슬롯 | 1000xp | ×0.96`: the actual bet and resu
 multiplier, without match counts, partial-return or jackpot labels. Animation
 titles show the bet and spinning status without exposing the result early.
 Wheel titles likewise include the settled round's actual bet:
-`🎡 돌림판 | 1000xp | 돌리는 중…`, followed by the existing win multiplier
-or loss status after settlement. Interrupted embeds and text-only recovery
-also retain that bet; recovery keeps the settled item's custom name.
+`🎡 돌림판 | 1000xp | 돌리는 중…` during the spin and `🎡 돌림판 | 1000xp`
+after settlement. Neither embed lists items. The settled embed shows a single
+result heading between theoretical RTP and the player, with the selected
+item's emoji on both sides. Interrupted embeds and text-only recovery
+also retain the bet; recovery keeps the settled item's custom name.
 
 Settled slot results include a persistent **확률·보상표** button. Any current
 server member may open it as a **new public message**, without editing the result,
@@ -810,8 +811,10 @@ each current item's emoji, name and appearance probability. It reads current
 dashboard settings on every click, including from older results, rather than
 the original round's snapshot. Probabilities use item weight divided by total
 weight, with up to four decimal places so rare legacy items do not display as
-zero. Zero-weight items remain listed at 0%. The table has no payouts or RTP
-breakdown, requires Embed Links but not Attach Files, and does not change XP.
+zero. Zero-weight items remain listed at 0%. Configured items named `잭팟`
+have their multipliers shown on a separate line below the rows. The table
+does not list other payouts or an RTP breakdown, requires Embed Links but not
+Attach Files, and does not change XP.
 Any current server member may view it, including while games or the bot are
 paused. Existing results are not retroactively given a button.
 Animation frames have no table button. Financial settlements

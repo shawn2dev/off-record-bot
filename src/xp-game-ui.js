@@ -85,6 +85,24 @@ export function uploadedSlotAttachment(result, message) {
   return attachment;
 }
 
+function wheelResultHeading(result, item, won) {
+  const legacyNames = Object.hasOwn(XP_KO.wheelLegacyNames, item.id)
+    ? XP_KO.wheelLegacyNames[item.id]
+    : [];
+  const stockName =
+    legacyNames.includes(item.name) ||
+    (legacyNames.length > 0 && item.name === XP_KO.gameOutcomes[item.id]);
+  const name = stockName ? '' : escapeMarkdown(item.name);
+  const outcome = won
+    ? XP_KO.wheelWinResult(result.multiplierMilli / 1000, name)
+    : result.multiplierMilli === 0 &&
+        name &&
+        item.name !== XP_KO.wheelBlankLabel
+      ? name
+      : XP_KO.wheelLossResult;
+  return `### ${item.emoji} ${outcome} ${item.emoji}`;
+}
+
 export function gameReply(
   result,
   { frame, interrupted = false, animate = false } = {},
@@ -104,11 +122,7 @@ export function gameReply(
           )
         : XP_KO.wheelTitle(
             result.amountXp,
-            spinning
-              ? XP_KO.gameSpinning
-              : won
-                ? `×${XP_KO.numberValue(result.multiplierMilli / 1000)} ${XP_KO.gameWon}`
-                : XP_KO.gameLost,
+            spinning ? XP_KO.gameSpinning : undefined,
           ),
     );
   if (result.game === 'slots') {
@@ -169,23 +183,15 @@ export function gameReply(
       name,
     });
     embed.setImage(`attachment://${name}`);
-    const active = spinning ? -1 : winner;
+    const rtp = XP_KO.gameExpectedRtp(result.rtp);
+    const player = XP_KO.detailLine([
+      XP_KO.memberOption,
+      `<@${result.userId}>`,
+    ]);
     embed.setDescription(
-      `${XP_KO.gameExpectedRtp(result.rtp)}\n\n${items
-        .map((item, index) => {
-          const legacyNames = Object.hasOwn(XP_KO.wheelLegacyNames, item.id)
-            ? XP_KO.wheelLegacyNames[item.id]
-            : [];
-          const stockName =
-            legacyNames.includes(item.name) ||
-            (legacyNames.length > 0 &&
-              item.name === XP_KO.gameOutcomes[item.id]);
-          const line = `${item.emoji}${stockName ? '' : ` ${escapeMarkdown(item.name)}`} · ×${XP_KO.numberValue(item.multiplierMilli / 1000)}`;
-          return index === active ? `▶ **${line}** ◀` : line;
-        })
-        .join(
-          '\n',
-        )}\n${XP_KO.detailLine([XP_KO.memberOption, `<@${result.userId}>`])}`,
+      spinning
+        ? `${rtp}\n${player}`
+        : `${rtp}\n\n${wheelResultHeading(result, items[winner], won)}\n\n${player}`,
     );
   }
   if (!spinning) {
@@ -286,17 +292,23 @@ export function wheelOddsReply({ config }) {
     style: 'percent',
     maximumFractionDigits: 4,
   });
+  const rows = items.map(
+    (item) =>
+      `${item.emoji} ${escapeMarkdown(item.name)} · ${percent.format(item.weight / total)}`,
+  );
+  const jackpotMultipliers = [
+    ...new Set(
+      items
+        .filter((item) => item.name === XP_KO.wheelJackpotName)
+        .map((item) => item.multiplierMilli / 1000),
+    ),
+  ];
+  if (jackpotMultipliers.length)
+    rows.push('', XP_KO.wheelOddsJackpotMultipliers(jackpotMultipliers));
   const embed = new EmbedBuilder()
     .setColor(0x24805a)
     .setTitle(XP_KO.wheelOddsTitle)
-    .setDescription(
-      items
-        .map(
-          (item) =>
-            `${item.emoji} ${escapeMarkdown(item.name)} · ${percent.format(item.weight / total)}`,
-        )
-        .join('\n'),
-    )
+    .setDescription(rows.join('\n'))
     .setFooter({ text: XP_KO.wheelOddsCurrentSettings });
   return {
     content: '',
