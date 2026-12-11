@@ -1026,6 +1026,27 @@ describe('Manual game probabilities and immutable visual results', () => {
     );
   });
 
+  it('shows a bobbing one-o-clock song bubble only until the stop bubble appears', () => {
+    const value = result('wheel');
+    const gif = new GifReader(
+      gameAnimationFrames(value)[0].files[0].attachment,
+    );
+    const pixelAt = (frame, x, y) => {
+      const pixels = new Uint8Array(gif.width * gif.height * 4);
+      gif.decodeAndBlitFrameRGBA(frame, pixels);
+      return Array.from(
+        pixels.slice((y * gif.width + x) * 4, (y * gif.width + x) * 4 + 3),
+      );
+    };
+    expect(pixelAt(0, 257, 60)).to.deep.equal([255, 255, 255]);
+    expect(pixelAt(3, 257, 60)).to.deep.equal([255, 255, 255]);
+    expect(pixelAt(0, 330, 28)).not.to.deep.equal(pixelAt(3, 330, 28));
+    const frames = wheelFrames(value.display.items, { start: 0, winner: 1 });
+    frames.forEach((frame) =>
+      expect(frame.songPose !== undefined).to.equal(frame.stopScale === 0),
+    );
+  });
+
   it('interleaves blank slices with rewards while preserving odds and targeting each blank slice', () => {
     for (const prizeCount of [1, 2, 3, 8, 24]) {
       const items = [

@@ -761,7 +761,14 @@ There is no fixed top pointer. A white comic-style **스톱!** burst bubble with
 black lettering and a curved, spiked black outline appears at the bottom right.
 Its lower-right spike points towards an off-screen speaker.
 The three bubble pop sizes are cached and reused across rounds.
+Until the stop bubble pops, a rounded song bubble at one o'clock reads
+**띠리디리 띳디~ / 띠리디리 띠띠~** with two music notes and bobs every three
+frames. Its tail starts at the bubble's top centre (twelve o'clock) and flicks
+towards the upper left. It is drawn over the arm wherever they overlap, its two
+poses are cached as overlays, and it never appears in the settled frame.
 The final embed replaces the GIF with a same-sized PNG of its last frame.
+Settlement starts as soon as the GIF duration elapses, with no extra result
+hold.
 Slices show their multiplier (`꽝` for zero); exceptionally narrow slices omit
 their label rather than enlarging the slice or overlapping adjacent labels.
 The embed list keeps all item emojis, names and exact multipliers.

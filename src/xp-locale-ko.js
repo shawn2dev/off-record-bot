@@ -405,6 +405,7 @@ export const XP_KO = Object.freeze({
   wheelOddsButton: '확률표',
   wheelBlankLabel: '꽝',
   wheelStopLabel: '스톱!',
+  wheelSpinSong: ['띠리디리 띳디~', '띠리디리 띠띠~'],
   wheelOddsTitle: '돌림판 확률표',
   wheelOddsCurrentSettings: '현재 설정 기준',
   gameExpectedRtpLabel: '기대수익률',

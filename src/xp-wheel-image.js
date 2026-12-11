@@ -67,7 +67,6 @@ export const WHEEL_ANIMATION_MS = frameDelays.reduce(
   (sum, delay) => sum + delay,
   0,
 );
-export const WHEEL_RESULT_HOLD_MS = 700;
 
 const clamp = (value) => Math.max(0, Math.min(1, value));
 const modulo = (value, size) => ((value % size) + size) % size;
@@ -317,6 +316,95 @@ function stopBubbleImage(scale) {
   return image;
 }
 
+function drawNote({ circle, line }, x, y, color) {
+  circle(x, y, 4, color);
+  line(x + 3.2, y, x + 3.2, y - 13, 2, color);
+  line(x + 3.2, y - 13, x + 8.5, y - 8.5, 2, color);
+}
+
+// The singing bubble sits at one o'clock; its tail leaves the bubble's top
+// centre (twelve o'clock) and flicks towards the upper left.
+const songBounds = { x: 214, y: 0, width: 218, height: 104 };
+const songCache = new Map();
+
+function drawSongBubble(draw, pose, offsetX = 0, offsetY = 0) {
+  const top = 30 - pose * 3 - offsetY;
+  const left = 250 - offsetX;
+  const boxWidth = 160;
+  const boxHeight = 60;
+  draw.polygon(
+    [
+      [left + 64, top + 6],
+      [left + 96, top + 6],
+      [left + 38, top - 25],
+    ],
+    bubbleInk,
+  );
+  draw.rounded(left, top, boxWidth, boxHeight, 22, bubbleInk);
+  draw.rounded(
+    left + 2.5,
+    top + 2.5,
+    boxWidth - 5,
+    boxHeight - 5,
+    20,
+    [255, 255, 255],
+  );
+  draw.polygon(
+    [
+      [left + 68, top + 6],
+      [left + 92, top + 6],
+      [left + 44, top - 18],
+    ],
+    [255, 255, 255],
+  );
+  XP_KO.wheelSpinSong.forEach((line, index) =>
+    draw.text(line, left + boxWidth / 2, top + 27 + index * 24, 21, bubbleInk, {
+      align: 'center',
+      maxWidth: boxWidth - 24,
+    }),
+  );
+  drawNote(draw, left - 16, top + 24 + pose * 6, [255, 222, 108]);
+  drawNote(draw, left + 128, top - 8 - pose * 4, [250, 146, 190]);
+}
+
+// Rendering over black and white recovers exact anti-aliased coverage.
+function songOverlay(pose) {
+  if (songCache.has(pose)) return songCache.get(pose);
+  const { x, y, width: w, height: h } = songBounds;
+  const [dark, light] = [0, 255].map((shade) => {
+    const image = new PNG({ width: w, height: h });
+    image.data.fill(shade);
+    drawSongBubble(painter(image, font), pose, x, y);
+    return image.data;
+  });
+  const overlay = new Float32Array(w * h * 4);
+  for (let pixel = 0; pixel < w * h; pixel += 1) {
+    const offset = pixel * 4;
+    const alpha = 1 - (light[offset] - dark[offset]) / 255;
+    overlay[offset + 3] = alpha;
+    for (let channel = 0; channel < 3; channel += 1)
+      overlay[offset + channel] =
+        alpha > 0 ? dark[offset + channel] / alpha : 0;
+  }
+  songCache.set(pose, overlay);
+  return overlay;
+}
+
+function blend(image, overlay, left, top, w, h) {
+  for (let y = 0; y < h; y += 1)
+    for (let x = 0; x < w; x += 1) {
+      const source = (y * w + x) * 4;
+      const alpha = overlay[source + 3];
+      if (alpha <= 0) continue;
+      const target = ((y + top) * width + x + left) * 4;
+      for (let channel = 0; channel < 3; channel += 1)
+        image.data[target + channel] = Math.round(
+          image.data[target + channel] * (1 - alpha) +
+            overlay[source + channel] * alpha,
+        );
+    }
+}
+
 function frameImage(items, segments, frame) {
   const image = new PNG({ width, height });
   image.data.set(discImage(items, segments).data);
@@ -352,6 +440,10 @@ function frameImage(items, segments, frame) {
     );
   }
   drawArm(draw, frame.fingerAngle);
+  if (frame.songPose !== undefined) {
+    const { x, y, width: w, height: h } = songBounds;
+    blend(image, songOverlay(frame.songPose), x, y, w, h);
+  }
   if (frame.stopScale > 0) {
     const overlay = stopBubbleImage(frame.stopScale);
     for (let y = 0; y < overlay.height; y += 1)
@@ -410,6 +502,7 @@ export function wheelFrames(
       winner,
       winnerSlice: segment.index,
       stopScale: pop < 0 ? 0 : pop === 0 ? 0.6 : pop === 1 ? 1.15 : 1,
+      ...(pop < 0 ? { songPose: Math.floor(index / 3) % 2 } : {}),
       stopped: index === frameDelays.length - 1,
     };
   });
