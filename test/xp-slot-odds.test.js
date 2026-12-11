@@ -283,8 +283,20 @@ describe('Compact game results and current probability tables', () => {
         rtp: 50,
         display: {
           items: [
-            { id: 'blank', name: '꽝', emoji: '💀', multiplierMilli: 0 },
-            { id: 'reward', name: '보상', emoji: '⭐', multiplierMilli: 1000 },
+            {
+              id: 'blank',
+              name: '꽝',
+              emoji: '💀',
+              multiplierMilli: 0,
+              weight: 1,
+            },
+            {
+              id: 'reward',
+              name: '보상',
+              emoji: '⭐',
+              multiplierMilli: 1000,
+              weight: 1,
+            },
           ],
         },
       };

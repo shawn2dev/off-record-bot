@@ -5234,16 +5234,18 @@ describe('XP economy transactions and durable recovery', () => {
     ).to.equal(2);
   });
 
-  it('rejects slot image permission failures before charging or inserting a game round', async () => {
+  it('rejects slot and wheel image permission failures before charging or inserting a game round', async () => {
     await credit(alice);
-    for (const permissions of [
-      null,
-      new PermissionsBitField(),
-      new PermissionsBitField(PermissionFlagsBits.EmbedLinks),
-      new PermissionsBitField(PermissionFlagsBits.AttachFiles),
-    ]) {
+    for (const [game, permissions] of ['slots', 'wheel'].flatMap((game) =>
+      [
+        null,
+        new PermissionsBitField(),
+        new PermissionsBitField(PermissionFlagsBits.EmbedLinks),
+        new PermissionsBitField(PermissionFlagsBits.AttachFiles),
+      ].map((permissions) => [game, permissions]),
+    )) {
       const interaction = shopInteraction();
-      interaction.commandName = XP_KO.games.slots.command;
+      interaction.commandName = XP_KO.games[game].command;
       interaction.appPermissions = permissions;
       interaction.options = { getInteger: () => 10, getString: () => null };
       await rejects(
@@ -5891,7 +5893,13 @@ describe('Renamed experience command options', () => {
             multiplierMilli: 0,
             display: {
               items: [
-                { id: 'lose', name: '꽝', emoji: '💀', multiplierMilli: 0 },
+                {
+                  id: 'lose',
+                  name: '꽝',
+                  emoji: '💀',
+                  multiplierMilli: 0,
+                  weight: 1,
+                },
               ],
             },
             payoutXp: 0,

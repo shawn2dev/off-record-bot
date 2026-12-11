@@ -100,7 +100,7 @@ export const XP_ERRORS_KO = Object.freeze({
     '획득 가능한 경험치가 지급 상한을 초과합니다. 참여 경험치를 줄여 주세요.',
   GAME_RESTRICTED: '현재 역할이나 채널에서는 이 게임을 이용할 수 없습니다.',
   GAME_IMAGE_PERMISSION:
-    '슬롯을 표시하려면 봇에 이 채널의 링크 첨부·파일 첨부 권한이 필요합니다. 경험치는 사용되지 않았습니다.',
+    '게임 화면을 표시하려면 봇에 이 채널의 링크 첨부·파일 첨부 권한이 필요합니다. 경험치는 사용되지 않았습니다.',
   GAME_TABLE_IMAGE_PERMISSION:
     '확률·보상표를 표시하려면 봇에 이 채널의 링크 첨부·파일 첨부 권한이 필요합니다.',
   GAME_TABLE_EMBED_PERMISSION:

@@ -6,7 +6,6 @@ import {
   escapeMarkdown,
 } from 'discord.js';
 import {
-  GAME_ANIMATION_FRAME_COUNT,
   SLOT_ANIMATION_FRAME_COUNT,
   SLOT_SYMBOLS,
   gameItems,
@@ -23,6 +22,11 @@ import {
   slotImage,
   slotOddsImage,
 } from './xp-slot-image.js';
+import {
+  wheelAnimationImage,
+  wheelResultImage,
+  wheelRotation,
+} from './xp-wheel-image.js';
 
 function slotReels(result) {
   if (result.reels) return result.reels;
@@ -136,16 +140,34 @@ export function gameReply(
     const items = result.display.items;
     const winner = items.findIndex((item) => item.id === result.outcome);
     if (winner < 0) throw new Error('Unknown settled wheel item.');
+    // The settled image depends only on the stop, so stored metadata is
+    // validated for the animation alone.
     const path =
       spinning && result.wheelFrames !== undefined
         ? validateWheelAnimationFrames(result.wheelFrames, items)
         : null;
-    const active = !spinning
+    const start = !spinning
       ? winner
       : path === null
-        ? (result.id + frame) % items.length
-        : items.findIndex((item) => item.id === path[frame]);
-    if (active < 0) throw new Error('Unknown settled wheel animation item.');
+        ? result.id % items.length
+        : items.findIndex((item) => item.id === path[0]);
+    if (start < 0) throw new Error('Unknown settled wheel animation item.');
+    // Vary where the pointer lands inside the slice without extra state.
+    const stop = {
+      start,
+      winner,
+      landing: ((result.id % 7) - 3) / 10,
+      rotation: wheelRotation(result.id),
+    };
+    const name = `wheel-${result.id}-${spinning ? 'spin.gif' : 'result.png'}`;
+    files.push({
+      attachment: spinning
+        ? wheelAnimationImage(items, stop)
+        : wheelResultImage(items, stop),
+      name,
+    });
+    embed.setImage(`attachment://${name}`);
+    const active = spinning ? -1 : winner;
     embed.setDescription(
       `${XP_KO.gameExpectedRtp(result.rtp)}\n\n${items
         .map((item, index) => {
@@ -285,9 +307,5 @@ export function wheelOddsReply({ config }) {
 }
 
 export function gameAnimationFrames(result) {
-  if (result.game === 'slots')
-    return [gameReply(result, { frame: 0, animate: true })];
-  return Array.from({ length: GAME_ANIMATION_FRAME_COUNT }, (_, frame) =>
-    gameReply(result, { frame }),
-  );
+  return [gameReply(result, { frame: 0, animate: true })];
 }

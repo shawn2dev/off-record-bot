@@ -742,7 +742,26 @@ required.
 ### Discord game presentation
 
 Discord slots use three spin segments, fixing one reel after each segment.
-Wheel commands retain four spinning frames and a final result.
+Wheel commands upload one non-looping 432×432 GIF. The wheel stays stationary
+during a round: slice angles are proportional to the settled snapshot's item
+probabilities, and the whole layout is turned by a deterministic per-round
+angle derived from the round ID, so the same item appears in a different
+direction each round while the GIF and result PNG still match. Labels are
+turned 180° where they would otherwise read upside down. Zero-weight items have
+no visible slice but remain in the embed list. A hand and forearm sweep
+clockwise around the wheel at a constant speed (80 ms frames, at least four
+turns); the **스톱!** bubble pops while the finger is still moving, then it
+coasts for about 0.26 s and rests in the settled winning slice. The GIF uses 30
+frames and lasts 2.36 s. The pointing gesture is always directed from eleven
+o'clock towards five o'clock, with the arm extending towards the upper left.
+There is no fixed top pointer. A white comic-style **스톱!** burst bubble with
+black lettering and a curved, spiked black outline appears at the bottom right.
+Its lower-right spike points towards an off-screen speaker.
+The three bubble pop sizes are cached and reused across rounds.
+The final embed replaces the GIF with a same-sized PNG of its last frame.
+Slices show their multiplier (`꽝` for zero); exceptionally narrow slices omit
+their label rather than enlarging the slice or overlapping adjacent labels.
+The embed list keeps all item emojis, names and exact multipliers.
 Slots upload one non-looping, fixed-canvas GIF (224×80 pixels) during animation.
 The final embed replaces it with one same-sized PNG of the settled colored cells
 and explicitly removes the old GIF attachment. Both uploads use an
@@ -803,18 +822,22 @@ Existing GIF result messages are not retroactively changed. Slots show custom sy
 gray while waiting, green for paid matches and red for unmatched or unpaid
 cells. A paid legacy pair has two green cells and one red cell; nonpaying
 pairs in `reels` mode stay red. Slot headers have no ordinal cell labels.
-Wheel lists move a highlight before stopping on the selected item; stock
-ordinal labels are omitted while administrator-customized names are retained.
-Each new wheel round stores four random highlight item IDs using visual RNG,
-independent of the paid outcome. Adjacent animation frames never highlight the
-same item; the first highlight also differs from that user's previous wheel
-round, preventing consecutive identical paths even with two items. Equal
+The settled wheel list highlights the selected item; stock ordinal labels are
+omitted while administrator-customized names are retained. Each new wheel round
+still stores four random item IDs using visual RNG, independent of the paid
+outcome; the first one is the finger's starting slice and
+differs from that user's previous wheel round. The landing point inside the
+winning slice varies by round ID. Equal
 creation timestamps are resolved by the newer round ID. The settled outcome
 may legitimately repeat according to its configured probability. Replays use
 the stored path and names without drawing or charging again; older responses
 without animation metadata retain their original deterministic presentation.
-Stored six-frame paths remain valid and immutable; current presentation uses
-their first four highlights.
+Stored six-frame paths remain valid and immutable; the GIF uses only their first
+item. Wheel and slot images both require Embed Links and Attach Files; without
+them the command is rejected before any XP is used. The stationary weighted
+wheel is cached (up to eight layouts, keyed by rotation and items) and copied into each animation frame.
+Only the arm and final annotation are drawn per frame. This replaces the
+former four message edits with one upload.
 
 The slot probability/reward-table embed shows **기대수익률** above its image,
 rounded to a whole percent. It uses the theoretical weighted payout rate from
@@ -825,7 +848,7 @@ and interrupted state, calculated from the settled round's snapshot item weights
 and multipliers. The defaults display 94%. This display-only rounding does not
 change wagers, payouts or the dashboard's detailed theoretical/rounded RTP preview.
 
-The wheel remains a list, not a generated circular image. The outcome and settings
+The outcome and settings
 are prepared once, but animation does not change actual XP, level, ledger entries,
 game records or financial receipts. The stake and payout headroom are reserved
 in memory while other transactions may use only unreserved funds. Animation

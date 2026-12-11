@@ -403,6 +403,8 @@ export const XP_KO = Object.freeze({
   slotOddsButton: '확률·보상표',
   slotOddsTitle: '슬롯 확률·보상표',
   wheelOddsButton: '확률표',
+  wheelBlankLabel: '꽝',
+  wheelStopLabel: '스톱!',
   wheelOddsTitle: '돌림판 확률표',
   wheelOddsCurrentSettings: '현재 설정 기준',
   gameExpectedRtpLabel: '기대수익률',

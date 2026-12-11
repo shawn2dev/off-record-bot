@@ -24,6 +24,14 @@ import {
 } from '../src/xp-game-ui.js';
 import encodedArtwork from '../src/xp-slot-art.js';
 import { slotAnimationImage, slotImage } from '../src/xp-slot-image.js';
+import {
+  WHEEL_ANIMATION_MS,
+  wheelFrames,
+  wheelLabel,
+  wheelSegments,
+  wheelRotation,
+  wheelStopAngle,
+} from '../src/xp-wheel-image.js';
 
 const cellColors = {
   gray: [73, 78, 87],
@@ -739,6 +747,7 @@ describe('Manual game probabilities and immutable visual results', () => {
       name: '첫 번째 칸',
       emoji: '🎁',
       multiplierMilli: 1000,
+      weight: 0,
     });
     expect(gameReply(value).embeds[0].description).to.include(
       '나만의 첫 번째 칸',
@@ -752,7 +761,8 @@ describe('Manual game probabilities and immutable visual results', () => {
     [0, '꽝'],
     [8000, '×1.88 당첨!'],
   ]) {
-    it(`shows the settled wager beside the wheel title in spinning, ${status} and interrupted states`, () => {
+    it(`shows the settled wager beside the wheel title in spinning, ${status} and interrupted states`, function () {
+      this.timeout(15000);
       for (const amount of [1, 100, 333, 1000]) {
         const drawn = drawGame(
           'wheel',
@@ -825,34 +835,229 @@ describe('Manual game probabilities and immutable visual results', () => {
     expect(() => gameReply(value)).to.throw('Invalid game return rate.');
   });
 
-  it('moves the wheel highlight repeatedly and ends on the settled item with escaped names and no pings', () => {
+  it('moves a pointing arm around a stationary wheel in one GIF and stops on the settled item', function () {
+    this.timeout(10000);
     const value = result('wheel');
     value.display.items[2].name = '**보상** @everyone';
+    const snapshot = structuredClone(value);
     const frames = gameAnimationFrames(value);
-    const selected = frames.map((frame) =>
-      value.display.items.findIndex((item) =>
-        frame.embeds[0].description.includes(`▶ **${item.emoji}`),
-      ),
+    expect(frames).to.have.length(1);
+    const [animated] = frames;
+    expect(animated.files[0].name).to.equal('wheel-1-spin.gif');
+    expect(animated.embeds[0].image.url).to.equal(
+      'attachment://wheel-1-spin.gif',
     );
+    expect(animated.embeds[0].description).not.to.include('▶');
+    const gif = new GifReader(animated.files[0].attachment);
+    expect(gif.loopCount()).to.equal(null);
+    expect(gif.numFrames()).to.equal(30);
+    const fixedPoints = [
+      [178, 325],
+      [218, 325],
+      [258, 325],
+    ];
+    let reference;
+    for (let index = 0; index < gif.numFrames(); index += 1) {
+      const pixels = new Uint8Array(gif.width * gif.height * 4);
+      gif.decodeAndBlitFrameRGBA(index, pixels);
+      const colors = fixedPoints.map(([x, y]) =>
+        Array.from(
+          pixels.slice((y * gif.width + x) * 4, (y * gif.width + x) * 4 + 4),
+        ),
+      );
+      if (index === 0) reference = colors;
+      else expect(colors).to.deep.equal(reference);
+      let armPixels = 0;
+      for (let offset = 0; offset < pixels.length; offset += 4)
+        if (
+          pixels[offset] > 235 &&
+          pixels[offset + 1] > 185 &&
+          pixels[offset + 1] < 230 &&
+          pixels[offset + 2] > 150 &&
+          pixels[offset + 2] < 200
+        )
+          armPixels += 1;
+      expect(armPixels).to.be.greaterThan(300);
+    }
     expect(
-      selected.map((index) => value.display.items[index].id),
-    ).to.deep.equal(value.wheelFrames);
-    expect(gameReply(value).content).to.equal('');
-    expect(
-      new Set(
-        frames.map((frame) => frame.embeds[0].description.match(/▶ (.+) ◀/)[1]),
-      ).size,
-    ).to.be.greaterThan(1);
-    expect(gameReply(value).embeds[0].description).to.include(
+      Array.from(
+        { length: gif.numFrames() },
+        (_, index) => gif.frameInfo(index).delay * 10,
+      ).reduce((sum, delay) => sum + delay, 0),
+    ).to.equal(WHEEL_ANIMATION_MS);
+    const final = gameReply(value);
+    expect(final.content).to.equal('');
+    expect(final.files[0].name).to.equal('wheel-1-result.png');
+    expect(final.embeds[0].image.url).to.equal(
+      'attachment://wheel-1-result.png',
+    );
+    expect(final.embeds[0].description).to.include(
       '▶ **🔥 \\*\\*보상\\*\\* @everyone · ×1.88** ◀',
     );
-    expect(gameReply(value).allowedMentions.parse).to.deep.equal([]);
+    expect(final.allowedMentions.parse).to.deep.equal([]);
     expect(
       gameReply(value, { interrupted: true }).embeds[0].footer.text,
     ).to.include('처리는 완료');
+    expect(value).to.deep.equal(snapshot);
   });
 
-  it('retains deterministic historical wheel replay and rejects malformed new animation metadata', () => {
+  it('moves the finger clockwise from the prepared item and lands inside the weighted winning slice', () => {
+    for (const count of [1, 2, 4, 25]) {
+      const items = Array.from({ length: count }, (_, index) => ({
+        id: `item${index}`,
+        multiplierMilli: index * 500,
+        weight: index + 1,
+      }));
+      for (let start = 0; start < count; start += 1)
+        for (let winner = 0; winner < count; winner += 1)
+          for (const [landing, rotation] of [
+            [-0.3, 0],
+            [0, 2.5],
+            [0.3, 6.2],
+          ]) {
+            const frames = wheelFrames(items, {
+              start,
+              winner,
+              landing,
+              rotation,
+            });
+            const segments = wheelSegments(items, rotation);
+            expect(frames[0].fingerAngle).to.be.closeTo(
+              segments[start].center,
+              1e-9,
+            );
+            expect(frames.at(-1).stopped).to.equal(true);
+            expect(frames.at(-1).stopScale).to.equal(1);
+            expect(frames.filter(({ stopped }) => stopped)).to.have.length(1);
+            frames.slice(1).forEach((frame, index) => {
+              expect(frame.fingerAngle).to.be.at.least(
+                frames[index].fingerAngle,
+              );
+            });
+            expect(
+              frames.at(-1).fingerAngle - frames[0].fingerAngle,
+            ).to.be.greaterThan(Math.PI * 8 - 1e-12);
+            expect(wheelStopAngle(items, frames, rotation)).to.equal(winner);
+            const steps = frames
+              .slice(1)
+              .map(
+                (frame, index) => frame.fingerAngle - frames[index].fingerAngle,
+              );
+            const bubble = frames.findIndex(({ stopScale }) => stopScale > 0);
+            const cruise = steps.slice(0, bubble);
+            cruise.forEach((step) => {
+              expect(step).to.be.closeTo(cruise[0], 1e-9);
+            });
+            expect(
+              frames.slice(0, bubble).map(({ delay }) => delay),
+            ).to.satisfy((delays) =>
+              delays.every((delay) => delay === delays[0]),
+            );
+            // The finger keeps coasting for a moment after the bubble appears.
+            const coast = steps.slice(bubble);
+            expect(coast.length).to.be.at.least(3);
+            coast.forEach((step, index) => {
+              expect(step).to.be.greaterThan(0);
+              expect(step).to.be.at.most(
+                index === 0 ? cruise[0] : coast[index - 1],
+              );
+            });
+          }
+    }
+    const rotations = Array.from({ length: 40 }, (_, id) =>
+      wheelRotation(id + 1),
+    );
+    rotations.forEach((rotation) => {
+      expect(rotation).to.be.within(0, Math.PI * 2);
+    });
+    expect(
+      new Set(rotations.map((value) => Math.floor(value / (Math.PI / 6)))).size,
+    ).to.be.greaterThan(8);
+    expect(wheelRotation(7)).to.equal(wheelRotation(7));
+    const turned = wheelSegments(
+      [
+        { id: 'a', multiplierMilli: 0, weight: 1 },
+        { id: 'b', multiplierMilli: 1000, weight: 1 },
+      ],
+      1,
+    );
+    expect(turned[0].start).to.be.closeTo(-Math.PI / 6 + 1, 1e-12);
+    expect(() =>
+      wheelSegments([{ id: 'a', multiplierMilli: 0, weight: 1 }], Math.PI * 2),
+    ).to.throw('Invalid wheel rotation.');
+    expect(() =>
+      wheelFrames([{ id: 'a', multiplierMilli: 0, weight: 1 }], {
+        start: 0,
+        winner: 1,
+      }),
+    ).to.throw('Invalid wheel stop.');
+    expect(wheelLabel(0)).to.equal('꽝');
+    expect(wheelLabel(1880)).to.equal('×1.88');
+    expect(wheelLabel(1255)).to.equal('×1.25');
+    expect(wheelLabel(50000)).to.equal('×50');
+  });
+
+  it('sizes slices by probability without giving zero-weight items visible area', () => {
+    const items = gameItems('wheel', defaultGameSettings('wheel'));
+    const segments = wheelSegments(items);
+    segments.forEach(({ start, end }, index) => {
+      expect((end - start) / (Math.PI * 2)).to.be.closeTo(
+        [0.5, 0.3, 0.15, 0.05][index],
+        1e-12,
+      );
+    });
+    const disabled = { id: 'disabled', weight: 0, multiplierMilli: 1000 };
+    const withDisabled = [items[0], disabled, ...items.slice(1)];
+    const disabledSegment = wheelSegments(withDisabled)[1];
+    expect(disabledSegment.end).to.equal(disabledSegment.start);
+    expect(() => wheelFrames(withDisabled, { start: 0, winner: 1 })).to.throw(
+      'Invalid wheel stop.',
+    );
+    expect(() => wheelSegments([{ ...disabled, weight: -1 }])).to.throw(
+      'Invalid wheel items.',
+    );
+    expect(() => wheelSegments([disabled])).to.throw(
+      'Invalid game return rate.',
+    );
+  });
+
+  it('keeps the settled wheel image identical to the last GIF frame', function () {
+    this.timeout(10000);
+    const value = result('wheel');
+    const gif = new GifReader(
+      gameAnimationFrames(value)[0].files[0].attachment,
+    );
+    const last = new Uint8Array(gif.width * gif.height * 4);
+    for (let index = 0; index < gif.numFrames(); index += 1)
+      gif.decodeAndBlitFrameRGBA(index, last);
+    const settled = PNG.sync.read(gameReply(value).files[0].attachment);
+    let bubbleWhite = 0;
+    let bubbleBlack = 0;
+    for (let y = 340; y < 428; y += 1)
+      for (let x = 280; x < 428; x += 1) {
+        const offset = (y * settled.width + x) * 4;
+        const color = settled.data.subarray(offset, offset + 3);
+        if (color.every((channel) => channel > 245)) bubbleWhite += 1;
+        if (color.every((channel) => channel < 30)) bubbleBlack += 1;
+      }
+    expect(bubbleWhite).to.be.greaterThan(1000);
+    expect(bubbleBlack).to.be.greaterThan(300);
+    expect([settled.width, settled.height]).to.deep.equal([
+      gif.width,
+      gif.height,
+    ]);
+    let difference = 0;
+    for (let index = 0; index < last.length; index += 4)
+      for (let channel = 0; channel < 3; channel += 1)
+        difference += Math.abs(
+          last[index + channel] - settled.data[index + channel],
+        );
+    // The GIF palette is quantized; only small per-pixel error is expected.
+    expect(difference / (last.length * 0.75)).to.be.lessThan(4);
+  });
+
+  it('retains deterministic historical wheel replay and rejects malformed new animation metadata', function () {
+    this.timeout(10000);
     const value = result('wheel');
     const legacy = ['blank', 'one', 'two', 'eight', 'blank', 'one'];
     expect(validateWheelAnimationFrames(legacy, value.display.items)).to.equal(
@@ -860,23 +1065,13 @@ describe('Manual game probabilities and immutable visual results', () => {
     );
     const legacyReply = { ...value, wheelFrames: legacy };
     const legacySnapshot = structuredClone(legacyReply);
-    const shortened = gameAnimationFrames(legacyReply);
-    expect(shortened).to.have.length(4);
-    shortened.forEach((frame, index) => {
-      const item = value.display.items.find(
-        (item) => item.id === legacy[index],
-      );
-      expect(frame.embeds[0].description).to.include(`▶ **${item.emoji}`);
-    });
+    expect(gameAnimationFrames(legacyReply)).to.have.length(1);
     expect(legacyReply).to.deep.equal(legacySnapshot);
     delete value.wheelFrames;
     const frames = gameAnimationFrames(value);
-    frames.forEach((frame, index) => {
-      const item =
-        value.display.items[(value.id + index) % value.display.items.length];
-      expect(frame.embeds[0].description).to.include(`▶ **${item.emoji}`);
-    });
-    expect(gameAnimationFrames(value)).to.deep.equal(frames);
+    expect(gameAnimationFrames(value)[0].files[0].attachment).to.deep.equal(
+      frames[0].files[0].attachment,
+    );
     expect(() =>
       gameAnimationFrames({ ...value, wheelFrames: ['unknown'] }),
     ).to.throw('Invalid settled wheel animation.');

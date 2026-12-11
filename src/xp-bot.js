@@ -37,6 +37,7 @@ import {
   SLOT_ANIMATION_FRAME_COUNT,
   XP_PVP_GAMES,
 } from './xp-games.js';
+import { WHEEL_ANIMATION_MS, WHEEL_RESULT_HOLD_MS } from './xp-wheel-image.js';
 import { XpError } from './xp-errors.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { XpEconomy } from './xp-economy.js';
@@ -556,8 +557,9 @@ async function executeXpInteraction(
               }
               stage = 'wait';
               await delay(
-                GAME_ANIMATION_INTERVAL_MS *
-                  (result.game === 'slots' ? SLOT_ANIMATION_FRAME_COUNT : 1),
+                result.game === 'slots'
+                  ? GAME_ANIMATION_INTERVAL_MS * SLOT_ANIMATION_FRAME_COUNT
+                  : WHEEL_ANIMATION_MS + WHEEL_RESULT_HOLD_MS,
                 undefined,
                 { signal },
               );

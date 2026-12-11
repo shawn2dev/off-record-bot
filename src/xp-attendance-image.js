@@ -3,8 +3,7 @@ import { PNG } from 'pngjs';
 import encodedFont from './xp-attendance-font.js';
 import { XP_KO } from './xp-locale-ko.js';
 
-const font = PNG.sync.read(Buffer.from(encodedFont.image, 'base64'));
-const { glyphs } = encodedFont;
+const attendanceFont = decodeFont(encodedFont);
 const copy = XP_KO.attendanceCard;
 const width = 768;
 const SEOUL = Object.freeze({ latitude: 37.5665, longitude: 126.978 });
@@ -176,8 +175,16 @@ export const attendanceEmbedColor = (phase) =>
 
 const clamp = (value) => Math.max(0, Math.min(1, value));
 
-function painter(image) {
+export function decodeFont(encoded) {
+  return {
+    ...encoded,
+    image: PNG.sync.read(Buffer.from(encoded.image, 'base64')),
+  };
+}
+
+export function painter(image, atlas = attendanceFont) {
   const { width: w, height: h, data } = image;
+  const { image: font, glyphs } = atlas;
   const pixel = (x, y, color, alpha = 1) => {
     const offset = (y * w + x) * 4;
     if (alpha >= 1) {
@@ -277,7 +284,7 @@ function painter(image) {
   const measure = (value) =>
     [...value].reduce((sum, char) => {
       if (!Object.hasOwn(glyphs, char))
-        throw new Error('Unsupported attendance image character.');
+        throw new Error('Unsupported image text character.');
       return sum + glyphs[char].advance;
     }, 0);
   const text = (
@@ -289,11 +296,11 @@ function painter(image) {
     { align = 'left', maxWidth = Infinity } = {},
   ) => {
     const measured = measure(value);
-    const scale = Math.min(size / encodedFont.size, maxWidth / measured);
+    const scale = Math.min(size / atlas.size, maxWidth / measured);
     let left =
       x -
       measured * scale * (align === 'center' ? 0.5 : align === 'right' ? 1 : 0);
-    const top = baseline - encodedFont.baseline * scale;
+    const top = baseline - atlas.baseline * scale;
     for (const char of value) {
       const glyph = glyphs[char];
       paint(

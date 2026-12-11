@@ -577,7 +577,7 @@ export async function economyReply(
   }
   const game = XP_GAMES.find((value) => XP_KO.games[value].command === name);
   if (game) {
-    if (game === 'slots' && !canUploadGameImage(interaction))
+    if (['slots', 'wheel'].includes(game) && !canUploadGameImage(interaction))
       throw new XpError('GAME_IMAGE_PERMISSION');
     let response;
     await economy.execute(
