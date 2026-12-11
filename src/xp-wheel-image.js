@@ -9,12 +9,14 @@ const { GIFEncoder, nearestColorIndex, quantize } = gifenc;
 const font = decodeFont(encodedFont);
 const width = 432;
 const height = 432;
-const cx = 218;
-const cy = 220;
-const outer = 134;
-const inner = 120;
-const hub = 20;
-const fingerRadius = 86;
+// The board fills over 80% of the canvas; the arm and bubbles may cover it.
+const scale = 178 / 134;
+const cx = 216;
+const cy = 216;
+const outer = 178;
+const inner = 160;
+const hub = 26;
+const fingerRadius = 114;
 const TAU = Math.PI * 2;
 const origin = -Math.PI / 6;
 const background = [26, 29, 41];
@@ -63,6 +65,8 @@ const cruiseFrames = 25;
 const frameDelays = [...Array(cruiseFrames).fill(80), 70, 60, 60, 70, 100];
 const frameSteps = [0, ...Array(cruiseFrames).fill(1), 0.75, 0.45, 0.18, 0.05];
 const stopFrame = cruiseFrames;
+// 64 colours keep the flat artwork intact while shrinking the GIF.
+const WHEEL_GIF_COLORS = 64;
 export const WHEEL_ANIMATION_MS = frameDelays.reduce(
   (sum, delay) => sum + delay,
   0,
@@ -174,8 +178,8 @@ function discImage(items, segments) {
     if (span < 0.055) return null;
     const radial = span < 0.65;
     const chord = 2 * inner * 0.66 * Math.sin(Math.min(span, Math.PI) / 2);
-    const size = radial ? Math.min(22, Math.floor(chord * 0.8)) : 28;
-    const maxWidth = radial ? inner * 0.65 : Math.min(116, chord * 0.8);
+    const size = radial ? Math.min(29, Math.floor(chord * 0.8)) : 37;
+    const maxWidth = radial ? inner * 0.65 : Math.min(154, chord * 0.8);
     const label = new PNG({
       width: Math.ceil(maxWidth) + 4,
       height: size + 8,
@@ -243,21 +247,21 @@ function discImage(items, segments) {
   for (let index = 0; index < 16; index += 1) {
     const angle = (index / 16) * TAU;
     circle(
-      cx + Math.sin(angle) * (outer - 7),
-      cy - Math.cos(angle) * (outer - 7),
-      3.5,
+      cx + Math.sin(angle) * (outer - 9),
+      cy - Math.cos(angle) * (outer - 9),
+      4.5,
       [255, 252, 228],
     );
   }
-  circle(cx, cy, hub + 3, [255, 255, 255]);
-  circle(cx, cy, hub - 3, rim);
-  circle(cx, cy, 6, [255, 252, 228]);
+  circle(cx, cy, hub + 4, [255, 255, 255]);
+  circle(cx, cy, hub - 4, rim);
+  circle(cx, cy, 8, [255, 252, 228]);
   discCache.set(key, image);
   if (discCache.size > 8) discCache.delete(discCache.keys().next().value);
   return image;
 }
 
-function drawArm({ line, circle }, angle) {
+function drawArm({ line: rawLine, circle: rawCircle }, angle) {
   const tip = [
     cx + Math.sin(angle) * fingerRadius,
     cy - Math.cos(angle) * fingerRadius,
@@ -265,7 +269,15 @@ function drawArm({ line, circle }, angle) {
   // The arm always points from eleven o'clock towards five o'clock.
   const dx = 0.5;
   const dy = Math.sqrt(3) / 2;
-  const behind = (distance) => [tip[0] - dx * distance, tip[1] - dy * distance];
+  const behind = (distance) => [
+    tip[0] - dx * distance * scale,
+    tip[1] - dy * distance * scale,
+  ];
+  const line = (x1, y1, x2, y2, thickness, color) =>
+    rawLine(x1, y1, x2, y2, thickness * scale, color);
+  const circle = (x, y, radius, color) =>
+    rawCircle(x, y, radius * scale, color);
+  const at = ([x, y], ox, oy) => [x + ox * scale, y + oy * scale];
   const palm = behind(43);
   const wrist = behind(69);
   const forearm = behind(96);
@@ -280,19 +292,20 @@ function drawArm({ line, circle }, angle) {
   circle(...palm, 20, skin);
   line(...tip, ...behind(39), 13, skin);
   line(...behind(3), ...behind(10), 8, [255, 240, 232]);
-  line(palm[0] + 12, palm[1] - 4, palm[0] + 21, palm[1] + 6, 13, skinEdge);
-  line(palm[0] + 12, palm[1] - 4, palm[0] + 21, palm[1] + 6, 9, skin);
+  line(...at(palm, 12, -4), ...at(palm, 21, 6), 13, skinEdge);
+  line(...at(palm, 12, -4), ...at(palm, 21, 6), 9, skin);
   for (const offset of [-8, 0, 8])
     line(
-      palm[0] - 10 + offset,
-      palm[1] + 7 - offset * 0.4,
-      palm[0] - 3 + offset,
-      palm[1] + 11 - offset * 0.4,
+      ...at(palm, -10 + offset, 7 - offset * 0.4),
+      ...at(palm, -3 + offset, 11 - offset * 0.4),
       2,
       skinEdge,
     );
 }
 
+// The stop bubble overlaps the lower-right rim while clearing the corner.
+const stopBubbleLeft = 254;
+const stopBubbleTop = 318;
 const bubbleCache = new Map();
 
 function stopBubbleImage(scale) {
@@ -324,12 +337,12 @@ function drawNote({ circle, line }, x, y, color) {
 
 // The singing bubble sits at one o'clock; its tail leaves the bubble's top
 // centre (twelve o'clock) and flicks towards the upper left.
-const songBounds = { x: 214, y: 0, width: 218, height: 104 };
+const songBounds = { x: 208, y: 0, width: 224, height: 112 };
 const songCache = new Map();
 
 function drawSongBubble(draw, pose, offsetX = 0, offsetY = 0) {
-  const top = 30 - pose * 3 - offsetY;
-  const left = 250 - offsetX;
+  const top = 38 - pose * 3 - offsetY;
+  const left = 240 - offsetX;
   const boxWidth = 160;
   const boxHeight = 60;
   draw.polygon(
@@ -451,7 +464,7 @@ function frameImage(items, segments, frame) {
         const source = (y * overlay.width + x) * 4;
         const alpha = overlay.data[source + 3] / 255;
         if (alpha === 0) continue;
-        const target = ((y + 332) * width + x + 270) * 4;
+        const target = ((y + stopBubbleTop) * width + x + stopBubbleLeft) * 4;
         for (let channel = 0; channel < 3; channel += 1)
           image.data[target + channel] = Math.round(
             image.data[target + channel] * (1 - alpha) +
@@ -528,7 +541,7 @@ export function wheelAnimationImage(items, stop) {
         (image) => image.data,
       ),
     ),
-    256,
+    WHEEL_GIF_COLORS - 1,
   );
   // gifenc's applyPalette maps whole RGB565 bins by the first pixel it meets,
   // which can recolor unchanged wheel areas between frames. Map exact colors
@@ -553,12 +566,29 @@ export function wheelAnimationImage(items, stop) {
     }
     return output;
   };
+  // Unchanged pixels become transparent over the kept previous frame, so only
+  // the moving arm and bubbles are encoded after the first frame.
+  const transparentIndex = palette.length;
+  const fullPalette = [...palette, [0, 0, 0]];
+  while (fullPalette.length & (fullPalette.length - 1))
+    fullPalette.push([0, 0, 0]);
   const gif = GIFEncoder();
+  let previous;
   images.forEach((image, index) => {
-    gif.writeFrame(indexed(image.data), width, height, {
-      palette,
+    const current = indexed(image.data);
+    const output = previous ? current.slice() : current;
+    if (previous)
+      for (let pixel = 0; pixel < output.length; pixel += 1)
+        if (current[pixel] === previous[pixel])
+          output[pixel] = transparentIndex;
+    previous = current;
+    gif.writeFrame(output, width, height, {
+      palette: fullPalette,
       delay: frames[index].delay,
       repeat: -1,
+      transparent: index > 0,
+      transparentIndex,
+      dispose: 1,
     });
   });
   gif.finish();

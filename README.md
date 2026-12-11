@@ -742,7 +742,11 @@ required.
 ### Discord game presentation
 
 Discord slots use three spin segments, fixing one reel after each segment.
-Wheel commands upload one non-looping 432×432 GIF. The wheel stays stationary
+Wheel commands upload one non-looping 432×432 GIF. The 356 px board spans
+over 80% of the canvas; the arm and bubbles may cover its rim, but neither
+bubble reaches a canvas corner. The GIF uses a 64-colour palette and, after
+the first frame, encodes only changed pixels (unchanged pixels are transparent
+over the kept previous frame). The wheel stays stationary
 during a round: slice angles are proportional to the settled snapshot's item
 probabilities. Blank items are split across three to six groups interleaved
 with reward items; each item's combined angle still matches its probability.

@@ -857,8 +857,8 @@ describe('Manual game probabilities and immutable visual results', () => {
       [258, 340],
     ];
     let reference;
+    const pixels = new Uint8Array(gif.width * gif.height * 4);
     for (let index = 0; index < gif.numFrames(); index += 1) {
-      const pixels = new Uint8Array(gif.width * gif.height * 4);
       gif.decodeAndBlitFrameRGBA(index, pixels);
       const colors = fixedPoints.map(([x, y]) =>
         Array.from(
@@ -1031,16 +1031,18 @@ describe('Manual game probabilities and immutable visual results', () => {
     const gif = new GifReader(
       gameAnimationFrames(value)[0].files[0].attachment,
     );
+    // Later frames only carry changed pixels, so composite like a GIF player.
     const pixelAt = (frame, x, y) => {
       const pixels = new Uint8Array(gif.width * gif.height * 4);
-      gif.decodeAndBlitFrameRGBA(frame, pixels);
+      for (let index = 0; index <= frame; index += 1)
+        gif.decodeAndBlitFrameRGBA(index, pixels);
       return Array.from(
         pixels.slice((y * gif.width + x) * 4, (y * gif.width + x) * 4 + 3),
       );
     };
-    expect(pixelAt(0, 257, 60)).to.deep.equal([255, 255, 255]);
-    expect(pixelAt(3, 257, 60)).to.deep.equal([255, 255, 255]);
-    expect(pixelAt(0, 330, 28)).not.to.deep.equal(pixelAt(3, 330, 28));
+    expect(pixelAt(0, 250, 66)).to.deep.equal([255, 255, 255]);
+    expect(pixelAt(3, 250, 66)).to.deep.equal([255, 255, 255]);
+    expect(pixelAt(0, 290, 36)).not.to.deep.equal(pixelAt(3, 290, 36));
     const frames = wheelFrames(value.display.items, { start: 0, winner: 1 });
     frames.forEach((frame) =>
       expect(frame.songPose !== undefined).to.equal(frame.stopScale === 0),
@@ -1113,6 +1115,24 @@ describe('Manual game probabilities and immutable visual results', () => {
       gif.width,
       gif.height,
     ]);
+    const pixel = (x, y) =>
+      Array.from(
+        settled.data.subarray(
+          (y * settled.width + x) * 4,
+          (y * settled.width + x) * 4 + 3,
+        ),
+      );
+    const background = pixel(0, 0);
+    const middle = Math.floor(settled.height / 2);
+    const covered = Array.from({ length: settled.width }, (_, x) => x).filter(
+      (x) => pixel(x, middle).some((c, i) => c !== background[i]),
+    );
+    expect(covered.at(-1) - covered[0] + 1).to.be.at.least(settled.width * 0.8);
+    for (const [x, y] of [
+      [settled.width - 6, settled.height - 6],
+      [settled.width - 6, 5],
+    ])
+      expect(pixel(x, y)).to.deep.equal(background);
     let difference = 0;
     for (let index = 0; index < last.length; index += 4)
       for (let channel = 0; channel < 3; channel += 1)
