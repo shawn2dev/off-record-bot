@@ -49,7 +49,7 @@ export const XP_KO = Object.freeze({
       ? '이미 해제된 요청입니다. 새로 부여하려면 명령어를 다시 실행해 주세요.'
       : `<@${result.userId}> 카지노 금지 ${result.state === 'active' ? '역할을 부여했습니다.' : '요청을 접수했습니다. 역할 부여를 자동으로 재시도합니다.'}\n종료: <t:${Math.floor(result.expiresAt / 1000)}:F>`,
   casinoReleasePreview: (amountXp) =>
-    `조기 해제 예상 비용: **${numberValue(amountXp)} xp**\n보유 경험치의 50%와 10,000 xp 중 더 큰 값입니다. 확인 시 차감되며 레벨이 내려갈 수 있습니다. 비용이 바뀌면 다시 확인해야 합니다.`,
+    `조기 해제 예상 비용: **${numberValue(amountXp)} xp**\n보유 경험치의 50%와 10,000 xp 중 더 큰 값을 기준으로 하되, 보유 경험치까지만 차감합니다. 확인 시 차감되며 레벨이 내려갈 수 있습니다. 비용이 바뀌면 다시 확인해야 합니다.`,
   casinoReleaseConfirm: '확인하고 해제',
   casinoReleaseCancelled:
     '카지노 금지 해제를 취소했습니다. 경험치는 차감되지 않았습니다.',

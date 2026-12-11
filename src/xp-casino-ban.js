@@ -6,7 +6,8 @@ import { recordXpDiagnostic } from './xp-audit.js';
 
 const DAY_MS = 86400000;
 const token = () => randomBytes(16).toString('hex');
-const cost = (xpMilli) => Math.max(10000000, Math.ceil(xpMilli / 2));
+const cost = (xpMilli) =>
+  Math.min(xpMilli, Math.max(10000000, Math.ceil(xpMilli / 2)));
 const fail = (code) => {
   throw new XpError(code);
 };

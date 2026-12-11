@@ -186,10 +186,13 @@ be shortened or overwritten by repeating the grant command.
 Roles assigned directly in Discord are indefinite and show `관리자 문의`.
 Administrators may remove the role directly in Discord at any time.
 `/카지노금지 옵션:해제` previews the larger of 50% of the current balance and
-10,000 XP; confirmation is private, owner-bound, expires after ten minutes and
+10,000 XP, capped at the current balance; confirmation is private, owner-bound,
+expires after ten minutes and
 must be renewed if the price changes. Fractional costs round up to one milli-XP.
 These confirmations display the exact charge rather than rounding it to whole XP.
-Insufficient balances cannot release a restriction. Cancel invalidates the quote.
+Balances below 10,000 XP pay their entire balance, including a zero-cost release
+for a zero balance. For example, 5,000 / 11,000 / 21,000 XP balances preview and
+pay 5,000 / 10,000 / 10,500 XP respectively. Cancel invalidates the quote.
 
 Schema v15 persists restrictions, quotes and role-work retries across restarts.
 Offline experience resets preserve restrictions, discard the affected guild's

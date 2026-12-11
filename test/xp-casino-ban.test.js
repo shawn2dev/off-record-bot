@@ -249,26 +249,70 @@ describe('Persistent casino restrictions', () => {
     assert.equal(roleCalls.filter(([action]) => action === 'remove').length, 1);
   });
 
-  it('requires enough XP for the 10000 minimum and leaves the role/balance unchanged on failure', async () => {
+  for (const [balanceMilli, chargeMilli, display] of [
+    [0, 0, '0'],
+    [1, 1, '0.001'],
+    [5000000, 5000000, '5,000'],
+    [10000000, 10000000, '10,000'],
+    [11000000, 10000000, '10,000'],
+    [20000000, 10000000, '10,000'],
+    [21000000, 10500000, '10,500'],
+  ])
+    it(`previews and charges ${chargeMilli / 1000} XP for a ${balanceMilli / 1000} XP balance`, async () => {
+      change(alice, balanceMilli - 40000001);
+      await grant();
+      const preview = await economyReply(economy, {
+        id: '777777777777777777',
+        user: { id: alice },
+        commandName: '카지노금지',
+        options: {
+          getInteger: () => null,
+          getUser: () => null,
+          getString: () => 'release',
+        },
+      });
+      assert.ok(
+        preview.content.startsWith(`조기 해제 예상 비용: **${display} xp**`),
+      );
+      assert.equal(store.member(guildId, alice).xp_milli, balanceMilli);
+      const confirmation = {
+        user: { id: alice },
+        customId: preview.components[0].components[0].custom_id,
+      };
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const released = await economyReply(economy, confirmation);
+        assert.ok(released.content.startsWith(`${display} xp를 지불했습니다.`));
+        assert.equal(
+          store.member(guildId, alice).xp_milli,
+          balanceMilli - chargeMilli,
+        );
+      }
+      assert.equal(economy.casino.get(alice), undefined);
+      assert.ok(!members.get(alice).roleIds.includes(CASINO_BAN_ROLE_ID));
+      assert.equal(
+        roleCalls.filter(([action]) => action === 'remove').length,
+        1,
+      );
+    });
+
+  it('requires a new capped quote when a low balance changes before confirmation', async () => {
     change(alice, -35000001);
     await grant();
     const quote = await economy.execute('casinoban.quote', alice);
-    assert.equal(quote.amountXp, 10000);
-    await assert.rejects(
-      economy.execute('casinoban.release', alice, {
-        quoteId: quote.quoteId,
-        key: key(),
-      }),
-      { code: 'INVALID_BALANCE' },
-    );
-    assert.equal(store.profile(guildId, alice).xp, 5000);
-    assert.equal(economy.casino.get(alice).state, 'active');
-    change(alice, 5000000);
-    await economy.execute('casinoban.release', alice, {
-      quoteId: quote.quoteId,
-      key: key(),
-    });
-    assert.equal(store.profile(guildId, alice).xp, 0);
+    assert.equal(quote.amountXp, 5000);
+    for (const delta of [1000, -2000]) {
+      change(alice, delta);
+      const before = store.member(guildId, alice).xp_milli;
+      await assert.rejects(
+        economy.execute('casinoban.release', alice, {
+          quoteId: quote.quoteId,
+          key: key(),
+        }),
+        { code: 'CASINO_QUOTE_STALE' },
+      );
+      assert.equal(store.member(guildId, alice).xp_milli, before);
+      assert.equal(economy.casino.get(alice).state, 'active');
+    }
   });
 
   it('rejects changed prices, foreign, cancelled, expired and removed-role confirmations', async () => {
