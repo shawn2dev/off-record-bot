@@ -79,6 +79,27 @@ export function economyCommands() {
   const command = (name, description) =>
     new SlashCommandBuilder().setName(name).setDescription(description);
   const dashboard = command(XP_KO.dashboardCommand, XP_KO.dashboardDescription);
+  const casinoBan = command(XP_KO.casinoBanCommand, XP_KO.casinoBanDescription)
+    .addIntegerOption((option) =>
+      option
+        .setName(XP_KO.casinoDaysOption)
+        .setDescription(XP_KO.casinoDaysDescription)
+        .setMinValue(1),
+    )
+    .addUserOption((option) =>
+      option
+        .setName(XP_KO.casinoTargetOption)
+        .setDescription(XP_KO.casinoTargetDescription),
+    )
+    .addStringOption((option) =>
+      option
+        .setName(XP_KO.casinoActionOption)
+        .setDescription(XP_KO.casinoActionDescription)
+        .addChoices(
+          { name: XP_KO.casinoRemaining, value: 'remaining' },
+          { name: XP_KO.casinoRelease, value: 'release' },
+        ),
+    );
   const shop = command(XP_KO.shopCommand, XP_KO.shopDescription);
   const orders = command(XP_KO.ordersCommand, XP_KO.ordersDescription);
   const gameRecords = command(
@@ -158,6 +179,7 @@ export function economyCommands() {
   });
   return [
     dashboard,
+    casinoBan,
     shop,
     orders,
     gameRecords,
@@ -171,6 +193,7 @@ export function economyCommands() {
 export function isEconomyCommand(name) {
   return [
     XP_KO.dashboardCommand,
+    XP_KO.casinoBanCommand,
     XP_KO.shopCommand,
     XP_KO.ordersCommand,
     XP_KO.gameRecordsCommand,
@@ -377,6 +400,63 @@ export async function economyReply(
   const userId = interaction.user.id;
   const key = interaction.id;
   const expires = Math.floor(Date.now() / 1000) + 600;
+  if (interaction.commandName === XP_KO.casinoBanCommand) {
+    const options = interaction.options;
+    const action = options.getString(XP_KO.casinoActionOption);
+    const days = options.getInteger(XP_KO.casinoDaysOption);
+    const target = options.getUser(XP_KO.casinoTargetOption);
+    if (action) {
+      if (days !== null || target !== null)
+        throw new XpError('INVALID_CASINO_OPTIONS');
+      if (action === 'remaining') {
+        return payload(
+          XP_KO.casinoStatus(await economy.execute('casinoban.status', userId)),
+        );
+      }
+      if (action !== 'release') throw new XpError('INVALID_CASINO_OPTIONS');
+      const quote = await economy.execute('casinoban.quote', userId);
+      const id = `xe:casino:${userId}:${quote.quoteId}`;
+      return payload(XP_KO.casinoReleasePreview(quote.amountXp), [
+        row(
+          button(
+            `${id}:confirm`,
+            XP_KO.casinoReleaseConfirm,
+            ButtonStyle.Danger,
+          ),
+          button(`${id}:cancel`, XP_KO.cancelButton),
+        ),
+      ]);
+    }
+    return payload(
+      XP_KO.casinoGranted(
+        await economy.execute('casinoban.grant', userId, {
+          key,
+          ...(days !== null ? { days } : {}),
+          ...(target ? { userId: target.id } : {}),
+        }),
+      ),
+    );
+  }
+  if (interaction.customId?.startsWith('xe:casino:')) {
+    const match =
+      /^xe:casino:(\d{17,20}):([a-f0-9]{32}):(confirm|cancel)$/.exec(
+        interaction.customId,
+      );
+    if (!match) throw new XpError('INVALID_ACTION');
+    if (match[1] !== userId) return payload(XP_KO.componentOtherUser);
+    if (match[3] === 'cancel') {
+      await economy.execute('casinoban.cancel', userId, { quoteId: match[2] });
+      return payload(XP_KO.casinoReleaseCancelled);
+    }
+    return payload(
+      XP_KO.casinoReleased(
+        await economy.execute('casinoban.release', userId, {
+          quoteId: match[2],
+          key: `casino:${match[2]}`,
+        }),
+      ),
+    );
+  }
   const pvpGame = XP_PVP_GAMES.find(
     (game) => XP_KO.games[game].command === interaction.commandName,
   );

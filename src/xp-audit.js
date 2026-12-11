@@ -74,6 +74,7 @@ const apiSegments = new Set([
   'levelroles',
   'forumrewards',
   'forums',
+  'casinobans',
   'games',
   'raffle',
   'raffles',

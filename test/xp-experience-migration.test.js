@@ -458,6 +458,48 @@ describe('Approved offline experience migration', () => {
     expect(db.prepare('PRAGMA foreign_key_check').all()).to.deep.equal([]);
   });
 
+  it('preserves casino restrictions across reset and transfer while invalidating only the current guild release quotes', () => {
+    for (const [index, guild] of [guildId, otherGuild].entries()) {
+      db.prepare(
+        `INSERT INTO xp_casino_bans (id,guild_id,user_id,expires_at,state,role_present,next_attempt_at,created_at)
+         VALUES (?,?,?,?,'active',1,?,1)`,
+      ).run(
+        `ban-${index}`,
+        guild,
+        users[0],
+        index ? null : cutoverAt + 1,
+        cutoverAt + 1,
+      );
+      db.prepare(
+        'INSERT INTO xp_casino_quotes VALUES (?,?,?,?,10000000,2,3,?)',
+      ).run(`quote-${index}`, guild, users[0], `ban-${index}`, cutoverAt + 1);
+    }
+    const bans = db.prepare('SELECT * FROM xp_casino_bans ORDER BY id').all();
+    const plan = planExperienceReset(db, inputs);
+    resetExperience(db, inputs, plan, options);
+    transferExperience(db, inputs, plan, options);
+    expect(
+      db.prepare('SELECT * FROM xp_casino_bans ORDER BY id').all(),
+    ).to.deep.equal(bans);
+    expect(db.prepare('SELECT id FROM xp_casino_quotes').all()).to.deep.equal([
+      { id: 'quote-1' },
+    ]);
+  });
+
+  it('refuses reset planning while casino role grants or paid removals are unfinished', () => {
+    const insert = db.prepare(
+      `INSERT INTO xp_casino_bans (id,guild_id,user_id,state,created_at)
+       VALUES ('pending',?,?,?,1)`,
+    );
+    for (const state of ['granting', 'removing']) {
+      insert.run(guildId, users[0], state);
+      expect(() => planExperienceReset(db, inputs)).to.throw(
+        'Unfinished operations',
+      );
+      db.exec('DELETE FROM xp_casino_bans');
+    }
+  });
+
   it('is idempotent and never resets an already reset member a second time', () => {
     const plan = planExperienceReset(db, inputs);
     resetExperience(db, inputs, plan, options);

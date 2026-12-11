@@ -14,7 +14,11 @@ import {
   pendingLevelRoleIds,
   scheduleLevelRoleSync,
 } from './xp-level-roles.js';
-import { XP_GAMES, unifiedSlotSettings } from './xp-games.js';
+import {
+  CASINO_BAN_ROLE_ID,
+  XP_GAMES,
+  unifiedSlotSettings,
+} from './xp-games.js';
 import { memberIds, withMemberNames } from './xp-member-names.js';
 import {
   canManageXpSettings,
@@ -284,6 +288,13 @@ export class XpStore {
       if (current.version !== expectedVersion)
         throw new XpError('SETTINGS_CONFLICT');
       let value = validateXpSettings(section, patch, current.value);
+      if (
+        (section === 'access' &&
+          Object.hasOwn(value.adminRoles, CASINO_BAN_ROLE_ID)) ||
+        (section === 'raffle' &&
+          value.adminRoleIds.includes(CASINO_BAN_ROLE_ID))
+      )
+        throw new XpError('CASINO_BAN_ROLE_CONFLICT');
       const forumRoles = forumRewardRoleIds(this, guildId);
       if (section === 'forumrewards') {
         value = stampForumRewardSettings(value, current.value, timestamp);
@@ -735,6 +746,7 @@ export class XpStore {
         'purchase',
         'game_bet',
         'game_payout',
+        'casino_release',
         'raffle_reserve',
         'raffle',
         'forum_reward',
@@ -745,6 +757,7 @@ export class XpStore {
         'gift_send',
         'purchase',
         'game_bet',
+        'casino_release',
         'raffle_reserve',
         'forum_revoke',
       ].includes(kind)

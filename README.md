@@ -167,6 +167,45 @@ upstream causes for safe extraction. Persistence failures emit an explicit safe
 stderr record and never replace the original response or financial outcome.
 Game settlement, reservation, animation and worker retry behavior is unchanged.
 
+### Casino restrictions
+
+The fixed role `1580968574577803284` blocks slots, wheel, parity and dice,
+including PVP joins/decisions and dashboard game requests. Granting it cancels
+unsettled games; PVP escrow uses the existing refund rules. Settled games are
+not reversed. The role cannot be sold, automated as a reward, or delegated as
+an administrator role.
+
+`/카지노금지 [기간:N]` applies a self-restriction for N rolling 24-hour days
+(default/minimum 1). Administrators with `casinoban.manage` may also supply
+`대상` to restrict another member. The owner delegates this permission through
+the dashboard's administrator permission settings; native Discord administrator
+permissions alone do not authorize the bot command. Existing restrictions cannot
+be shortened or overwritten by repeating the grant command.
+
+`/카지노금지 옵션:남은기간` shows hours, minutes and seconds.
+Roles assigned directly in Discord are indefinite and show `관리자 문의`.
+Administrators may remove the role directly in Discord at any time.
+`/카지노금지 옵션:해제` previews the larger of 50% of the current balance and
+10,000 XP; confirmation is private, owner-bound, expires after ten minutes and
+must be renewed if the price changes. Fractional costs round up to one milli-XP.
+These confirmations display the exact charge rather than rounding it to whole XP.
+Insufficient balances cannot release a restriction. Cancel invalidates the quote.
+
+Schema v15 persists restrictions, quotes and role-work retries across restarts.
+Offline experience resets preserve restrictions, discard the affected guild's
+release quotes and require pending role changes to finish before reset planning.
+Expiry is checked on the existing one-second worker, one member per tick; queues,
+Discord availability and rate limits may delay role removal. Removal is free at
+expiry. Paid release debits exactly once and persists removal work before calling
+Discord; an API failure is explicitly shown as pending, retried with backoff and
+never charges again. Restrictions remain enforced until removal is verified.
+The dashboard's **명령어 설정 → 카지노 금지** tab is grouped with gift and raffle
+settings while retaining independent permissions and existing URLs.
+The casino restriction list is paginated and shows current holders,
+remaining time (as of the fetch), pending role changes and retry warnings.
+Startup reuses the existing member fetch; Gateway events reconcile manual changes
+without periodic full-guild polling. Re-register guild commands after deployment.
+
 ### XP Rules
 
 | Activity | XP |

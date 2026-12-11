@@ -1,6 +1,7 @@
 import { PermissionFlagsBits, PermissionsBitField } from 'discord.js';
 import { XpError } from './xp-errors.js';
 import { XP_KO } from './xp-locale-ko.js';
+import { CASINO_BAN_ROLE_ID } from './xp-games.js';
 
 export const DEFAULT_BLOCKED_ROLE_PERMISSIONS = Object.freeze([
   'Administrator',
@@ -48,6 +49,7 @@ export function isUnsafeShopRole(role, guildId, store) {
       : blockedRolePermissions(role.permissionBits, blocked).length > 0;
   return Boolean(
     !role ||
+    role.id === CASINO_BAN_ROLE_ID ||
     role.id === guildId ||
     role.managed ||
     dangerous ||

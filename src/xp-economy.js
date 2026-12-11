@@ -24,6 +24,7 @@ import { XpLogs } from './xp-logs.js';
 import { XpPvp } from './xp-pvp.js';
 import { XpBotControl } from './xp-bot-control.js';
 import { assertXpRequestEpoch } from './xp-data-epoch.js';
+import { XpCasinoBan } from './xp-casino-ban.js';
 
 const fail = (code) => {
   throw new XpError(code);
@@ -43,6 +44,7 @@ const readActions = new Set([
   'admin.summary',
   'game.odds',
   'game.records',
+  'casinoban.list',
 ]);
 const xpActions = new Set([
   'purchase',
@@ -52,6 +54,7 @@ const xpActions = new Set([
   'xp.adjustRole',
   'gift.send',
   'game.play',
+  'casinoban.release',
   'pvp.create',
   'pvp.select',
   'pvp.join',
@@ -182,6 +185,7 @@ export class XpEconomy {
     this.botControl = new XpBotControl(this);
     this.raffles = new XpRaffles(this);
     this.pvp = new XpPvp(this);
+    this.casino = new XpCasinoBan(this);
     this.logs = new XpLogs(store, {
       guildId,
       discord,
@@ -205,6 +209,8 @@ export class XpEconomy {
     if (!member || member.bot || member.userId !== userId)
       fail('INVALID_MEMBER');
     this.assertGeneration(member);
+    const rolesCurrent =
+      rolesRevision === this.store.memberRoleRevision(this.guildId, userId);
     if (Array.isArray(member.roleIds))
       this.store.observeMemberRoles(
         this.guildId,
@@ -213,6 +219,7 @@ export class XpEconomy {
         observedAt,
         rolesRevision,
       );
+    if (rolesCurrent) this.casino.observe(member);
     return member;
   }
 
@@ -407,6 +414,8 @@ export class XpEconomy {
     const actor = await this.trusted(userId, {
       cached: readActions.has(action),
     });
+    if (action.startsWith('casinoban.'))
+      return this.casino.execute(action, actor, input);
     switch (action) {
       case 'pvp.create':
       case 'pvp.select':
@@ -1350,6 +1359,7 @@ export class XpEconomy {
       this.assertAvailable();
       this.store.assertXpActive(this.guildId, actor.userId);
       this.assertGeneration(actor);
+      this.casino.assertAllowed(actor);
       const { previous: receipt } = this.requestRecord(
         'game.play',
         actor,
@@ -1443,6 +1453,7 @@ export class XpEconomy {
   ) {
     if (prepared.receipt !== undefined) return prepared.receipt;
     return this.request('game.play', actor, input, () => {
+      this.casino.assertAllowed(actor);
       this.assertGameIdle(actor.userId, lease);
       const member = this.assertGeneration(actor, prepared.member);
       const { amount, config, result, settingsVersion } = prepared;
@@ -1901,6 +1912,7 @@ export class XpEconomy {
 
   memberUpdated(previous, member) {
     if (this.closed || member.bot) return;
+    this.casino.observe(member);
     const stored = this.store.member(this.guildId, member.userId);
     if (!stored?.active) return;
     this.store.transaction(() => {
@@ -2161,6 +2173,7 @@ export class XpEconomy {
   }
 
   async runTick() {
+    await this.casino.tick();
     if (!this.closed && this.isAvailable()) void this.forum.tick();
     await this.pvp.tick();
     if (!this.closed && this.isAvailable()) sweepLevelRoles(this);
@@ -2238,6 +2251,7 @@ export class XpEconomy {
         ...this.pvp.publishing.values(),
         this.logs.running,
         this.forum.running,
+        ...this.casino.processing.values(),
       ].filter(Boolean),
     );
   }

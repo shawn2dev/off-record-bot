@@ -1,7 +1,7 @@
 import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 
-const SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 15;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -473,6 +473,27 @@ export function migrateXpDatabase(database) {
           PRIMARY KEY (guild_id, post_id, threshold)
         );
         CREATE INDEX IF NOT EXISTS xp_forum_rewards_user ON xp_forum_rewards (guild_id, user_id, revoked_at);
+      `);
+    }
+    if (version < 15) {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_casino_bans (
+          id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          expires_at INTEGER,
+          state TEXT NOT NULL CHECK (state IN ('granting', 'active', 'removing')),
+          role_present INTEGER NOT NULL DEFAULT 0,
+          attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER NOT NULL DEFAULT 0,
+          error_code TEXT, created_at INTEGER NOT NULL,
+          UNIQUE (guild_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS xp_casino_bans_due ON xp_casino_bans (guild_id, next_attempt_at);
+        CREATE TABLE IF NOT EXISTS xp_casino_quotes (
+          id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          ban_id TEXT NOT NULL, amount_milli INTEGER NOT NULL,
+          generation INTEGER NOT NULL, reset_version INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS xp_casino_quotes_expiry ON xp_casino_quotes (expires_at);
       `);
     }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);

@@ -1021,7 +1021,7 @@ describe('XP schema upgrades and persistence', () => {
       expect(others()).to.deep.equal(beforeOthers);
       expect(
         store.database.prepare('PRAGMA user_version').get().user_version,
-      ).to.equal(14);
+      ).to.equal(15);
       migrateXpDatabase(store.database);
       expect(rows()).to.deep.equal(after);
       expect(others()).to.deep.equal(beforeOthers);

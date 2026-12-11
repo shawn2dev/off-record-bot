@@ -164,7 +164,9 @@ export class XpPvp {
 
   advance(row) {
     if (!active(row)) fail('PVP_CLOSED');
-    if (!this.validMembers(row))
+    if (participants(row).some((person) => this.e.casino.get(person.userId)))
+      cancelMatch(this.e.store, row, this.e.clock(), 'CASINO_BANNED');
+    else if (!this.validMembers(row))
       cancelMatch(this.e.store, row, this.e.clock(), 'MEMBER_CHANGED');
     else if (
       !this.e.store.settings(this.e.guildId, 'games').value[row.game].enabled
@@ -178,6 +180,7 @@ export class XpPvp {
   }
 
   access(actor, config) {
+    this.e.casino.assertAllowed(actor);
     if (
       config.allowedRoleIds.length &&
       !config.allowedRoleIds.some((id) => actor.roleIds.includes(id))
@@ -196,6 +199,7 @@ export class XpPvp {
   }
 
   async execute(action, actor, input) {
+    if (action !== 'pvp.cancel') this.e.casino.assertAllowed(actor);
     const allowed =
       action === 'pvp.create'
         ? ['key', 'game', 'amount', 'channelId']
@@ -238,6 +242,7 @@ export class XpPvp {
       }
     }
     return this.commit(action, actor, input, () => {
+      if (action !== 'pvp.cancel') this.e.casino.assertAllowed(actor);
       const row = this.get(input.id);
       const config = JSON.parse(row.snapshot_json);
       if (action === 'pvp.select') {

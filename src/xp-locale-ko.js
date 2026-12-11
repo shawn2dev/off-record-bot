@@ -23,6 +23,38 @@ const wholeXpNumber = (value) => {
 
 export const XP_KO = Object.freeze({
   numberValue,
+  casinoBanCommand: '카지노금지',
+  casinoBanDescription:
+    '카지노 이용을 금지하거나 남은기간·조기 해제를 확인합니다.',
+  casinoDaysOption: '기간',
+  casinoDaysDescription:
+    '금지 기간(일)입니다. 기본 1일이며 1일은 24시간입니다.',
+  casinoTargetOption: '대상',
+  casinoTargetDescription:
+    '카지노 금지 관리자만 다른 회원에게 부여할 수 있습니다.',
+  casinoActionOption: '옵션',
+  casinoActionDescription:
+    '본인의 남은기간을 조회하거나 경험치를 지불하여 해제합니다.',
+  casinoRemaining: '남은기간',
+  casinoRelease: '해제',
+  casinoContactAdmin: '관리자 문의',
+  casinoTime: (remainingMs) => {
+    const seconds = Math.ceil(remainingMs / 1000);
+    return `${numberValue(Math.floor(seconds / 3600))}시간 ${numberValue(Math.floor(seconds / 60) % 60)}분 ${numberValue(seconds % 60)}초`;
+  },
+  casinoStatus: (status) =>
+    `카지노 금지 남은기간: ${status.remainingMs === null ? '관리자 문의' : XP_KO.casinoTime(status.remainingMs)}${status.state !== 'active' ? '\n역할 처리가 진행 중입니다.' : ''}`,
+  casinoGranted: (result) =>
+    result.state === 'removed'
+      ? '이미 해제된 요청입니다. 새로 부여하려면 명령어를 다시 실행해 주세요.'
+      : `<@${result.userId}> 카지노 금지 ${result.state === 'active' ? '역할을 부여했습니다.' : '요청을 접수했습니다. 역할 부여를 자동으로 재시도합니다.'}\n종료: <t:${Math.floor(result.expiresAt / 1000)}:F>`,
+  casinoReleasePreview: (amountXp) =>
+    `조기 해제 예상 비용: **${numberValue(amountXp)} xp**\n보유 경험치의 50%와 10,000 xp 중 더 큰 값입니다. 확인 시 차감되며 레벨이 내려갈 수 있습니다. 비용이 바뀌면 다시 확인해야 합니다.`,
+  casinoReleaseConfirm: '확인하고 해제',
+  casinoReleaseCancelled:
+    '카지노 금지 해제를 취소했습니다. 경험치는 차감되지 않았습니다.',
+  casinoReleased: (result) =>
+    `${numberValue(result.amountXp)} xp를 지불했습니다.\n${result.pending ? '역할 해제가 지연되어 자동 재시도 중입니다. 추가 차감은 없습니다. 계속 지연되면 관리자에게 문의해 주세요.' : '카지노 금지가 해제되었습니다.'}`,
   autoReplyJun: '준',
   logMessageLabel: '원본 메시지',
   logMessageLinkText: '메시지로 이동',
@@ -379,6 +411,7 @@ export const XP_KO = Object.freeze({
   pvpRefund: (userId, amount) =>
     `${userMention(userId)} 환급 ${XP_KO.pvpXpValue(amount)}`,
   pvpCancelReasons: Object.freeze({
+    CASINO_BANNED: '참여자가 카지노 금지 상태가 되어 대결을 취소했습니다.',
     TIMEOUT: '참여 기한이 만료되었습니다.',
     MEMBER_CHANGED: '참여자의 서버 가입 상태가 변경되었습니다.',
     DISABLED: '게임이 비활성화되었습니다.',

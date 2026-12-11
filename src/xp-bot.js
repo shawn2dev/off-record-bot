@@ -35,6 +35,7 @@ import { compactXpEmbed, gameRecordFields } from './xp-embed.js';
 import { gameAnimationFrames, uploadedSlotAttachment } from './xp-game-ui.js';
 import {
   GAME_ANIMATION_INTERVAL_MS,
+  CASINO_BAN_ROLE_ID,
   SLOT_ANIMATION_FRAME_COUNT,
   XP_PVP_GAMES,
 } from './xp-games.js';
@@ -440,7 +441,8 @@ async function executeXpInteraction(
     isShopComponent ||
     (isCommand && interaction.commandName === XP_KO.shopCommand);
   const updateShop =
-    isShopComponent &&
+    (isShopComponent ||
+      (isEconomyComponent && interaction.customId.startsWith('xe:casino:'))) &&
     interaction.customId.split(':')[2] === interaction.user.id &&
     interaction.message?.flags?.has(MessageFlags.Ephemeral);
   if (!isCommand && !isRankingButton && !isEconomyComponent) return;
@@ -504,6 +506,8 @@ async function executeXpInteraction(
     const ephemeral =
       interaction.ephemeral === true ||
       isShopInteraction ||
+      interaction.commandName === XP_KO.casinoBanCommand ||
+      interaction.customId?.startsWith('xe:casino:') ||
       interaction.customId?.startsWith('xe:p:') ||
       (isCommand &&
         XP_PVP_GAMES.some(
@@ -928,6 +932,9 @@ export async function runXpRuntime(
           observedAt,
         );
         tracker.start(guild, members.values(), Date.now(), observedAt);
+        economy.casino.reconcile(
+          [...members.values()].map(normalizeDiscordMember),
+        );
       } catch (error) {
         fail(error);
         return;
@@ -1076,6 +1083,12 @@ export async function runXpRuntime(
       if (member.guild.id === config.guildId)
         discord.invalidateReadCache(member.id);
       tracker.leave(member, Date.now());
+      if (member.guild.id === config.guildId)
+        economy.casino.observe({
+          userId: member.id,
+          bot: member.user.bot,
+          roleIds: [],
+        });
     }),
   );
   client.on(
@@ -1093,6 +1106,8 @@ export async function runXpRuntime(
           Date.now(),
           member.joinedTimestamp,
         );
+      if (member.guild.id === config.guildId)
+        economy.casino.observe(normalizeDiscordMember(member));
       tracker.member(member, Date.now());
     }),
   );
@@ -1102,6 +1117,7 @@ export async function runXpRuntime(
       if (member.guild.id !== config.guildId) return;
       const snapshot = discord.observeMember(member);
       if (snapshot) store.rememberMemberNames(config.guildId, [snapshot]);
+      if (snapshot) economy.casino.observe(snapshot);
       tracker.member(member, Date.now());
     }),
   );
@@ -1135,6 +1151,7 @@ export async function runXpRuntime(
       if (role.guild.id !== config.guildId) return;
       discord.invalidateReadCache();
       store.removeActivityRole(config.guildId, role.id, Date.now());
+      if (role.id === CASINO_BAN_ROLE_ID) economy.casino.roleDeleted();
     }),
   );
   client.on(Events.GuildRoleUpdate, (previous, role) =>

@@ -1156,6 +1156,43 @@ describe('Authenticated HTTP API', () => {
     ).to.equal(count);
   });
 
+  it('protects the casino restriction list with its own delegated permission', async () => {
+    expect(
+      (await request(base, config, token, '/api/casinobans')).status,
+    ).to.equal(403);
+    const adminRole = '333333333333333333';
+    store.updateSettings(
+      GUILD,
+      'access',
+      {
+        adminRoles: { [adminRole]: ['casinoban.manage'] },
+      },
+      0,
+      owner,
+      Date.now(),
+    );
+    membership.roleIds = [adminRole];
+    token = (await login(running.api.auth, config)).accessToken;
+    const response = await request(
+      base,
+      config,
+      token,
+      `/api/casinobans?after=${USER}`,
+    );
+    expect(response.status).to.equal(200);
+    expect(await response.json()).to.deep.equal({
+      action: 'casinoban.list',
+      input: { after: USER },
+    });
+    expect(
+      (await request(base, config, token, '/api/casinobans?guildId=other'))
+        .status,
+    ).to.equal(400);
+    expect((await request(base, config, token, '/api/jobs')).status).to.equal(
+      403,
+    );
+  });
+
   it('protects level-role settings, history and sync with their own delegatable permission', async () => {
     expect(
       (await request(base, config, token, '/api/levelroles/jobs')).status,

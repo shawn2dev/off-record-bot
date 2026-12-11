@@ -1,4 +1,20 @@
 export const XP_ERRORS_KO = Object.freeze({
+  CASINO_BANNED:
+    '카지노 금지 역할을 보유 중이거나 역할 처리가 진행 중이므로 카지노 게임을 이용할 수 없습니다.',
+  INVALID_CASINO_DAYS: '기간은 1일 이상의 정수로 입력해 주세요.',
+  INVALID_CASINO_OPTIONS:
+    '기간·대상은 부여할 때만 사용할 수 있습니다. 남은기간·해제는 옵션만 선택해 주세요.',
+  CASINO_BAN_NOT_FOUND: '현재 카지노 금지 상태가 아닙니다.',
+  CASINO_BAN_ALREADY:
+    '이미 카지노 금지 상태입니다. 기존 기간을 줄이거나 덮어쓸 수 없습니다.',
+  CASINO_BAN_PENDING:
+    '역할 부여·해제 또는 기간 만료 처리가 진행 중입니다. 잠시 후 다시 확인해 주세요.',
+  CASINO_BAN_ROLE:
+    '카지노 금지 역할 처리를 확인하지 못했습니다. 봇의 역할 관리 권한과 역할 순서를 확인해 주세요.',
+  CASINO_BAN_ROLE_CONFLICT:
+    '카지노 금지 역할은 관리자 역할로 사용할 수 없습니다.',
+  CASINO_QUOTE_STALE:
+    '확인 화면이 만료되었거나 경험치·금지 상태가 변경되었습니다. /카지노금지 옵션:해제로 비용을 다시 확인해 주세요.',
   LEVEL_ROLE_CONFLICT:
     '레벨 역할은 상점 상품이나 관리자·추첨 관리자 역할과 함께 사용할 수 없습니다. 진행 중인 역할 회수도 완료해야 합니다.',
   FORUM_ROLE_CONFLICT:

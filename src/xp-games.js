@@ -3,6 +3,7 @@ import { XpError } from './xp-errors.js';
 import { XP_KO } from './xp-locale-ko.js';
 
 export const XP_GAMES = Object.freeze(['slots', 'wheel', 'oddEven', 'dice']);
+export const CASINO_BAN_ROLE_ID = '1580968574577803284';
 export const XP_PVP_GAMES = Object.freeze(['oddEven', 'dice']);
 export const GAME_ANIMATION_FRAME_COUNT = 4;
 export const SLOT_ANIMATION_FRAME_COUNT = 3;

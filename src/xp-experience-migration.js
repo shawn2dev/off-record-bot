@@ -15,6 +15,7 @@ const configurationAudit = `(action IN (${configurationActions.map((action) => `
 const personalTables = [
   'xp_attendance',
   'xp_attendance_summary',
+  'xp_casino_quotes',
   'xp_daily',
   'xp_entitlements',
   'xp_forum_posts',
@@ -35,6 +36,7 @@ const personalTables = [
   'xp_voice',
 ];
 const preservedTables = new Set([
+  'xp_casino_bans',
   'xp_settings',
   'xp_products',
   'xp_runtime',
@@ -163,7 +165,7 @@ function assertInputs(db, inputs) {
     expectedTables,
     'Unexpected database tables; the reset inventory must be reviewed.',
   );
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 14);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 15);
   const runtime = db
     .prepare('SELECT guild_id,version FROM xp_runtime WHERE id=1')
     .get();
@@ -236,6 +238,7 @@ function assertInputs(db, inputs) {
 export function planExperienceReset(db, inputs) {
   const guildId = assertInputs(db, inputs);
   for (const [table, filter] of [
+    ['xp_casino_bans', "state != 'active'"],
     ['xp_orders', "state IN ('pending','processing','review')"],
     [
       'xp_pvp_matches',

@@ -925,6 +925,13 @@ export class XpApi {
           limit: pageSize(url),
         });
       }
+      if (path === '/api/casinobans') {
+        assertQuery(url, ['after']);
+        requirePermission('casinoban.manage');
+        return execute('casinoban.list', {
+          after: url.searchParams.get('after'),
+        });
+      }
       if (path === '/api/admin/summary') {
         assertQuery(url, []);
         if (!permissions.length) throw new XpApiError('FORBIDDEN', 403);
