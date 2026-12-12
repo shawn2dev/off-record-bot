@@ -92,11 +92,12 @@ export function archiveXpHistory(database, timestamp) {
   const lastLedgerId = database
     .prepare('SELECT MAX(id) AS id FROM xp_ledger')
     .get().id;
+  // Protected members must not consume the eligible-member batch.
   const candidates = database
     .prepare(
       'SELECT DISTINCT guild_id,user_id FROM xp_ledger WHERE created_at<? AND id<? LIMIT ?',
     )
-    .all(cutoff, lastLedgerId ?? 0, HISTORY_BATCH_SIZE);
+    .all(cutoff, lastLedgerId ?? 0, HISTORY_BATCH_SIZE + protectedMembers.size);
   const ledger = [];
   for (const member of candidates) {
     if (protectedMembers.has(`${member.guild_id}:${member.user_id}`)) continue;

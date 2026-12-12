@@ -15,6 +15,7 @@ import {
   assertXpRequestAge,
   HISTORY_RETENTION_MS,
   AUDIT_RETENTION_MS,
+  HISTORY_BATCH_SIZE,
 } from '../src/xp-history.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
 import { xpReply } from '../src/xp-bot.js';
@@ -247,6 +248,34 @@ describe('Compacted history and bounded retention', () => {
     now += 60000;
     tick();
     assert.equal(count('xp_ledger_checkpoint'), 1);
+    assert.equal(verifyXpLedger(db()).valid, true);
+  });
+
+  it('does not let a full batch of protected members starve eligible ledger compaction', () => {
+    const order = db().prepare(`INSERT INTO xp_orders
+      (guild_id,user_id,product_id,product_version,snapshot_json,role_id,amount_milli,
+       generation,reset_version,state,available_at,created_at,updated_at)
+      VALUES (?,?,1,1,'{}','role',1000,1,0,'review',0,?,?)`);
+    for (let index = 0; index < HISTORY_BATCH_SIZE; index++) {
+      const member = String(100000000000000000n + BigInt(index));
+      store.activate(guild, member, now, 1);
+      fund(member, 1000, now - 90 * day, `protected-${index}`);
+      order.run(guild, member, now - 60 * day, now);
+    }
+    fund(user, 2000, now - 80 * day, 'eligible');
+    fund(other, 1, now, 'anchor');
+    tick();
+    assert.equal(count('xp_ledger_checkpoint'), 1);
+    assert.equal(
+      db()
+        .prepare(
+          'SELECT balance_milli FROM xp_ledger_checkpoint WHERE user_id=?',
+        )
+        .get(user).balance_milli,
+      2000,
+    );
+    assert.equal(count('xp_ledger'), HISTORY_BATCH_SIZE + 1);
+    assert.equal(count('xp_orders'), HISTORY_BATCH_SIZE);
     assert.equal(verifyXpLedger(db()).valid, true);
   });
 
