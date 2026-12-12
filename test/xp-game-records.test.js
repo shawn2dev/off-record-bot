@@ -698,11 +698,11 @@ describe('Lifetime game records', () => {
     );
   });
 
-  it('registers and dispatches Korean /도박전적 as a public read with overall totals before PVE/PVP per-game groups', async () => {
+  it('registers and dispatches Korean /게임전적 as a public read with overall totals before PVE/PVP per-game groups', async () => {
     history();
-    const command = economyCommands().find((item) => item.name === '도박전적');
+    const command = economyCommands().find((item) => item.name === '게임전적');
     expect(command).to.include({
-      name: '도박전적',
+      name: '게임전적',
       description: XP_KO.gameRecordsDescription,
     });
     expect(command.options).to.have.length(1);
@@ -712,13 +712,17 @@ describe('Lifetime game records', () => {
       type: 6,
       required: false,
     });
-    expect(isEconomyCommand('도박전적')).to.equal(true);
+    expect(isEconomyCommand('게임전적')).to.equal(true);
+    expect(isEconomyCommand('도박전적')).to.equal(false);
     expect(xpCommands().some((item) => item.name === '도박전적')).to.equal(
+      false,
+    );
+    expect(xpCommands().some((item) => item.name === '게임전적')).to.equal(
       true,
     );
     const responses = [];
     const interaction = {
-      commandName: '도박전적',
+      commandName: '게임전적',
       guildId,
       user: { id: userId },
       options: { getUser: () => null },
@@ -740,6 +744,7 @@ describe('Lifetime game records', () => {
     );
     expect(responses).to.have.length(1);
     const reply = responses[0];
+    expect(reply.embeds[0].title).to.equal('게임전적');
     expect(reply.embeds[0].description).to.equal(`<@${userId}>`);
     expect(reply.allowedMentions.parse).to.deep.equal([]);
     expect(reply.embeds[0].fields.map(({ name }) => name)).to.deep.equal([
@@ -776,7 +781,7 @@ describe('Lifetime game records', () => {
     expect(reply.embeds[0].fields[0].value).to.include('이익률:** +4.08%');
     expect(reply.embeds[0].fields[0].value).to.include('총 플레이 횟수:** 5회');
     const empty = await economyReply(economy, {
-      commandName: '도박전적',
+      commandName: '게임전적',
       user: { id: XP_OWNER_ID },
       options: { getUser: () => null },
     });
@@ -801,7 +806,7 @@ describe('Lifetime game records', () => {
       const responses = [];
       await handleXpInteraction(
         {
-          commandName: '도박전적',
+          commandName: '게임전적',
           guildId,
           user: { id: userId },
           options: {

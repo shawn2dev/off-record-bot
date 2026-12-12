@@ -1,4 +1,4 @@
-import { escapeMarkdown, userMention } from 'discord.js';
+import { escapeMarkdown, roleMention, userMention } from 'discord.js';
 import { XP_ERRORS_KO } from './xp-error-locale-ko.js';
 
 const memberName = (member) =>
@@ -44,10 +44,10 @@ export const XP_KO = Object.freeze({
   },
   casinoStatus: (status) =>
     `카지노 금지 남은기간: ${status.remainingMs === null ? '관리자 문의' : XP_KO.casinoTime(status.remainingMs)}${status.state !== 'active' ? '\n역할 처리가 진행 중입니다.' : ''}`,
-  casinoGranted: (result) =>
+  casinoGranted: (result, roleId) =>
     result.state === 'removed'
       ? '이미 해제된 요청입니다. 새로 부여하려면 명령어를 다시 실행해 주세요.'
-      : `<@${result.userId}> 카지노 금지 ${result.state === 'active' ? '역할을 부여했습니다.' : '요청을 접수했습니다. 역할 부여를 자동으로 재시도합니다.'}\n종료: <t:${Math.floor(result.expiresAt / 1000)}:F>`,
+      : `${userMention(result.userId)}에게 ${roleMention(roleId)}${result.state === 'active' ? '을 부여했습니다' : ' 부여 요청을 접수했습니다. 역할 부여를 자동으로 재시도합니다.'}\n종료: <t:${Math.floor(result.expiresAt / 1000)}:F>`,
   casinoReleasePreview: (amountXp) =>
     `조기 해제 예상 비용: **${numberValue(amountXp)} xp**\n보유 경험치의 50%와 10,000 xp 중 더 큰 값을 기준으로 하되, 보유 경험치까지만 차감합니다. 확인 시 차감되며 레벨이 내려갈 수 있습니다. 비용이 바뀌면 다시 확인해야 합니다.`,
   casinoReleaseConfirm: '확인하고 해제',
@@ -460,7 +460,7 @@ export const XP_KO = Object.freeze({
       throw new TypeError('Invalid game return rate.');
     return `${XP_KO.gameExpectedRtpLabel}: ${numberValue(Math.round(value))}%`;
   },
-  gameRecordsCommand: '도박전적',
+  gameRecordsCommand: '게임전적',
   gameRecordsDescription:
     '본인 또는 선택한 회원의 게임별 사용 자금·순이익·이익률을 확인합니다.',
   gameRecordsMemberDescription:

@@ -130,7 +130,7 @@ export const XP_ERRORS_KO = Object.freeze({
   INVALID_RANDOM: '추첨을 완료하지 못했습니다. 다시 시도해 주세요.',
   INVALID_GAME_ROUND: '해당 게임 결과의 확률 정보를 찾을 수 없습니다.',
   INVALID_GAME_RECORDS:
-    '도박전적을 집계하지 못했습니다. 관리자에게 알려 주세요.',
+    '게임전적을 집계하지 못했습니다. 관리자에게 알려 주세요.',
   INVALID_RAFFLE:
     '추첨 경험치·시간·역할·레벨 범위와 적용 후 획득 경험치를 확인해 주세요.',
   RAFFLE_CLOSED: '종료되었거나 아직 참여할 수 없는 추첨입니다.',

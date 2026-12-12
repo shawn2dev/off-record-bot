@@ -187,6 +187,9 @@ restrictions cannot be shortened or overwritten by repeating the grant command.
 
 Grant results and `/카지노금지 옵션:남은기간` replies are public; early-release
 quotes, confirmations and payment results remain private.
+Successful grants mention the target member and restriction role, followed by
+the expiry date and time in a Discord timestamp. Mentions do not send notifications.
+Pending grants retain an explicit retry warning rather than claiming success.
 Remaining time shows hours, minutes and seconds.
 Roles assigned directly in Discord are indefinite and show `관리자 문의`.
 Administrators may remove the role directly in Discord at any time.
@@ -695,7 +698,7 @@ per-game play counts from the existing lifetime `roundCount` aggregate, includin
 zero for unused games. Discord groups each record's four metrics into two
 label/value rows: play count with total wagered XP, then net XP with profit rate.
 
-The `/도박전적` command shows the current member's **lifetime** game records by
+The `/게임전적` command shows the current member's **lifetime** game records by
 default. Its optional `대상` member selector lets any current member view another
 current human member's records in the same guild. The public embed identifies
 the selected member without pinging them. Omitting the option preserves the
@@ -756,7 +759,7 @@ perspective, not house revenue or expected RTP; fees and historical fractional
 payouts retain their existing precision. Empty periods display zero counts,
 amounts and rates. The footer states the period, aggregation and ROI basis.
 
-Selecting a `대상` preserves activity-only personal statistics. `/도박전적` and
+Selecting a `대상` preserves activity-only personal statistics. `/게임전적` and
 existing game-record HTTP responses remain lifetime aggregates; dashboard
 administrator permissions are unchanged. These reads do not modify balances or
 history, and no schema migration is required. Re-register guild commands after

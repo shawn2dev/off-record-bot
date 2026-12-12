@@ -723,11 +723,36 @@ describe('Persistent casino restrictions', () => {
         economy,
       );
       assert.equal(acknowledgement, undefined);
-      assert.match(
-        response.content,
-        action ? /카지노 금지 남은기간/ : /역할을 부여했습니다/,
-      );
+      if (action) assert.match(response.content, /카지노 금지 남은기간/);
+      else
+        assert.equal(
+          response.content,
+          `<@${alice}>에게 <@&${CASINO_BAN_ROLE_ID}>을 부여했습니다\n종료: <t:${Math.floor((now + day) / 1000)}:F>`,
+        );
+      assert.deepEqual(response.allowedMentions.parse, []);
     });
+
+  it('shows the target, role and original expiry for a pending grant without claiming success', async () => {
+    discord.addRole = async () => {
+      throw new Error('test role permission failure');
+    };
+    const reply = await economyReply(economy, {
+      id: '777777777777777777',
+      user: { id: XP_OWNER_ID },
+      commandName: '카지노금지',
+      options: {
+        getInteger: () => 3,
+        getUser: () => ({ id: bob }),
+        getString: () => null,
+      },
+    });
+    assert.equal(
+      reply.content,
+      `<@${bob}>에게 <@&${CASINO_BAN_ROLE_ID}> 부여 요청을 접수했습니다. 역할 부여를 자동으로 재시도합니다.\n종료: <t:${Math.floor((now + 3 * day) / 1000)}:F>`,
+    );
+    assert.deepEqual(reply.allowedMentions.parse, []);
+    assert.equal(economy.casino.get(bob).state, 'granting');
+  });
 
   it('routes Korean release commands, shows a confirmation first and acknowledges it privately', async () => {
     const command = economyCommands().find(

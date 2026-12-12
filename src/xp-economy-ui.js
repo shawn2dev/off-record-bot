@@ -13,7 +13,7 @@ import { XP_KO } from './xp-locale-ko.js';
 import { compactXpEmbed, gameRecordFields } from './xp-embed.js';
 import { XpError } from './xp-errors.js';
 import { levelProgress } from './xp.js';
-import { XP_GAMES, XP_PVP_GAMES } from './xp-games.js';
+import { CASINO_BAN_ROLE_ID, XP_GAMES, XP_PVP_GAMES } from './xp-games.js';
 import { gameReply, slotOddsReply, wheelOddsReply } from './xp-game-ui.js';
 import { pvpSelectionReply } from './xp-pvp-ui.js';
 import { readXpDashboardUrl } from './xp-api-config.js';
@@ -434,6 +434,7 @@ export async function economyReply(
           ...(days !== null ? { days } : {}),
           ...(target ? { userId: target.id } : {}),
         }),
+        CASINO_BAN_ROLE_ID,
       ),
     );
   }
