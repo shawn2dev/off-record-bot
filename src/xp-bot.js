@@ -195,6 +195,11 @@ export function xpCommands() {
       .setName(XP_KO.memberOption)
       .setDescription(XP_KO.statsMemberDescription),
   );
+  stats.addBooleanOption((option) =>
+    option
+      .setName(XP_KO.statsAllOption)
+      .setDescription(XP_KO.statsAllDescription),
+  );
   const attendance = new SlashCommandBuilder()
     .setName(XP_KO.attendanceCommand)
     .setDescription(XP_KO.attendanceDescription);
@@ -303,7 +308,11 @@ export function xpReply(store, interaction, timestamp) {
   } else if (interaction.commandName === XP_KO.leaderboardCommand) {
     return xpRankingReply(store, guildId, interaction.user.id, 'xp', timestamp);
   } else if (interaction.commandName === XP_KO.statsCommand) {
-    const days = interaction.options.getInteger(XP_KO.daysOption) ?? 7;
+    const selectedDays = interaction.options.getInteger(XP_KO.daysOption);
+    const all = interaction.options.getBoolean?.(XP_KO.statsAllOption);
+    if (all && selectedDays !== null)
+      throw new XpError('INVALID_STATS_OPTIONS');
+    const days = all ? null : (selectedDays ?? 7);
     const user = interaction.options.getUser(XP_KO.memberOption);
     const stats = store.stats(guildId, user?.id, days, timestamp);
     embed
@@ -333,13 +342,20 @@ export function xpReply(store, interaction, timestamp) {
         },
       );
     if (!user) {
-      const records = store.gameRecords(guildId, null, { days, timestamp });
+      const records = store.gameRecords(
+        guildId,
+        null,
+        days === null ? null : { days, timestamp },
+      );
       return {
         embeds: [
           {
             ...compactXpEmbed(embed.toJSON()),
             fields: gameRecordFields(records),
-            footer: { text: XP_KO.statsGameRecordsHelp },
+            footer: {
+              text:
+                days === null ? XP_KO.historyHelp : XP_KO.statsGameRecordsHelp,
+            },
           },
         ],
         allowedMentions: { parse: [] },

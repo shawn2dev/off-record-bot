@@ -40,11 +40,11 @@ import {
   XP_SETTINGS,
 } from './xp.js';
 import { cancelMemberPvp } from './xp-pvp.js';
+import { archiveXpHistory, HISTORY_BATCH_INTERVAL_MS } from './xp-history.js';
 
 // Rapid level changes (e.g. consecutive games) collapse into one nickname/role update.
 export const LEVEL_JOB_DELAY_MS = 20000;
-export const HISTORY_RETENTION_MS = 30 * 86400000;
-const HISTORY_PRUNE_INTERVAL_MS = 3600000;
+export { HISTORY_RETENTION_MS } from './xp-history.js';
 
 export class XpStore {
   constructor(filename) {
@@ -221,13 +221,23 @@ export class XpStore {
     const rows = this.database
       .prepare(
         `
-      SELECT game, COUNT(*) AS roundCount, SUM(amount_xp) AS wageredXp,
-        SUM(payout_milli) AS payoutMilli
-      FROM xp_game_rounds WHERE ${conditions.join(' AND ')}
-      GROUP BY game
+      SELECT game,SUM(roundCount) AS roundCount,SUM(wageredXp) AS wageredXp,
+        SUM(payoutMilli) AS payoutMilli FROM (
+        SELECT game,COUNT(*) AS roundCount,SUM(amount_xp) AS wageredXp,
+          SUM(payout_milli) AS payoutMilli
+        FROM xp_game_rounds WHERE ${conditions.join(' AND ')} GROUP BY game
+        UNION ALL
+        SELECT game,round_count,wagered_xp,payout_milli FROM xp_game_summary
+        WHERE ${period === null ? `guild_id=?${userId === null ? '' : ' AND user_id=?'}` : '0'}
+      ) GROUP BY game
     `,
       )
-      .all(...values);
+      .all(
+        ...values,
+        ...(period === null
+          ? [guildId, ...(userId === null ? [] : [userId])]
+          : []),
+      );
     const metrics = ({ roundCount, wageredXp, payoutMilli }) => {
       const wageredMilli = wageredXp * 1000;
       const netMilli = payoutMilli - wageredMilli;
@@ -1194,6 +1204,13 @@ export class XpStore {
     this.assertXpActive(guildId, userId);
     this.assertActivityReward(guildId, userId);
     const day = dayKey(timestamp);
+    const archived = this.database
+      .prepare(
+        'SELECT last_day FROM xp_attendance_archive WHERE guild_id=? AND user_id=?',
+      )
+      .get(guildId, userId);
+    if (archived && day <= archived.last_day)
+      throw new XpError('STALE_REQUEST');
     const inserted = this.database
       .prepare(
         `
@@ -1256,9 +1273,16 @@ export class XpStore {
       )
       .all(guildId, userId, today)
       .map((row) => row.day);
-    let best = 0;
-    let streak = 0;
-    let previous = null;
+    const archived = this.database
+      .prepare(
+        'SELECT * FROM xp_attendance_archive WHERE guild_id=? AND user_id=? AND last_day<=?',
+      )
+      .get(guildId, userId, today);
+    let best = archived?.best_streak ?? 0;
+    let streak = archived?.last_streak ?? 0;
+    let previous = archived
+      ? Date.parse(`${archived.last_day}T00:00:00Z`)
+      : null;
     for (const day of days) {
       const current = Date.parse(`${day}T00:00:00Z`);
       streak =
@@ -1473,35 +1497,16 @@ export class XpStore {
           ),
         );
       }
-      this.database
-        .prepare('DELETE FROM xp_messages WHERE timestamp < ?')
-        .run(timestamp - 7 * 86400000);
     });
   }
 
   // Idempotency keys are Discord snowflakes or expiring shop buttons, so old ones are never replayed.
   pruneHistory(timestamp) {
-    if (timestamp - this.lastHistoryPrune < HISTORY_PRUNE_INTERVAL_MS) return;
-    const cutoff = timestamp - HISTORY_RETENTION_MS;
-    const snowflake = BigInt(Math.max(0, cutoff - 1420070400000)) << 22n;
-    this.transaction(() => {
-      this.database
-        .prepare('DELETE FROM xp_requests WHERE created_at < ?')
-        .run(cutoff);
-      this.database
-        .prepare(
-          "DELETE FROM xp_jobs WHERE state IN ('completed', 'cancelled') AND created_at < ?",
-        )
-        .run(cutoff);
-      this.database
-        .prepare('DELETE FROM xp_interaction_requests WHERE created_at < ?')
-        .run(cutoff);
-      this.database
-        .prepare(
-          'DELETE FROM xp_message_receipts WHERE CAST(message_id AS INTEGER) < ?',
-        )
-        .run(snowflake);
-    });
+    if (timestamp - this.lastHistoryPrune < HISTORY_BATCH_INTERVAL_MS) return;
+    const result = this.transaction(() =>
+      archiveXpHistory(this.database, timestamp),
+    );
+    if (result.attendance) this.attendanceCache = null;
     this.lastHistoryPrune = timestamp;
   }
 
@@ -1660,6 +1665,24 @@ export class XpStore {
   }
 
   stats(guildId, userId, days, timestamp) {
+    if (days === null) {
+      const condition = `guild_id=?${userId ? ' AND user_id=?' : ''}`;
+      const values = [guildId, ...(userId ? [userId] : [])];
+      return this.database
+        .prepare(
+          `
+          SELECT COALESCE(SUM(messages),0) AS messages,
+            COALESCE(SUM(voice_ms),0) AS voiceMs,
+            COALESCE(SUM(xp_milli),0)/1000.0 AS earnedXp,
+            COUNT(DISTINCT user_id) AS participants FROM (
+              SELECT user_id,xp_milli,messages,voice_ms FROM xp_daily WHERE ${condition}
+              UNION ALL
+              SELECT user_id,xp_milli,messages,voice_ms FROM xp_activity_summary WHERE ${condition}
+            )
+        `,
+        )
+        .get(...values, ...values);
+    }
     const { firstDay, lastDay } = statsPeriod(days, timestamp);
     const values = [guildId, firstDay, lastDay];
     if (userId) values.push(userId);

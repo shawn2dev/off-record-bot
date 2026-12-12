@@ -501,6 +501,7 @@ describe('XP commands and configuration', () => {
           '대상',
           '목표',
           '기간',
+          '전체',
           '경험치',
           '사유',
           '인원',

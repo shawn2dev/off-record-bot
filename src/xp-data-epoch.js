@@ -1,4 +1,5 @@
 import { XpError } from './xp-errors.js';
+import { xpRequestIssuedAt } from './xp-history.js';
 
 export function xpDataEpoch(database, guildId) {
   const row = database
@@ -48,6 +49,16 @@ export function assertXpRequestEpoch(database, guildId, key) {
   if (!migration) return;
   if (migration.pending) throw new XpError('MIGRATION_PENDING');
   if (key.startsWith(`m:${migration.epoch}:`)) return;
+  if (/^casino:[a-f0-9]{32}$/.test(key)) {
+    const issuedAt =
+      xpRequestIssuedAt(database, key) ??
+      database
+        .prepare(
+          'SELECT created_at FROM xp_requests WHERE guild_id=? AND request_key=? LIMIT 1',
+        )
+        .get(guildId, key)?.created_at;
+    if (issuedAt > migration.cutoverAt) return;
+  }
   const discordId =
     /^\d{17,20}$/.exec(key)?.[0] ??
     /^shop:(\d{17,20}):\d{1,16}:\d{1,16}(?::[a-f0-9]{16})?$/.exec(key)?.[1];

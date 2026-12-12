@@ -436,7 +436,7 @@ describe('Owner-only persisted guild selection', () => {
     migrateXpDatabase(store.database);
     expect(
       store.database.prepare('PRAGMA user_version').get().user_version,
-    ).to.equal(15);
+    ).to.equal(16);
     expect(
       store.database
         .prepare('SELECT * FROM xp_members ORDER BY guild_id,user_id')

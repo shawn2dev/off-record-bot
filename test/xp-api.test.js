@@ -1125,7 +1125,7 @@ describe('Authenticated HTTP API', () => {
         XP_OWNER_ID,
         'xp.adjust',
         JSON.stringify({ reason: '원본 기록 100%_' }),
-        1000 + i,
+        Date.now() + i,
       );
     insert.run('999999999999999999', XP_OWNER_ID, 'private.action', '{}', 2000);
     const count = store.database
@@ -1154,6 +1154,42 @@ describe('Authenticated HTTP API', () => {
     expect(
       store.database.prepare('SELECT COUNT(*) AS n FROM xp_audit').get().n,
     ).to.equal(count);
+  });
+
+  it('returns exact personal ledger milli-XP balances and guild-scoped archived totals', async () => {
+    const now = Date.now(),
+      foreign = '999999999999999999';
+    for (const guild of [GUILD, foreign]) {
+      store.activate(guild, USER, now, 1);
+      store.transaction(() => {
+        store.applyXp(guild, USER, 12500, {
+          kind: 'adjust',
+          key: 'old-ledger',
+          timestamp: now - 60 * 86400000,
+        });
+        store.applyXp(guild, USER, 1000, {
+          kind: 'adjust',
+          key: 'fresh-ledger',
+          timestamp: now,
+        });
+      });
+    }
+    store.pruneHistory(now);
+    const response = await request(base, config, token, '/api/ledger');
+    expect(response.status).to.equal(200);
+    const data = await response.json();
+    expect(data.items).to.have.length(1);
+    expect(data.items[0]).to.include({
+      deltaMilli: 1000,
+      balanceAfter: 13500,
+      balanceAfterMilli: 13500,
+    });
+    expect(data.summaries).to.have.length(1);
+    expect(data.summaries[0]).to.include({
+      kind: 'adjust',
+      count: 1,
+      deltaXp: 12.5,
+    });
   });
 
   it('protects casino settings and the restriction list independently from command administrator roles', async () => {

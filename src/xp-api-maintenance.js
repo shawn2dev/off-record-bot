@@ -65,22 +65,36 @@ export function verifyXpLedger(database) {
     SELECT guild_id, user_id, xp_milli FROM xp_members ORDER BY guild_id, user_id
   `);
   const history = database.prepare(`
-    SELECT delta_milli, balance_after FROM xp_ledger
+    SELECT id,delta_milli, balance_after FROM xp_ledger
     WHERE guild_id = ? AND user_id = ? ORDER BY id
   `);
+  const checkpoints = database.prepare(
+    'SELECT last_id,balance_milli,transaction_count FROM xp_ledger_checkpoint WHERE guild_id=? AND user_id=?',
+  );
+  checkpoints.setReadBigInts(true);
+  const summaries = database.prepare(
+    'SELECT COALESCE(SUM(delta_milli),0) AS balance,COALESCE(SUM(transaction_count),0) AS count FROM xp_ledger_summary WHERE guild_id=? AND user_id=?',
+  );
+  summaries.setReadBigInts(true);
   members.setReadBigInts(true);
   history.setReadBigInts(true);
   let membersChecked = 0;
   let transactionsChecked = 0;
   let mismatchCount = 0;
   const mismatches = [];
-  for (const member of members.iterate()) {
-    let balance = 0n;
-    let validHistory = true;
+  for (const member of members.all()) {
+    const checkpoint = checkpoints.get(member.guild_id, member.user_id);
+    let balance = checkpoint?.balance_milli ?? 0n;
+    transactionsChecked += Number(checkpoint?.transaction_count ?? 0n);
+    const summary = summaries.get(member.guild_id, member.user_id);
+    let validHistory =
+      summary.balance === balance &&
+      summary.count === (checkpoint?.transaction_count ?? 0n);
     for (const row of history.iterate(member.guild_id, member.user_id)) {
       transactionsChecked += 1;
       balance += row.delta_milli;
       if (
+        (checkpoint && row.id <= checkpoint.last_id) ||
         row.balance_after !== balance ||
         balance < 0n ||
         balance > BigInt(Number.MAX_SAFE_INTEGER)
@@ -104,8 +118,11 @@ export function verifyXpLedger(database) {
   const orphaned = database
     .prepare(
       `
-    SELECT COUNT(*) AS count FROM xp_ledger l
-    WHERE NOT EXISTS (SELECT 1 FROM xp_members m WHERE m.guild_id = l.guild_id AND m.user_id = l.user_id)
+    SELECT COUNT(*) AS count FROM (
+      SELECT guild_id,user_id FROM xp_ledger
+      UNION ALL SELECT guild_id,user_id FROM xp_ledger_checkpoint
+      UNION ALL SELECT guild_id,user_id FROM xp_ledger_summary
+    ) l WHERE NOT EXISTS (SELECT 1 FROM xp_members m WHERE m.guild_id = l.guild_id AND m.user_id = l.user_id)
   `,
     )
     .get().count;

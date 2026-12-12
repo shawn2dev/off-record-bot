@@ -1,7 +1,7 @@
 import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 
-const SCHEMA_VERSION = 15;
+const SCHEMA_VERSION = 16;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -19,9 +19,36 @@ function attendanceSummarySql(filter = '') {
   `;
 }
 
-function refreshAttendanceSql(reference) {
+function archivedAttendanceSummarySql(filter = '') {
+  return `
+    INSERT OR REPLACE INTO xp_attendance_summary
+      (guild_id,user_id,total,last_day,last_streak)
+    WITH raw AS (
+      SELECT guild_id,user_id,COUNT(*) AS total,MAX(day) AS last_day,
+        SUM(CASE WHEN julianday(last_day)-julianday(day)=position-1 THEN 1 ELSE 0 END) AS last_streak
+      FROM (
+        SELECT guild_id,user_id,day,
+          MAX(day) OVER (PARTITION BY guild_id,user_id) AS last_day,
+          ROW_NUMBER() OVER (PARTITION BY guild_id,user_id ORDER BY day DESC) AS position
+        FROM xp_attendance ${filter}
+      ) GROUP BY guild_id,user_id
+    ), archived AS (SELECT * FROM xp_attendance_archive ${filter}),
+    members AS (
+      SELECT guild_id,user_id FROM raw UNION SELECT guild_id,user_id FROM archived
+    )
+    SELECT m.guild_id,m.user_id,COALESCE(r.total,0)+COALESCE(a.total,0),
+      COALESCE(r.last_day,a.last_day),
+      CASE WHEN r.last_day IS NULL THEN a.last_streak
+        WHEN julianday(r.last_day)-julianday(a.last_day)=r.last_streak
+          THEN r.last_streak+a.last_streak ELSE r.last_streak END
+    FROM members m LEFT JOIN raw r USING(guild_id,user_id)
+    LEFT JOIN archived a USING(guild_id,user_id);
+  `;
+}
+
+function refreshAttendanceSql(reference, archived = false) {
   const filter = `WHERE guild_id = ${reference}.guild_id AND user_id = ${reference}.user_id`;
-  return `DELETE FROM xp_attendance_summary ${filter}; ${attendanceSummarySql(filter)}`;
+  return `DELETE FROM xp_attendance_summary ${filter}; ${archived ? archivedAttendanceSummarySql(filter) : attendanceSummarySql(filter)}`;
 }
 
 export function assertXpSchema(database) {
@@ -495,6 +522,90 @@ export function migrateXpDatabase(database) {
         );
         CREATE INDEX IF NOT EXISTS xp_casino_quotes_expiry ON xp_casino_quotes (expires_at);
       `);
+    }
+    if (version < 16) {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_history_policy (
+          id INTEGER PRIMARY KEY CHECK (id = 1), introduced_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS xp_game_summary (
+          guild_id TEXT NOT NULL, user_id TEXT NOT NULL, month TEXT NOT NULL,
+          game TEXT NOT NULL, round_count INTEGER NOT NULL,
+          wagered_xp INTEGER NOT NULL, payout_milli INTEGER NOT NULL,
+          PRIMARY KEY (guild_id,user_id,month,game),
+          CHECK (typeof(round_count)='integer' AND round_count>=0),
+          CHECK (typeof(wagered_xp)='integer' AND wagered_xp BETWEEN 0 AND 9007199254740991),
+          CHECK (typeof(payout_milli)='integer' AND payout_milli BETWEEN 0 AND 9007199254740991)
+        );
+        CREATE TABLE IF NOT EXISTS xp_activity_summary (
+          guild_id TEXT NOT NULL, user_id TEXT NOT NULL, month TEXT NOT NULL,
+          xp_milli INTEGER NOT NULL, messages INTEGER NOT NULL, voice_ms INTEGER NOT NULL,
+          PRIMARY KEY (guild_id,user_id,month),
+          CHECK (typeof(xp_milli)='integer' AND xp_milli BETWEEN 0 AND 9007199254740991),
+          CHECK (typeof(messages)='integer' AND messages>=0),
+          CHECK (typeof(voice_ms)='integer' AND voice_ms>=0)
+        );
+        CREATE TABLE IF NOT EXISTS xp_ledger_checkpoint (
+          guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          last_id INTEGER NOT NULL, balance_milli INTEGER NOT NULL,
+          transaction_count INTEGER NOT NULL, created_at INTEGER NOT NULL,
+          PRIMARY KEY (guild_id,user_id),
+          CHECK (balance_milli BETWEEN 0 AND 9007199254740991)
+        );
+        CREATE TABLE IF NOT EXISTS xp_ledger_summary (
+          guild_id TEXT NOT NULL, user_id TEXT NOT NULL, month TEXT NOT NULL,
+          kind TEXT NOT NULL, transaction_count INTEGER NOT NULL, delta_milli INTEGER NOT NULL,
+          PRIMARY KEY (guild_id,user_id,month,kind),
+          CHECK (typeof(transaction_count)='integer' AND transaction_count>=0),
+          CHECK (typeof(delta_milli)='integer' AND delta_milli BETWEEN -9007199254740991 AND 9007199254740991)
+        );
+        CREATE TABLE IF NOT EXISTS xp_audit_summary (
+          guild_id TEXT NOT NULL, month TEXT NOT NULL, action TEXT NOT NULL,
+          level TEXT NOT NULL, source TEXT NOT NULL, record_count INTEGER NOT NULL,
+          PRIMARY KEY (guild_id,month,action,level,source),
+          CHECK (typeof(record_count)='integer' AND record_count>=0)
+        );
+        CREATE TABLE IF NOT EXISTS xp_attendance_archive (
+          guild_id TEXT NOT NULL,user_id TEXT NOT NULL,total INTEGER NOT NULL,
+          last_day TEXT NOT NULL,last_streak INTEGER NOT NULL,best_streak INTEGER NOT NULL,
+          PRIMARY KEY(guild_id,user_id)
+        );
+        CREATE TABLE IF NOT EXISTS xp_attendance_monthly (
+          guild_id TEXT NOT NULL,user_id TEXT NOT NULL,month TEXT NOT NULL,
+          record_count INTEGER NOT NULL,PRIMARY KEY(guild_id,user_id,month)
+        );
+        CREATE INDEX IF NOT EXISTS xp_attendance_history ON xp_attendance(day);
+        CREATE INDEX IF NOT EXISTS xp_message_receipts_history
+          ON xp_message_receipts(CAST(message_id AS INTEGER));
+        DROP TRIGGER xp_attendance_insert_summary;
+        DROP TRIGGER xp_attendance_delete_summary;
+        DROP TRIGGER xp_attendance_update_summary;
+        CREATE TRIGGER xp_attendance_insert_summary AFTER INSERT ON xp_attendance
+          BEGIN ${refreshAttendanceSql('NEW', true)} END;
+        CREATE TRIGGER xp_attendance_delete_summary AFTER DELETE ON xp_attendance
+          BEGIN ${refreshAttendanceSql('OLD', true)} END;
+        CREATE TRIGGER xp_attendance_update_summary AFTER UPDATE ON xp_attendance
+          BEGIN ${refreshAttendanceSql('OLD', true)} ${refreshAttendanceSql('NEW', true)} END;
+        CREATE INDEX IF NOT EXISTS xp_game_history ON xp_game_rounds(created_at,id);
+        CREATE INDEX IF NOT EXISTS xp_ledger_history ON xp_ledger(created_at,id);
+        CREATE INDEX IF NOT EXISTS xp_daily_history ON xp_daily(day);
+        CREATE INDEX IF NOT EXISTS xp_request_history ON xp_requests(created_at);
+        CREATE INDEX IF NOT EXISTS xp_job_history ON xp_jobs(created_at);
+        CREATE INDEX IF NOT EXISTS xp_interaction_history ON xp_interaction_requests(created_at);
+        CREATE INDEX IF NOT EXISTS xp_receipt_history ON xp_message_receipts(CAST(message_id AS INTEGER));
+        CREATE INDEX IF NOT EXISTS xp_audit_date ON xp_audit(guild_id,created_at,id);
+        CREATE INDEX IF NOT EXISTS xp_audit_history ON xp_audit(created_at,id);
+        CREATE INDEX IF NOT EXISTS xp_audit_action ON xp_audit(guild_id,action,id);
+        CREATE INDEX IF NOT EXISTS xp_audit_level ON xp_audit(guild_id,
+          CASE WHEN action LIKE 'diagnostic.%' THEN COALESCE(json_extract(details_json,'$.level'),'error') ELSE 'info' END,
+          created_at,id);
+        CREATE INDEX IF NOT EXISTS xp_audit_source ON xp_audit(guild_id,
+          CASE WHEN action LIKE 'diagnostic.%' THEN json_extract(details_json,'$.source') ELSE 'audit' END,
+          created_at,id);
+      `);
+      database
+        .prepare('INSERT OR IGNORE INTO xp_history_policy VALUES (1,?)')
+        .run(Date.now());
     }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {

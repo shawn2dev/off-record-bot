@@ -1,4 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  Worker,
+  isMainThread,
+  parentPort,
+  workerData,
+} from 'node:worker_threads';
 import { XpError } from './xp-errors.js';
 import { XpApiError } from './xp-api-errors.js';
 
@@ -432,5 +439,76 @@ export function readXpAudit(store, guildId, url) {
       )
       .all(guildId)
       .map((row) => row.action),
+    archived: db
+      .prepare(
+        'SELECT month,SUM(record_count) AS count FROM xp_audit_summary WHERE guild_id=? GROUP BY month ORDER BY month DESC',
+      )
+      .all(guildId),
   };
+}
+
+let auditWorkerActive = false;
+export async function readXpAuditAsync(store, guildId, url) {
+  const file = store.database
+    .prepare('PRAGMA database_list')
+    .all()
+    .find((row) => row.name === 'main').file;
+  if (!file) return readXpAudit(store, guildId, url);
+  if (auditWorkerActive) throw new XpError('AUDIT_BUSY');
+  auditWorkerActive = true;
+  let worker;
+  let timer;
+  try {
+    worker = new Worker(new URL(import.meta.url), {
+      workerData: { kind: 'audit', file, guildId, url: url.href },
+      resourceLimits: { maxOldGenerationSizeMb: 32 },
+    });
+    return await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new XpError('AUDIT_TIMEOUT')), 2000);
+      worker.once('error', reject);
+      worker.once('exit', (code) => {
+        reject(
+          new Error(`Audit worker exited without a result (code ${code}).`),
+        );
+      });
+      worker.once('message', (result) => {
+        if (result.error)
+          reject(
+            result.error.code
+              ? new XpError(result.error.code)
+              : new Error(result.error.message),
+          );
+        else resolve(result.value);
+      });
+    });
+  } finally {
+    clearTimeout(timer);
+    try {
+      await worker?.terminate();
+    } finally {
+      auditWorkerActive = false;
+    }
+  }
+}
+
+if (!isMainThread && workerData?.kind === 'audit') {
+  const database = new DatabaseSync(workerData.file, {
+    readOnly: true,
+    allowExtension: false,
+  });
+  try {
+    parentPort.postMessage({
+      value: readXpAudit(
+        { database },
+        workerData.guildId,
+        new URL(workerData.url),
+      ),
+    });
+  } catch (error) {
+    parentPort.postMessage({
+      error: { code: error.code ?? null, message: error.message },
+    });
+  } finally {
+    database.close();
+  }
 }

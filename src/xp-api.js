@@ -5,7 +5,8 @@ import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { XpAuth } from './xp-auth.js';
 import { XpApiError, xpApiError } from './xp-api-errors.js';
-import { readXpAudit, recordXpDiagnostic } from './xp-audit.js';
+import { readXpAuditAsync, recordXpDiagnostic } from './xp-audit.js';
+import { HISTORY_RETENTION_MS } from './xp-history.js';
 import { XpApiGate, XpApiLimits, xpRequestIp } from './xp-api-limits.js';
 import {
   canManageXpSettings,
@@ -940,7 +941,13 @@ export class XpApi {
       }
       if (path === '/api/audit') {
         requirePermission('audit.view');
-        return readXpAudit(this.store, guildId, url);
+        const auditUrl = new URL(url);
+        if (!auditUrl.searchParams.has('from'))
+          auditUrl.searchParams.set(
+            'from',
+            new Date(this.clock() - HISTORY_RETENTION_MS).toISOString(),
+          );
+        return readXpAuditAsync(this.store, guildId, auditUrl);
       }
       if (path === '/api/ledger') {
         assertQuery(url, ['before', 'limit']);
@@ -951,6 +958,7 @@ export class XpApi {
           .prepare(
             `
           SELECT id, kind, delta_milli AS deltaMilli, balance_after AS balanceAfter,
+            balance_after AS balanceAfterMilli,
             reset_version AS resetVersion, created_at AS createdAt FROM xp_ledger
           WHERE guild_id = ? AND user_id = ? ${range}
           ORDER BY id DESC LIMIT ?
@@ -966,6 +974,11 @@ export class XpApi {
         return {
           items,
           nextCursor: rows.length > limit ? items.at(-1).id : null,
+          summaries: this.store.database
+            .prepare(
+              'SELECT month,kind,transaction_count AS count,delta_milli/1000.0 AS deltaXp FROM xp_ledger_summary WHERE guild_id=? AND user_id=? ORDER BY month DESC,kind',
+            )
+            .all(guildId, actor.userId),
         };
       }
     }

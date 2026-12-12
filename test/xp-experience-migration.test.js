@@ -719,7 +719,7 @@ describe('Approved offline experience migration', () => {
         message: { id: snowflake(cutoverAt + 1) },
       }),
     ).not.to.throw();
-    const economy = { db, guildId };
+    const economy = { db, guildId, clock: () => Date.now() };
     expect(() =>
       XpEconomy.prototype.requestRecord.call(
         economy,

@@ -320,6 +320,20 @@ describe('Persistent casino restrictions', () => {
 
   it('charges the larger amount exactly once, including fractional half-balances', async () => {
     await grant();
+    store.database
+      .prepare('UPDATE xp_history_policy SET introduced_at=?')
+      .run(now - 31 * day);
+    store.database
+      .prepare(
+        'INSERT INTO xp_audit(guild_id,actor_id,action,details_json,created_at) VALUES (?,?,?,?,?)',
+      )
+      .run(
+        guildId,
+        XP_OWNER_ID,
+        'migration.resume',
+        JSON.stringify({ epoch: 'a'.repeat(64), cutoverAt: now - 1 }),
+        now,
+      );
     const quote = await economy.execute('casinoban.quote', alice);
     assert.equal(quote.amountXp, 20000.001);
     const input = { quoteId: quote.quoteId, key: `casino:${quote.quoteId}` };
@@ -328,6 +342,10 @@ describe('Persistent casino restrictions', () => {
       economy.execute('casinoban.release', alice, input),
     ]);
     assert.ok(results.every((result) => !result.pending));
+    assert.equal(
+      (await economy.execute('casinoban.release', alice, input)).amountXp,
+      20000.001,
+    );
     assert.equal(store.profile(guildId, alice).xp, 20000);
     assert.equal(
       store.database
@@ -353,7 +371,7 @@ describe('Persistent casino restrictions', () => {
       change(alice, balanceMilli - 40000001);
       await grant();
       const preview = await economyReply(economy, {
-        id: '777777777777777777',
+        id: ((BigInt(now) - 1420070400000n) << 22n).toString(),
         user: { id: alice },
         commandName: '카지노금지',
         options: {
@@ -681,7 +699,7 @@ describe('Persistent casino restrictions', () => {
     db.exec('DROP VIEW xp_casino_quotes');
     migrateXpDatabase(db);
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 15);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 16);
     assert.deepEqual(db.prepare('SELECT * FROM xp_members').all(), balances);
     assert.deepEqual(db.prepare('SELECT * FROM xp_ledger').all(), ledger);
     assert.equal(
@@ -696,7 +714,7 @@ describe('Persistent casino restrictions', () => {
       let acknowledgement = 'not-called';
       let response;
       const interaction = {
-        id: '777777777777777777',
+        id: ((BigInt(now) - 1420070400000n) << 22n).toString(),
         guildId,
         user: { id: alice },
         commandName: '카지노금지',
@@ -737,7 +755,7 @@ describe('Persistent casino restrictions', () => {
       throw new Error('test role permission failure');
     };
     const reply = await economyReply(economy, {
-      id: '777777777777777777',
+      id: ((BigInt(now) - 1420070400000n) << 22n).toString(),
       user: { id: XP_OWNER_ID },
       commandName: '카지노금지',
       options: {

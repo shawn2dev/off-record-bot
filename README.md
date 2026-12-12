@@ -128,9 +128,9 @@ is in `deploy/xp`.
 ### Diagnostic Audit Explorer
 
 The existing guild-scoped `xp_audit` history also persists structured
-`diagnostic.*` records. Schema v12 is unchanged: no table replacement, financial
-reset, history deletion or retention cap is introduced. Existing business audit
-details remain intact. Historical journal messages are not imported, and
+`diagnostic.*` records. Schema v16 retains audit originals for 180 days and
+archives older counts by month/action/severity/source. Configuration, migration
+and lifecycle metadata remain original records. Historical journal messages are not imported, and
 diagnostic fields that were never collected cannot be reconstructed.
 
 The owner and delegated `audit.view` administrators can read
@@ -140,7 +140,11 @@ pagination, literal `q` searches (maximum 200 characters), exact `actorId`
 UTC ISO timestamps. Unknown/duplicate parameters and invalid ranges are rejected.
 Search covers action, actor ID, cached guild nickname and full stored details
 across the guild's retained history. Each response includes `items`, filtered
-`total`, `limit`, guild-scoped `actions` and `nextCursor`. Personal ledger
+`total`, `limit`, guild-scoped `actions`, `nextCursor` and separate monthly
+`archived` counts. Without `from`, the API defaults to the last 30 days.
+File-backed audit queries run in one read-only worker, with a two-second deadline
+and explicit busy/timeout errors; other bot/API work does not wait on the scan.
+Personal ledger
 pagination still caps at 50. Successful audit reads do not create audit entries.
 
 Levels distinguish normal completion (`info`), expected input/permission/expired
@@ -1023,8 +1027,43 @@ leases, stale-worker fencing, bounded retries and visible review states.
 Jobs caused by a level change wait 20 seconds so rapid changes (for example
 consecutive games) collapse into one nickname and one role update. Completed
 and cancelled jobs, idempotency records and message receipts older than 30 days
-are pruned hourly (`HISTORY_RETENTION_MS`); job counts therefore cover that
-window. Ledger, audit, game and order history are kept.
+are pruned in bounded minute batches (`HISTORY_RETENTION_MS`); job counts cover
+that window. See the history policy below for ledger, game and audit retention.
+
+### Compacted history (schema v16)
+
+- Keep game rounds, activity details, financial ledger entries, interaction
+  requests and replay receipts for the last 30 rolling days. Sweep at most
+  500 rows per domain per minute, atomically writing summaries before deletion.
+- Preserve older game totals and activity in Korean-calendar monthly summaries.
+  `/게임전적`, `/통계 전체:true` and dashboard lifetime totals combine summaries
+  with current details. Existing 1–30-day statistics remain detail-based;
+  `기간` and `전체:true` cannot be combined.
+- Compact contiguous ledger prefixes into per-member balance/count checkpoints
+  and monthly kind/count/delta totals. Restore verification validates the
+  checkpoint, monthly totals and every remaining ledger balance.
+- Attendance keeps lifetime counts, best/current streaks and monthly counts.
+  Archive up to 50 attendance rows per minute; retain the current calendar month
+  and boundary days so the current attendance card remains complete.
+- Preserve current XP, ranks, membership, configuration, entitlement/order state
+  and unfinished work. Old unresolved financial work pins its member's ledger.
+  Keep one global ID anchor in each ledger/game/audit table to prevent SQLite ID
+  reuse; this is a bounded technical exception, not an indefinite detail archive.
+- Reject requests at the 30-day boundary instead of replaying them as new.
+  Browser keys contain their issue timestamp, Discord keys use snowflakes and
+  casino confirmations use the stored quote issue time. Existing legacy keys
+  have a 30-day rollout grace; saved expired browser requests require explicit
+  dismissal and never send another mutation.
+- Deleted SQLite pages are reused; file size does not immediately shrink.
+  No automatic full `VACUUM` or large unbounded deletion runs on the bot thread.
+  Startup builds new indexes once; summaries preserve lifetime history and may
+  still grow slowly over time. Audit originals retain 180 days, with 30/180-day
+  dashboard search options and separate archived counts.
+- Deploy backend before frontend and register the updated `/통계` option.
+  Keep only the three most recent verified release snapshots; daily backup
+  rotation and independent historic/manual/reset backups remain separate.
+  Release verification invokes `scripts/prune-xp-releases.mjs`; partial or
+  unverified releases are retained with an explicit warning for manual review.
 
 #### Level-range roles
 

@@ -173,6 +173,11 @@ export const XP_KO = Object.freeze({
   leaderboardDescription: '경험치와 출석 상위 열 명의 순위를 확인합니다.',
   statsCommand: '통계',
   statsDescription: '최근 활동과 서버 게임 전적 통계를 확인합니다.',
+  statsAllOption: '전체',
+  statsAllDescription:
+    '월별 요약과 최근 상세 기록을 합친 전체 통계를 확인합니다.',
+  historyHelp:
+    '전체 통계 = 월별 요약 + 최근 30일 상세 기록 · 이전 개별 내역은 보관하지 않습니다.',
   attendanceCommand: '출석',
   attendanceDescription: '오늘의 출석 경험치를 받습니다.',
   memberOption: '대상',
@@ -474,7 +479,7 @@ export const XP_KO = Object.freeze({
   gameRecordsWageredLabel: '사용한 총 자금',
   gameRecordsNetLabel: '순이익',
   gameRecordsRateLabel: '이익률',
-  gameRecordsHelp: `${gameRecordsRateHelp} · 전체 기간 기준`,
+  gameRecordsHelp: `${gameRecordsRateHelp} · 월별 요약 + 최근 30일 상세 기록`,
   statsGameRecordsHelp: `${gameRecordsRateHelp} · 조회 기간·회원 합산 · 대전 횟수는 회원별 참여 기준`,
   gameRecordValue: (record) => {
     if (!Number.isSafeInteger(record.roundCount) || record.roundCount < 0)
@@ -608,7 +613,8 @@ export const XP_KO = Object.freeze({
     `${numberValue(Number((milliseconds / 3600000).toFixed(2)), { minimumFractionDigits: 2, maximumFractionDigits: 2 })}시간`,
   leaderboardEntry: (member) =>
     `${XP_KO.rankValue(member.rank)} ${userMention(member.userId)} | 경험치 ${XP_KO.xpValue(member.xp)} | 레벨 ${numberValue(member.level)}`,
-  statsTitle: (name, days) => `${name} 활동 통계: 최근 ${numberValue(days)}일`,
+  statsTitle: (name, days) =>
+    `${name} 활동 통계: ${days === null ? '전체 기간' : `최근 ${numberValue(days)}일`}`,
   attendanceAward: (xp) =>
     `출석이 완료되었습니다. 경험치 ${XP_KO.xpValue(xp)}를 받았습니다.`,
   attendanceCount: (days, rank) =>

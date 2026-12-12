@@ -24,6 +24,7 @@ import { XpLogs } from './xp-logs.js';
 import { XpPvp } from './xp-pvp.js';
 import { XpBotControl } from './xp-bot-control.js';
 import { assertXpRequestEpoch } from './xp-data-epoch.js';
+import { assertXpRequestAge } from './xp-history.js';
 import { XpCasinoBan } from './xp-casino-ban.js';
 
 const fail = (code) => {
@@ -307,9 +308,10 @@ export class XpEconomy {
       .digest('hex');
     const previous = this.db
       .prepare(
-        'SELECT fingerprint, response_json FROM xp_requests WHERE guild_id = ? AND user_id = ? AND action = ? AND request_key = ?',
+        'SELECT fingerprint, response_json, created_at FROM xp_requests WHERE guild_id = ? AND user_id = ? AND action = ? AND request_key = ?',
       )
       .get(this.guildId, actor.userId, action, key);
+    assertXpRequestAge(this.db, key, this.clock(), previous?.created_at);
     if (previous && previous.fingerprint !== fingerprint)
       fail('TRANSACTION_CONFLICT');
     return {
@@ -1621,6 +1623,7 @@ export class XpEconomy {
     return {
       ...members,
       gameRecords: this.store.gameRecords(this.guildId),
+      activityRecords: this.store.stats(this.guildId, null, null, this.clock()),
       orders: Object.fromEntries(orders.map((row) => [row.state, row.count])),
       nickname: Object.fromEntries(jobs.map((row) => [row.state, row.count])),
     };

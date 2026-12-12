@@ -3405,14 +3405,15 @@ describe('XP economy transactions and durable recovery', () => {
       'STALE_MEMBER',
     );
   });
-  it('retains message replay receipts after xp_messages cleanup for rewarded and zero-XP messages', () => {
+  it('retains rewarded and zero-XP message replay evidence for 30 days and then expires it', () => {
+    now = Date.now();
     store.message(guildId, alice, 'rewarded', now);
     store.message(guildId, alice, 'cooldown', now + 1);
     const before = store.member(guildId, alice);
     store.checkpoint(now + 8 * 86400000);
     expect(
       store.database.prepare('SELECT COUNT(*) AS n FROM xp_messages').get().n,
-    ).to.equal(0);
+    ).to.equal(2);
     expect(
       store.message(guildId, alice, 'rewarded', now + 9 * 86400000),
     ).to.equal(0);
@@ -3420,6 +3421,20 @@ describe('XP economy transactions and durable recovery', () => {
       store.message(guildId, alice, 'cooldown', now + 9 * 86400000),
     ).to.equal(0);
     expect(store.member(guildId, alice)).to.deep.equal(before);
+    store.transaction(() =>
+      store.applyXp(guildId, bob, 1000, {
+        kind: 'adjust',
+        key: 'new-anchor',
+        timestamp: now + 31 * 86400000,
+      }),
+    );
+    store.pruneHistory(now + 31 * 86400000);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_messages').get().n,
+    ).to.equal(0);
+    expect(
+      store.message(guildId, alice, 'rewarded', now + 31 * 86400000 + 1),
+    ).to.be.greaterThan(0);
   });
 
   it('keeps durable processing single-flight and suspends unavailable workers', async () => {

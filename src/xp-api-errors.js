@@ -63,11 +63,11 @@ export function xpApiError(error) {
       ? error.status
       : code === 'FORBIDDEN'
         ? 403
-        : ['UNAVAILABLE', 'DISCORD_UNAVAILABLE'].includes(code)
+        : ['UNAVAILABLE', 'DISCORD_UNAVAILABLE', 'AUDIT_BUSY'].includes(code)
           ? 503
           : /NOT_FOUND$/.test(code)
             ? 404
-            : code === 'GAME_TIMEOUT'
+            : ['GAME_TIMEOUT', 'AUDIT_TIMEOUT'].includes(code)
               ? 504
               : /CONFLICT|STALE|BALANCE|ALREADY|PURCHASED|OWNED|PENDING|IN_PROGRESS|RESERVED|LOCKED|^BOT_PAUSE/.test(
                     code,

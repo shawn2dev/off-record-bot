@@ -61,6 +61,9 @@ describe('Forum reaction rewards', () => {
     access = true;
     fetches = 0;
     store = new XpStore(':memory:');
+    store.database
+      .prepare('UPDATE xp_history_policy SET introduced_at=?')
+      .run(now);
     members = new Map(
       [XP_OWNER_ID, userId].map((id) => [
         id,

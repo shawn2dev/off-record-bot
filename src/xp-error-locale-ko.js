@@ -1,4 +1,8 @@
 export const XP_ERRORS_KO = Object.freeze({
+  INVALID_STATS_OPTIONS: '전체 통계와 기간 옵션은 함께 지정할 수 없습니다.',
+  AUDIT_BUSY: '관리 기록 검색이 진행 중입니다. 잠시 후 다시 시도해 주세요.',
+  AUDIT_TIMEOUT:
+    '관리 기록 검색 시간이 초과되었습니다. 기간을 줄이거나 검색 조건을 좁혀 주세요.',
   CASINO_BANNED:
     '카지노 금지 역할을 보유 중이거나 역할 처리가 진행 중이므로 카지노 게임을 이용할 수 없습니다.',
   INVALID_CASINO_DAYS: '기간은 1일 이상의 정수로 입력해 주세요.',
@@ -24,7 +28,7 @@ export const XP_ERRORS_KO = Object.freeze({
   LEVEL_ROLE_STALE: '레벨 또는 설정이 변경되어 역할 동기화를 다시 시도합니다.',
   STALE_MEMBER: '서버 가입 상태가 변경되었습니다. 잠시 후 다시 시도해 주세요.',
   STALE_REQUEST:
-    '경험치 이전 전의 요청은 다시 실행할 수 없습니다. 대시보드를 새로고침하거나 봇 명령어를 새로 실행해 주세요.',
+    '30일이 지났거나 경험치 이전 전의 요청은 다시 실행할 수 없습니다. 대시보드를 새로고침하거나 봇 명령어를 새로 실행해 주세요.',
   MIGRATION_PENDING:
     '경험치 이전이 진행 중입니다. 오너의 이전 완료 승인 후 이용할 수 있습니다.',
   INVALID_RANKING:

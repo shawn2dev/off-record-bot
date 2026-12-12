@@ -149,7 +149,7 @@ describe('XP settings, ledger and lifecycle', () => {
     );
   });
 
-  it('prunes finished history older than the retention window hourly', () => {
+  it('prunes finished history older than the retention window in minute-spaced batches', () => {
     const day = 86400000;
     const now = 1800000000000;
     const old = now - HISTORY_RETENTION_MS - day;
@@ -190,9 +190,9 @@ describe('XP settings, ledger and lifecycle', () => {
     ).to.deep.equal([snowflakeAt(now - day)]);
 
     insertRequest.run('again', old);
-    store.pruneHistory(now + 60000);
+    store.pruneHistory(now + 59000);
     expect(keys('SELECT request_key AS k FROM xp_requests')).to.have.length(2);
-    store.pruneHistory(now + 3600000);
+    store.pruneHistory(now + 60000);
     expect(keys('SELECT request_key AS k FROM xp_requests')).to.deep.equal([
       'new',
     ]);
@@ -1021,7 +1021,7 @@ describe('XP schema upgrades and persistence', () => {
       expect(others()).to.deep.equal(beforeOthers);
       expect(
         store.database.prepare('PRAGMA user_version').get().user_version,
-      ).to.equal(15);
+      ).to.equal(16);
       migrateXpDatabase(store.database);
       expect(rows()).to.deep.equal(after);
       expect(others()).to.deep.equal(beforeOthers);
