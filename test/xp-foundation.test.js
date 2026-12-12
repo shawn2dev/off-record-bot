@@ -12,6 +12,7 @@ import {
 } from '../src/xp-store.js';
 import { XpTracker } from '../src/xp-tracker.js';
 import { migrateXpDatabase } from '../src/xp-migrations.js';
+import { verifyXpLedger } from '../src/xp-api-maintenance.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
 import { XP_KO } from '../src/xp-locale-ko.js';
 import { attendancePhase } from '../src/xp-attendance-image.js';
@@ -38,6 +39,149 @@ describe('XP settings, ledger and lifecycle', () => {
   });
   afterEach(() => {
     store.close();
+  });
+
+  it('rounds all legacy balances exactly once without rewriting the original ledger', () => {
+    const values = [1, 499, 500, 501, 1499, 1500, 1501, 2000];
+    for (const [index, value] of values.entries()) {
+      const id = `round-${index}`;
+      store.activate('guild', id, 0, 1);
+      store.transaction(() =>
+        store.applyXp('guild', id, 1000, {
+          kind: 'adjust',
+          key: 'old',
+          timestamp: 0,
+        }),
+      );
+      store.database
+        .prepare('UPDATE xp_members SET xp_milli=?,active=? WHERE user_id=?')
+        .run(value, index % 2, id);
+      store.database
+        .prepare(
+          'UPDATE xp_ledger SET delta_milli=?,balance_after=? WHERE user_id=?',
+        )
+        .run(value, value, id);
+    }
+    const original = store.database
+      .prepare('SELECT * FROM xp_ledger ORDER BY id')
+      .all();
+    store.database.exec('PRAGMA user_version=16');
+    migrateXpDatabase(store.database);
+    expect(
+      store.database
+        .prepare("SELECT * FROM xp_ledger WHERE kind!='rounding' ORDER BY id")
+        .all(),
+    ).to.deep.equal(original);
+    expect(
+      store.database
+        .prepare('SELECT xp_milli FROM xp_members ORDER BY user_id')
+        .all()
+        .map((row) => row.xp_milli),
+    ).to.deep.equal(values.map((value) => Math.round(value / 1000) * 1000));
+    expect(verifyXpLedger(store.database).valid).to.equal(true);
+    const count = store.database
+      .prepare('SELECT COUNT(*) AS n FROM xp_ledger')
+      .get().n;
+    migrateXpDatabase(store.database);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_ledger').get().n,
+    ).to.equal(count);
+  });
+
+  it('rolls back balance rounding and its ledger when synchronization fails', () => {
+    store.activate('guild', 'user', 0, 1);
+    store.transaction(() =>
+      store.applyXp('guild', 'user', 1000, {
+        kind: 'adjust',
+        key: 'old',
+        timestamp: 0,
+      }),
+    );
+    store.database.exec(`UPDATE xp_members SET xp_milli=1500;
+      UPDATE xp_ledger SET delta_milli=1500,balance_after=1500;
+      PRAGMA user_version=16;`);
+    expect(() =>
+      migrateXpDatabase(store.database, () => {
+        throw new Error('synchronization failed');
+      }),
+    ).to.throw('synchronization failed');
+    expect(store.member('guild', 'user').xp_milli).to.equal(1500);
+    expect(
+      store.database.prepare('PRAGMA user_version').get().user_version,
+    ).to.equal(16);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_ledger').get().n,
+    ).to.equal(1);
+  });
+
+  it('preserves archived ledger checkpoints when rounding legacy balances', () => {
+    store.activate('guild', 'user', 0, 1);
+    store.activate('guild', 'anchor', 0, 1);
+    const now = Date.now();
+    store.transaction(() => {
+      store.applyXp('guild', 'user', 1000, {
+        kind: 'adjust',
+        key: 'old',
+        timestamp: now - 40 * 86400000,
+      });
+      store.applyXp('guild', 'anchor', 1000, {
+        kind: 'adjust',
+        key: 'anchor',
+        timestamp: now,
+      });
+    });
+    store.database
+      .exec(`UPDATE xp_members SET xp_milli=1499 WHERE user_id='user';
+      UPDATE xp_ledger SET delta_milli=1499,balance_after=1499 WHERE user_id='user';`);
+    store.pruneHistory(now);
+    store.database.exec('PRAGMA user_version=16');
+    migrateXpDatabase(store.database);
+    expect(store.member('guild', 'user').xp_milli).to.equal(1000);
+    expect(
+      store.database
+        .prepare('SELECT balance_milli FROM xp_ledger_checkpoint')
+        .get().balance_milli,
+    ).to.equal(1499);
+    expect(verifyXpLedger(store.database).valid).to.equal(true);
+  });
+
+  it('queues level synchronization when startup rounding crosses a level threshold', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'xp-integer-migration-'));
+    const filename = join(directory, 'xp.sqlite');
+    let legacy = new XpStore(filename);
+    let upgraded;
+    try {
+      legacy.activate('guild', 'user', 0, 1);
+      legacy.transaction(() =>
+        legacy.applyXp('guild', 'user', 1000, {
+          kind: 'adjust',
+          key: 'old',
+          timestamp: 0,
+        }),
+      );
+      legacy.database.exec(`UPDATE xp_members SET xp_milli=31500;
+        UPDATE xp_ledger SET delta_milli=31500,balance_after=31500;
+        DELETE FROM xp_jobs; PRAGMA user_version=16;`);
+      legacy.close();
+      legacy = null;
+      upgraded = new XpStore(filename);
+      expect(upgraded.profile('guild', 'user')).to.include({
+        xp: 32,
+        level: 1,
+      });
+      expect(
+        upgraded.database
+          .prepare(
+            "SELECT COUNT(*) AS n FROM xp_jobs WHERE kind='nickname' AND state='pending'",
+          )
+          .get().n,
+      ).to.equal(1);
+      expect(verifyXpLedger(upgraded.database).valid).to.equal(true);
+    } finally {
+      legacy?.close();
+      upgraded?.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it('uses isolated defaults without inserting settings on reads', () => {
@@ -502,14 +646,15 @@ describe('XP settings, ledger and lifecycle', () => {
 
   it('prevents overflow and rolls back an attendance claim that cannot be credited', () => {
     store.activate('guild', 'user', 0);
-    store.refundXp('guild', 'user', Number.MAX_SAFE_INTEGER, 'seed', 0, 0);
+    const maximumMilli = Math.floor(Number.MAX_SAFE_INTEGER / 1000) * 1000;
+    store.refundXp('guild', 'user', maximumMilli, 'seed', 0, 0);
     expect(() => store.attendance('guild', 'user', 1)).to.throw(
       'INVALID_BALANCE',
     );
     expect(
       store.database.prepare('SELECT COUNT(*) AS n FROM xp_attendance').get().n,
     ).to.equal(0);
-    expect(ledgerTotal(store)).to.equal(Number.MAX_SAFE_INTEGER);
+    expect(ledgerTotal(store)).to.equal(maximumMilli);
   });
 
   it('claims jobs per guild and fences acknowledgments from expired workers', () => {
@@ -1021,7 +1166,7 @@ describe('XP schema upgrades and persistence', () => {
       expect(others()).to.deep.equal(beforeOthers);
       expect(
         store.database.prepare('PRAGMA user_version').get().user_version,
-      ).to.equal(16);
+      ).to.equal(17);
       migrateXpDatabase(store.database);
       expect(rows()).to.deep.equal(after);
       expect(others()).to.deep.equal(beforeOthers);
@@ -1094,14 +1239,14 @@ describe('XP schema upgrades and persistence', () => {
             level: 4,
             messages: 9,
           });
-          expect(ledgerTotal(store)).to.equal(588125);
+          expect(ledgerTotal(store)).to.equal(588000);
           expect(
             store.attendanceProfile('guild', 'user', day('2026-11-24')),
           ).to.include({ total: 2, streak: 2 });
           expect(
             store.database.prepare('SELECT COUNT(*) AS n FROM xp_ledger').get()
               .n,
-          ).to.equal(1);
+          ).to.equal(2);
           expect(
             store.database.prepare('PRAGMA integrity_check').get()
               .integrity_check,

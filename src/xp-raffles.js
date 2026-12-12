@@ -4,6 +4,7 @@ import { recordXpDiagnostic } from './xp-audit.js';
 import { XP_OWNER_ID } from './xp-settings.js';
 import { XP_KO } from './xp-locale-ko.js';
 import { compactXpEmbed } from './xp-embed.js';
+import { roundedXpFeeMilli } from './xp-games.js';
 
 const fail = (code) => {
   throw new XpError(code);
@@ -210,11 +211,10 @@ export class XpRaffles {
       );
       const fee =
         deduct && settings.value.feeEnabled
-          ? Number(
-              (BigInt(amount) *
-                BigInt(Math.round(settings.value.feePercent * 100))) /
-                10000n,
-            )
+          ? roundedXpFeeMilli(
+              amount * 1000,
+              Math.round(settings.value.feePercent * 100) / 100,
+            ) / 1000
           : 0;
       if (amount - fee < 1) fail('INVALID_RAFFLE');
       const id = randomBytes(11).toString('hex');

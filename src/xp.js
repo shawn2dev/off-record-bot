@@ -15,6 +15,17 @@ export const DEFAULT_LEVEL_FORMULA = Object.freeze({
   divisor: 3,
 });
 
+export function roundXpMilli(value) {
+  if (!Number.isSafeInteger(value))
+    throw new RangeError('XP must be a safe integer in milli-XP.');
+  if (value % 1000 === 0) return value === 0 ? 0 : value;
+  const magnitude = ((BigInt(Math.abs(value)) + 500n) / 1000n) * 1000n;
+  if (magnitude === 0n) return 0;
+  if (magnitude > BigInt(Number.MAX_SAFE_INTEGER))
+    throw new RangeError('Rounded XP exceeds the safe milli-XP range.');
+  return Number(magnitude) * (value < 0 ? -1 : 1);
+}
+
 export function validLevelFormula(value) {
   return (
     value !== null &&
@@ -121,16 +132,14 @@ export function advanceVoice(
   weightedMs += firstDuration * session.multiplier;
   duration -= firstDuration;
   if (elapsedMs === XP_SETTINGS.voiceIntervalMs) {
-    xpMilli += Math.round(
-      (weightedMs / XP_SETTINGS.voiceIntervalMs) * voiceXp * 1000,
-    );
+    xpMilli +=
+      Math.round((weightedMs / XP_SETTINGS.voiceIntervalMs) * voiceXp) * 1000;
     elapsedMs = 0;
     weightedMs = 0;
   }
   const completeIntervals = Math.floor(duration / XP_SETTINGS.voiceIntervalMs);
-  xpMilli += Math.round(
-    completeIntervals * voiceXp * 1000 * session.multiplier,
-  );
+  xpMilli +=
+    completeIntervals * Math.round(voiceXp * session.multiplier) * 1000;
   const remainder = duration % XP_SETTINGS.voiceIntervalMs;
   elapsedMs += remainder;
   weightedMs += remainder * session.multiplier;

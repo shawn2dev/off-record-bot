@@ -1,7 +1,8 @@
 import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
+import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 16;
+const SCHEMA_VERSION = 17;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -58,7 +59,7 @@ export function assertXpSchema(database) {
   }
 }
 
-export function migrateXpDatabase(database) {
+export function migrateXpDatabase(database, onBalanceRounded) {
   assertXpSchema(database);
   const version = database.prepare('PRAGMA user_version').get().user_version;
   if (version === SCHEMA_VERSION) return;
@@ -606,6 +607,36 @@ export function migrateXpDatabase(database) {
       database
         .prepare('INSERT OR IGNORE INTO xp_history_policy VALUES (1,?)')
         .run(Date.now());
+    }
+    if (version < 17) {
+      const timestamp = Date.now();
+      const members = database
+        .prepare(
+          'SELECT * FROM xp_members WHERE xp_milli%1000<>0 ORDER BY guild_id,user_id',
+        )
+        .all();
+      const insert = database.prepare(`INSERT INTO xp_ledger
+        (guild_id,user_id,operation_key,kind,delta_milli,balance_after,
+         reset_version,request_json,created_at)
+        VALUES (?,?,'rounding:17','rounding',?,?,?,?,?)`);
+      const update = database.prepare(
+        'UPDATE xp_members SET xp_milli=? WHERE guild_id=? AND user_id=?',
+      );
+      for (const member of members) {
+        const balance = roundXpMilli(member.xp_milli);
+        const deltaMilli = balance - member.xp_milli;
+        insert.run(
+          member.guild_id,
+          member.user_id,
+          deltaMilli,
+          balance,
+          member.reset_version,
+          JSON.stringify({ deltaMilli, kind: 'rounding', schema: 17 }),
+          timestamp,
+        );
+        update.run(balance, member.guild_id, member.user_id);
+        onBalanceRounded?.(member, balance, timestamp);
+      }
     }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {

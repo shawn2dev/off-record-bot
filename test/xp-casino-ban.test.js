@@ -63,7 +63,7 @@ describe('Persistent casino restrictions', () => {
     members = new Map([alice, bob, XP_OWNER_ID].map((id) => [id, human(id)]));
     for (const id of members.keys()) {
       store.activate(guildId, id, now, 1);
-      change(id, 40000001);
+      change(id, 40001000);
     }
     discord = {
       member: async (id) => structuredClone(members.get(id) ?? null),
@@ -123,7 +123,7 @@ describe('Persistent casino restrictions', () => {
     await economy.casino.tick();
     assert.equal(economy.casino.get(alice), undefined);
     assert.deepEqual(members.get(alice).roleIds, []);
-    assert.equal(store.member(guildId, alice).xp_milli, 40000001);
+    assert.equal(store.member(guildId, alice).xp_milli, 40001000);
   });
 
   it('separates settings managers from command administrators and supports owner grants', async () => {
@@ -270,7 +270,7 @@ describe('Persistent casino restrictions', () => {
           { code: 'CASINO_BANNED' },
         );
       }
-      assert.equal(store.member(guildId, userId).xp_milli, 40000001);
+      assert.equal(store.member(guildId, userId).xp_milli, 40001000);
     }
   });
 
@@ -293,7 +293,7 @@ describe('Persistent casino restrictions', () => {
     );
     updateRole(alice, true);
     assert.equal(economy.pvp.get(match.id).state, 'cancelled');
-    assert.equal(store.member(guildId, alice).xp_milli, 40000001);
+    assert.equal(store.member(guildId, alice).xp_milli, 40001000);
   });
 
   it('aborts an unrevealed solo game when a role arrives during animation', async () => {
@@ -314,7 +314,7 @@ describe('Persistent casino restrictions', () => {
       ),
       { code: 'GAME_TIMEOUT' },
     );
-    assert.equal(store.member(guildId, alice).xp_milli, 40000001);
+    assert.equal(store.member(guildId, alice).xp_milli, 40001000);
     assert.equal(store.gameRecords(guildId, alice).total.roundCount, 0);
   });
 
@@ -335,7 +335,7 @@ describe('Persistent casino restrictions', () => {
         now,
       );
     const quote = await economy.execute('casinoban.quote', alice);
-    assert.equal(quote.amountXp, 20000.001);
+    assert.equal(quote.amountXp, 20001);
     const input = { quoteId: quote.quoteId, key: `casino:${quote.quoteId}` };
     const results = await Promise.all([
       economy.execute('casinoban.release', alice, input),
@@ -344,7 +344,7 @@ describe('Persistent casino restrictions', () => {
     assert.ok(results.every((result) => !result.pending));
     assert.equal(
       (await economy.execute('casinoban.release', alice, input)).amountXp,
-      20000.001,
+      20001,
     );
     assert.equal(store.profile(guildId, alice).xp, 20000);
     assert.equal(
@@ -360,7 +360,7 @@ describe('Persistent casino restrictions', () => {
 
   for (const [balanceMilli, chargeMilli, display] of [
     [0, 0, '0'],
-    [1, 1, '0.001'],
+    [1000, 1000, '1'],
     [5000000, 5000000, '5,000'],
     [10000000, 10000000, '10,000'],
     [11000000, 10000000, '10,000'],
@@ -368,7 +368,7 @@ describe('Persistent casino restrictions', () => {
     [21000000, 10500000, '10,500'],
   ])
     it(`previews and charges ${chargeMilli / 1000} XP for a ${balanceMilli / 1000} XP balance`, async () => {
-      change(alice, balanceMilli - 40000001);
+      change(alice, balanceMilli - 40001000);
       await grant();
       const preview = await economyReply(economy, {
         id: ((BigInt(now) - 1420070400000n) << 22n).toString(),
@@ -405,7 +405,7 @@ describe('Persistent casino restrictions', () => {
     });
 
   it('requires a new capped quote when a low balance changes before confirmation', async () => {
-    change(alice, -35000001);
+    change(alice, -35001000);
     await grant();
     const quote = await economy.execute('casinoban.quote', alice);
     assert.equal(quote.amountXp, 5000);
@@ -446,7 +446,7 @@ describe('Persistent casino restrictions', () => {
     quote = await economy.execute('casinoban.quote', alice);
     updateRole(alice, false);
     await assert.rejects(release(), { code: 'CASINO_QUOTE_STALE' });
-    assert.equal(store.member(guildId, alice).xp_milli, 41000001);
+    assert.equal(store.member(guildId, alice).xp_milli, 41001000);
   });
 
   it('rejects a second quote after release and allows paid release of indefinite restrictions', async () => {
@@ -475,7 +475,7 @@ describe('Persistent casino restrictions', () => {
       store = new XpStore(join(directory, 'xp.sqlite'));
       for (const id of members.keys()) {
         store.activate(guildId, id, now, 1);
-        change(id, 40000001);
+        change(id, 40001000);
       }
       economy = makeEconomy();
       await grant();
@@ -551,7 +551,7 @@ describe('Persistent casino restrictions', () => {
       { code: 'GAME_TIMEOUT' },
     );
     assert.equal(economy.casino.get(alice).expires_at, null);
-    assert.equal(store.member(guildId, alice).xp_milli, 40000001);
+    assert.equal(store.member(guildId, alice).xp_milli, 40001000);
     await assert.rejects(
       economy.execute('game.play', alice, {
         game: 'slots',
@@ -629,7 +629,7 @@ describe('Persistent casino restrictions', () => {
       }),
       /test persistence failure/,
     );
-    assert.equal(store.member(guildId, alice).xp_milli, 40000001);
+    assert.equal(store.member(guildId, alice).xp_milli, 40001000);
     assert.equal(economy.casino.get(alice).state, 'active');
     store.database.exec('DROP TRIGGER reject_casino_release');
     now = economy.casino.get(alice).expires_at;
@@ -641,7 +641,7 @@ describe('Persistent casino restrictions', () => {
       { code: 'CASINO_QUOTE_STALE' },
     );
     await economy.casino.tick();
-    assert.equal(store.member(guildId, alice).xp_milli, 40000001);
+    assert.equal(store.member(guildId, alice).xp_milli, 40001000);
   });
 
   it('paginates guild-scoped holders with names and clears deleted roles', async () => {
@@ -699,7 +699,7 @@ describe('Persistent casino restrictions', () => {
     db.exec('DROP VIEW xp_casino_quotes');
     migrateXpDatabase(db);
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 16);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 17);
     assert.deepEqual(db.prepare('SELECT * FROM xp_members').all(), balances);
     assert.deepEqual(db.prepare('SELECT * FROM xp_ledger').all(), ledger);
     assert.equal(
@@ -796,8 +796,8 @@ describe('Persistent casino restrictions', () => {
     };
     updateRole(alice, true);
     const preview = await economyReply(economy, interaction);
-    assert.match(preview.content, /20,000.001 xp/);
-    assert.equal(store.member(guildId, alice).xp_milli, 40000001);
+    assert.match(preview.content, /20,001 xp/);
+    assert.equal(store.member(guildId, alice).xp_milli, 40001000);
     let flags;
     let final;
     interaction.deferReply = async (value) => {

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import sinon from 'sinon';
 import {
   advanceVoice,
+  roundXpMilli,
   dayKey,
   levelProgress,
   splitVoiceDays,
@@ -23,6 +24,40 @@ import {
 } from '../src/xp-bot.js';
 
 describe('XP rules', () => {
+  it('rounds monetary milli-XP to whole XP without floating-point boundary errors', () => {
+    for (const [value, expected] of [
+      [499, 0],
+      [500, 1000],
+      [501, 1000],
+      [1499, 1000],
+      [-499, 0],
+      [-500, -1000],
+      [-1500, -2000],
+      [9007199254739500, 9007199254740000],
+    ])
+      expect(roundXpMilli(value)).to.equal(expected);
+    expect(() => roundXpMilli(Number.MAX_SAFE_INTEGER)).to.throw(RangeError);
+    expect(() => roundXpMilli(0.5)).to.throw(RangeError);
+  });
+
+  it('rounds each completed voice interval consistently across batching and mixed weights', () => {
+    const session = {
+      updatedAt: 0,
+      elapsedMs: 0,
+      weightedMs: 0,
+      multiplier: 0.5,
+    };
+    const first = advanceVoice(session, 300000, 1);
+    const second = advanceVoice(first.session, 600000, 1);
+    expect(first.xpMilli).to.equal(1000);
+    expect(advanceVoice(session, 600000, 1).xpMilli).to.equal(
+      first.xpMilli + second.xpMilli,
+    );
+    expect(
+      advanceVoice({ ...session, multiplier: 0.499 }, 300000, 1).xpMilli,
+    ).to.equal(0);
+  });
+
   it('matches the screenshot cumulative table and integer level boundaries', () => {
     const thresholds = [
       [0, 0],

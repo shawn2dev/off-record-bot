@@ -32,6 +32,7 @@ import {
 } from './xp-attendance.js';
 import {
   advanceVoice,
+  roundXpMilli,
   dayKey,
   levelProgress,
   xpForLevel,
@@ -96,7 +97,14 @@ export class XpStore {
         PRIMARY KEY (guild_id, user_id)
       );
     `);
-      migrateXpDatabase(this.database);
+      migrateXpDatabase(this.database, (member, balance, timestamp) => {
+        if (
+          member.active &&
+          this.progress(member.guild_id, member.xp_milli).level !==
+            this.progress(member.guild_id, balance).level
+        )
+          this.enqueueNickname(member.guild_id, member.user_id, timestamp);
+      });
     } catch (error) {
       this.database.close();
       throw error;
@@ -250,12 +258,14 @@ export class XpStore {
         payoutMilli < 0
       )
         throw new XpError('INVALID_GAME_RECORDS');
+      const payoutXp = Number((BigInt(payoutMilli) + 500n) / 1000n);
+      const netXp = payoutXp - wageredXp;
       return {
         roundCount,
         wageredXp,
-        payoutXp: payoutMilli / 1000,
-        netXp: netMilli / 1000,
-        profitRate: wageredMilli === 0 ? 0 : (netMilli / wageredMilli) * 100,
+        payoutXp,
+        netXp,
+        profitRate: wageredXp === 0 ? 0 : (netXp / wageredXp) * 100,
       };
     };
     const empty = { roundCount: 0, wageredXp: 0, payoutMilli: 0 };
@@ -818,7 +828,8 @@ export class XpStore {
           expectedGeneration !== member.generation))
     )
       throw new XpError('STALE_MEMBER');
-    const delta = forfeited ? 0 : deltaMilli;
+    if (member.xp_milli % 1000 !== 0) throw new XpError('INVALID_BALANCE');
+    const delta = forfeited ? 0 : roundXpMilli(deltaMilli);
     const balance = member.xp_milli + delta;
     const reserved = this.reservedPvpMilli(
       guildId,
@@ -1673,7 +1684,7 @@ export class XpStore {
           `
           SELECT COALESCE(SUM(messages),0) AS messages,
             COALESCE(SUM(voice_ms),0) AS voiceMs,
-            COALESCE(SUM(xp_milli),0)/1000.0 AS earnedXp,
+            ROUND(COALESCE(SUM(xp_milli),0)/1000.0) AS earnedXp,
             COUNT(DISTINCT user_id) AS participants FROM (
               SELECT user_id,xp_milli,messages,voice_ms FROM xp_daily WHERE ${condition}
               UNION ALL
@@ -1691,7 +1702,7 @@ export class XpStore {
         `
       SELECT COALESCE(SUM(messages), 0) AS messages,
         COALESCE(SUM(voice_ms), 0) AS voiceMs,
-        COALESCE(SUM(xp_milli), 0) / 1000.0 AS earnedXp,
+        ROUND(COALESCE(SUM(xp_milli), 0) / 1000.0) AS earnedXp,
         COUNT(DISTINCT user_id) AS participants
       FROM xp_daily WHERE guild_id = ? AND day BETWEEN ? AND ?
       ${userId ? 'AND user_id = ?' : ''}

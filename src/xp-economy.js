@@ -16,6 +16,7 @@ import {
   validateWheelAnimationFrames,
   XP_GAMES,
   XP_PVP_GAMES,
+  roundedXpFeeMilli,
 } from './xp-games.js';
 import { XpRaffles } from './xp-raffles.js';
 import { assertSafeShopRole, isUnsafeShopRole } from './xp-role-policy.js';
@@ -1319,7 +1320,7 @@ export class XpEconomy {
       const amount = this.resolveAmount(sender, requestedAmount);
       const basisPoints = Math.round(settings.value.feePercent * 100);
       const feePercent = basisPoints / 100;
-      const feeXp = Number((BigInt(amount) * BigInt(basisPoints)) / 10000n);
+      const feeXp = roundedXpFeeMilli(amount * 1000, feePercent) / 1000;
       const receivedXp = amount - feeXp;
       this.change(
         actor.userId,
@@ -1602,10 +1603,10 @@ export class XpEconomy {
           FROM xp_members WHERE guild_id = ? AND active = 1
         )
         SELECT COUNT(*) AS members, COALESCE(SUM(xp_milli),0) AS balanceMilli,
-          COALESCE(AVG(xp_milli),0) / 1000 AS averageBalanceXp,
-          COALESCE(AVG(CASE
+          ROUND(COALESCE(AVG(xp_milli),0) / 1000) AS averageBalanceXp,
+          ROUND(COALESCE(AVG(CASE
             WHEN position IN ((member_count + 1) / 2, (member_count + 2) / 2)
-            THEN xp_milli END),0) / 1000 AS medianBalanceXp
+            THEN xp_milli END),0) / 1000) AS medianBalanceXp
         FROM balances
         `,
       )

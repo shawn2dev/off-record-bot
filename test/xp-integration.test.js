@@ -177,7 +177,7 @@ describe('Dashboard and bot shared-service integration', () => {
     );
     const summary = await call(XP_OWNER_ID, '/api/admin/summary');
     expect(summary.gameRecords).to.deep.equal(store.gameRecords(GUILD));
-    expect(summary.averageBalanceXp).to.be.closeTo(10600 / 3, 1e-9);
+    expect(summary.averageBalanceXp).to.equal(3533);
     expect(summary.medianBalanceXp).to.equal(0);
     expect(
       store.database.prepare('SELECT total_changes() AS n').get().n,

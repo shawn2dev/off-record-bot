@@ -200,8 +200,8 @@ Administrators may remove the role directly in Discord at any time.
 `/카지노금지 옵션:해제` previews the larger of 50% of the current balance and
 10,000 XP, capped at the current balance; confirmation is private, owner-bound,
 expires after ten minutes and
-must be renewed if the price changes. Fractional costs round up to one milli-XP.
-These confirmations display the exact charge rather than rounding it to whole XP.
+must be renewed if the price changes. The percentage cost rounds to the nearest
+whole XP, with half an XP rounding up. Confirmations display the exact integer charge.
 Balances below 10,000 XP pay their entire balance, including a zero-cost release
 for a zero balance. For example, 5,000 / 11,000 / 21,000 XP balances preview and
 pay 5,000 / 10,000 / 10,500 XP respectively. Cancel invalidates the quote.
@@ -235,14 +235,21 @@ Cumulative default level threshold: `max(0, floor(((10 * level)^2 - 5) / 3 + 1))
 The entire `10 * level` term is squared, and fractional thresholds are rounded
 down to match the reference table: levels 1-5 require cumulative XP of
 32, 132, 299, 532 and 832. Therefore, 520 XP is level 3 and 588 XP is level 4.
-Level numbering starts at 0. Fractional XP is stored in milli-XP. User-facing XP
-amounts use `Math.round` to display whole XP, including level targets, PVP results
-and records. Spendable balance snapshots remain whole XP under their existing
-rules. Rounding is presentation-only: calculations, API data and stored balances
-retain their precision. Level completion and progress use exact milli-XP, so a
-remaining amount below 0.5 XP can display 0 XP without marking the goal complete.
-Percentages and multipliers retain their existing precision. All distinct messages count in statistics, including messages
-inside the award cooldown. Bots and webhooks are ignored.
+Level numbering starts at 0. XP rewards, payments and fees round to whole XP;
+signed ledger deltas round halfway away from zero. Fees round first, and
+recipients receive the integer remainder.
+Storage retains milli-XP units for compatibility, but current balances and new
+payments are multiples of 1,000 milli-XP. Schema 17 rounds existing balances once
+using `rounding` ledger adjustments, including inactive members. Historical ledger
+entries and monthly summaries retain their original precision; reconciliation
+includes the adjustment rather than rewriting financial history. Level changes
+caused by rounding use the existing nickname/role synchronization queue.
+Voice rewards round once per completed reward interval, consistently whether
+intervals are processed individually or in a batch. XP statistics round their
+final totals, averages and medians to whole XP.
+Percentages and multipliers retain their existing precision. All distinct
+messages count in statistics, including messages inside the award cooldown.
+Bots and webhooks are ignored.
 
 Human-readable numbers use three-digit comma grouping throughout bot messages
 and the dashboard, including XP, levels, ranks, attendance, activity counts,
@@ -426,8 +433,8 @@ The amount option on `/슬롯`, `/돌림판`, `/홀짝`, `/주사위`, `/경험�
 and `/경험치추첨` accepts positive whole numbers or `올인`, `all in` and `all`.
 English aliases are case-insensitive; surrounding whitespace is ignored.
 All-in resolves the available whole-XP wallet balance when the transaction
-starts. Fractional milli-XP and funds reserved for an unrevealed PVE game are
-not spent. PVP escrow and funded raffle reservations are already debited and
+starts. Funds reserved for an unrevealed PVE game are not spent.
+PVP escrow and funded raffle reservations are already debited and
 are not subtracted a second time.
 
 - Games use `min(available whole XP, configured maxBetXp)`. A 10,000 XP
@@ -649,11 +656,9 @@ not at RNG time, so animation and upload latency do not consume decision time.
 Default winner fees are 15% for odd/even and 5% for dice, applied to the additional
 winnings, not the winner's own stake. With stake `B`, the winner receives
 `2B - fee(B)` and the loser receives zero. For example, 100 XP odd/even yields
-net +85/-100 XP; 1,000 XP dice yields +950/-1,000 XP. Fees round upward only to
-one milli-XP; balances, fees and payouts retain three decimal places.
-Normal balance cards keep showing spendable whole XP; residual milli-XP remains
-in the wallet, while PVP results and net records round their display to whole XP.
-Draw fees round upward per participant to preserve equal milli-XP refunds.
+net +85/-100 XP; 1,000 XP dice yields +950/-1,000 XP. Fees round to the nearest
+whole XP before calculating payouts. Balances, fees and payouts are integers.
+Draw fees round independently per participant, preserving equal integer refunds.
 Completed duels show each participant's remaining spendable whole XP immediately
 below the net-XP field. Both balances are captured after settlement and preserved
 in the receipt, both historical round snapshots and the audit; later wallet changes
@@ -737,7 +742,8 @@ explicitly rather than estimating a median or fabricating zero.
 Aggregates read all committed `xp_game_rounds` directly, including legacy modes,
 old settings, previous membership generations and departed users in guild totals.
 Resetting XP or changing settings does not reset these records. Historical
-fractional payouts remain exact in the underlying milli-XP aggregation. Replayed
+fractional payouts remain exact in the underlying milli-XP aggregation; reported
+XP totals round after aggregation, and net XP/rates derive from those totals. Replayed
 idempotent wagers count once; rejected wagers, attendance, gifts, raffles and
 offline dummy simulations are not game rounds. No migration or data rewrite
 is needed. Deploy the backend and re-register guild commands before using the new

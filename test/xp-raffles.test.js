@@ -416,8 +416,11 @@ describe('Durable bot-only timed raffles', () => {
     await enter(row);
     await finish(row);
     expect(store.profile(GUILD, BOB).xp).to.equal(4250);
-    await settings({ feeEnabled: true, feePercent: 12.34 });
-    expect((await start({ amount: 101 })).fee_xp).to.equal(12);
+    await settings({ feeEnabled: true, feePercent: 12.5 });
+    expect(await start({ amount: 100 })).to.include({
+      fee_xp: 13,
+      payout_xp: 87,
+    });
   });
 
   it('never restores pre-reset reserved experience and does not activate a departed organizer', async () => {

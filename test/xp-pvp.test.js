@@ -32,6 +32,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout as wait } from 'node:timers/promises';
 
 const guildId = '111111111111111111';
+const maximumMilli = Math.floor(Number.MAX_SAFE_INTEGER / 1000) * 1000;
 const channelId = '444444444444444444';
 const alice = '222222222222222222';
 const bob = '333333333333333333';
@@ -423,23 +424,20 @@ describe('Actual two-player games, escrow and durable settlement', () => {
   it('reserves refund capacity and rejects impossible winnings before drawing', async () => {
     const match = await create();
     assert.throws(() =>
-      adjust(
-        alice,
-        Number.MAX_SAFE_INTEGER - store.member(guildId, alice).xp_milli,
-      ),
+      adjust(alice, maximumMilli - store.member(guildId, alice).xp_milli),
     );
     await action('cancel', match, alice);
-    adjust(
-      alice,
-      Number.MAX_SAFE_INTEGER - store.member(guildId, alice).xp_milli,
-    );
+    adjust(alice, maximumMilli - store.member(guildId, alice).xp_milli);
     await assert.rejects(create(), { message: 'INVALID_BALANCE' });
     assert.equal(store.reservedPvpMilli(guildId, alice, 0), 0);
   });
 
-  it('keeps exact milli-XP fees for small wagers and validates PVP settings', async () => {
-    assert.equal(pvpFeeMilli(1000, 5), 50);
-    assert.equal(pvpFeeMilli(1, 0.01), 1);
+  it('rounds XP fees before payouts for small wagers and validates PVP settings', async () => {
+    assert.equal(pvpFeeMilli(1000, 5), 0);
+    assert.equal(pvpFeeMilli(1, 0.01), 0);
+    assert.equal(pvpFeeMilli(100000, 2.5), 3000);
+    assert.equal(pvpFeeMilli(1000, 49.99), 0);
+    assert.equal(pvpFeeMilli(1000, 50), 1000);
     assert.equal(pvpFeeMilli(1000, 100), 1000);
     assert.throws(() => pvpFeeMilli(1000, 5.001));
     for (const game of ['oddEven', 'dice']) {
@@ -451,8 +449,8 @@ describe('Actual two-player games, escrow and durable settlement', () => {
     const match = await create('oddEven', 1);
     const waiting = await action('select', match, alice, 'odd');
     const finished = await action('join', waiting, bob, 'odd');
-    assert.equal(finished.result.feeXp, 0.15);
-    assert.equal(finished.result.payouts[1].netXp, 0.85);
+    assert.equal(finished.result.feeXp, 0);
+    assert.equal(finished.result.payouts[1].netXp, 1);
   });
 
   it('removes old number guesses and routes Discord creation to a private parity selection', async () => {
@@ -541,7 +539,7 @@ describe('Actual two-player games, escrow and durable settlement', () => {
 
   it('preserves safe-integer wealth with legacy overlapping escrows and prevents further games', async () => {
     for (const id of [alice, bob, charlie]) {
-      adjust(id, Number.MAX_SAFE_INTEGER - store.member(guildId, id).xp_milli);
+      adjust(id, maximumMilli - store.member(guildId, id).xp_milli);
     }
     const games = store.settings(guildId, 'games').value;
     changeSettings('games', { dice: { ...games.dice, feePercent: 100 } });
@@ -597,12 +595,9 @@ describe('Actual two-player games, escrow and durable settlement', () => {
       }
       assert.equal(match.amountXp, 4503599627370);
     }
-    assert.equal(store.member(guildId, alice).xp_milli, 991);
+    assert.equal(store.member(guildId, alice).xp_milli, 0);
     await assert.rejects(create('dice', 1), { message: 'GAME_IN_PROGRESS' });
-    assert.equal(
-      store.reservedPvpMilli(guildId, alice, 0),
-      Number.MAX_SAFE_INTEGER - 991,
-    );
+    assert.equal(store.reservedPvpMilli(guildId, alice, 0), maximumMilli);
   });
 
   it('enforces creator and challenger access restrictions and fully refunds a disabled game', async () => {
@@ -672,17 +667,17 @@ describe('Actual two-player games, escrow and durable settlement', () => {
     assert.equal(store.gameRecords(guildId).total.roundCount, 2);
   });
 
-  it('rounds displayed draw XP while retaining exact milli-XP losses and wallet values', async () => {
+  it('keeps small draw refunds, wallet values and game records in whole XP', async () => {
     adjust(alice, -9999000);
     dice = [0, 0];
     const match = await action('join', await create('dice', 1), bob);
     await action('decide', match, alice, 'draw');
     const record = store.gameRecords(guildId, alice).total;
-    assert.equal(record.netXp, -0.05);
+    assert.equal(record.netXp, 0);
     assert.match(XP_KO.gameRecordValue(record), /순이익:\*\* 0 xp/);
-    assert.equal(store.member(guildId, alice).xp_milli, 950);
+    assert.equal(store.member(guildId, alice).xp_milli, 1000);
     assert.equal(XP_KO.pvpXpValue(950 / 1000), '1 xp');
-    assert.equal(balance(alice), 0);
+    assert.equal(balance(alice), 1);
   });
 
   it('upgrades schema9 settings without rewriting existing financial tables or committed solo receipts', async () => {
@@ -729,7 +724,7 @@ describe('Actual two-player games, escrow and durable settlement', () => {
     const version = store.settings(guildId, 'games').version;
     db.exec('DROP TABLE xp_pvp_matches; PRAGMA user_version=9;');
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 16);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 17);
     assert.deepEqual(
       tables.map(({ name }) => db.prepare(`SELECT * FROM "${name}"`).all()),
       before,
@@ -1499,17 +1494,16 @@ describe('Actual two-player games, escrow and durable settlement', () => {
     assert.throws(() => XP_KO.pvpBalance(alice, -1), TypeError);
   });
 
-  it('keeps residual milli-XP while showing only spendable remaining XP on a small draw', async () => {
+  it('shows exact integer remaining XP on a small draw', async () => {
     adjust(alice, -9999000);
     dice = [0, 0];
     const draw = await action('join', await create('dice', 1), bob);
     const finished = await action('decide', draw, alice, 'draw');
-    assert.equal(finished.result.payouts[0].balanceXp, 0);
-    assert.equal(store.member(guildId, alice).xp_milli, 950);
+    assert.equal(finished.result.payouts[0].balanceXp, 1);
+    assert.equal(store.member(guildId, alice).xp_milli, 1000);
     const texts = diceTexts(pvpMessage(finished));
     assert.doesNotMatch(texts[2], /-0(?:\.05)? xp/);
-    assert.match(texts[2], /<@\d+> 0 xp/);
-    assert.match(texts[2], /: 0 xp/);
+    assert.match(texts[2], /<@\d+>: 1 xp/);
   });
 
   it('migrates schema10 matches without changing preexisting values or any other tables', async () => {
@@ -1528,7 +1522,7 @@ describe('Actual two-player games, escrow and durable settlement', () => {
       db.prepare(`SELECT * FROM "${name}"`).all(),
     );
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 16);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 17);
     const migrated = db.prepare('SELECT * FROM xp_pvp_matches').all();
     assert.deepEqual(
       migrated.map((person) => {

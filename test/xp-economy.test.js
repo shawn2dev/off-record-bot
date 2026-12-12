@@ -42,6 +42,7 @@ import { gameReply, slotOddsReply } from '../src/xp-game-ui.js';
 import { slotOddsImage } from '../src/xp-slot-image.js';
 
 const guildId = '111111111111111111';
+const maximumMilli = Math.floor(Number.MAX_SAFE_INTEGER / 1000) * 1000;
 const alice = '222222222222222222';
 const bob = '333333333333333333';
 const roleId = '444444444444444444';
@@ -821,7 +822,23 @@ describe('XP economy transactions and durable recovery', () => {
     );
   });
 
-  it('uses whole-XP floor fees, permits splitting, and keeps activity separate', async () => {
+  it('rounds the configured fee before determining the recipient payment', async () => {
+    await credit(alice);
+    await economy.execute('settings.update', owner, {
+      section: 'gift',
+      patch: { feePercent: 2.5 },
+      version: store.settings(guildId, 'gift').version,
+    });
+    const input = { userId: bob, amount: 100, key: 'rounded-fee' };
+    const result = await economy.execute('gift.send', alice, input);
+    expect(result).to.include({ feeXp: 3, receivedXp: 97 });
+    expect(store.member(guildId, bob).xp_milli).to.equal(97000);
+    expect(await economy.execute('gift.send', alice, input)).to.deep.equal(
+      result,
+    );
+  });
+
+  it('rounds whole-XP fees per transaction and keeps activity separate', async () => {
     await credit(alice);
     const result = await economy.execute('gift.send', alice, {
       userId: bob,
@@ -843,7 +860,7 @@ describe('XP economy transactions and durable recovery', () => {
             key: `small-${index}`,
           })
         ).feeXp,
-      ).to.equal(0);
+      ).to.equal(1);
     }
     expect(store.stats(guildId, null, 1, now)).to.include({
       earnedXp: 0,
@@ -851,7 +868,7 @@ describe('XP economy transactions and durable recovery', () => {
       voiceMs: 0,
     });
     expect(store.profile(guildId, alice).xp).to.equal(9884);
-    expect(store.profile(guildId, bob).xp).to.equal(101);
+    expect(store.profile(guildId, bob).xp).to.equal(98);
   });
 
   it('persistently fingerprints gift and adjustment requests and rejects mismatched retries', async () => {
@@ -1236,7 +1253,7 @@ describe('XP economy transactions and durable recovery', () => {
 
     it('rolls back earlier members if a later member would exceed the safe experience range', async () => {
       store.transaction(() => {
-        store.applyXp(guildId, bob, Number.MAX_SAFE_INTEGER, {
+        store.applyXp(guildId, bob, maximumMilli, {
           key: 'maximum',
           kind: 'adjust',
           timestamp: now,
@@ -1245,9 +1262,7 @@ describe('XP economy transactions and durable recovery', () => {
       const prepared = await preview();
       await rejects(execute(prepared), 'INVALID_BALANCE');
       expect(store.profile(guildId, alice).xp).to.equal(0);
-      expect(store.member(guildId, bob).xp_milli).to.equal(
-        Number.MAX_SAFE_INTEGER,
-      );
+      expect(store.member(guildId, bob).xp_milli).to.equal(maximumMilli);
       expect(
         store.database.prepare('SELECT COUNT(*) AS n FROM xp_requests').get().n,
       ).to.equal(0);
@@ -1308,7 +1323,7 @@ describe('XP economy transactions and durable recovery', () => {
         key,
       });
 
-    it('sets the exact target including zero, unchanged values and the maximum, removing previous fractional experience', async () => {
+    it('sets exact integer targets including zero, unchanged values and the maximum', async () => {
       await credit(alice, 100);
       store.transaction(() =>
         store.applyXp(guildId, alice, 237, {
@@ -1317,7 +1332,7 @@ describe('XP economy transactions and durable recovery', () => {
           timestamp: now,
         }),
       );
-      let beforeMilli = 100237;
+      let beforeMilli = 100000;
       for (const amount of [750, 125, 125, 0, 1000000000]) {
         const key = randomUUID();
         const result = await assign(amount, key);
@@ -1371,7 +1386,7 @@ describe('XP economy transactions and durable recovery', () => {
         store.database
           .prepare('SELECT delta_milli FROM xp_ledger WHERE operation_key = ?')
           .get(`adjust:${owner}:latest-balance`).delta_milli,
-      ).to.equal(-700001);
+      ).to.equal(-700000);
     });
 
     it('does not reapply a retried assignment over later activity and rejects changed request bodies', async () => {
@@ -2353,7 +2368,7 @@ describe('XP economy transactions and durable recovery', () => {
   it('protects payout headroom against concurrent incoming gifts without changing the displayed wallet during animation', async () => {
     await credit(bob, 1000);
     store.transaction(() =>
-      store.applyXp(guildId, alice, Number.MAX_SAFE_INTEGER - 6000, {
+      store.applyXp(guildId, alice, maximumMilli - 6000, {
         key: 'near-maximum',
         kind: 'adjust',
         timestamp: now,
@@ -2369,7 +2384,7 @@ describe('XP economy transactions and durable recovery', () => {
       },
       async (_preview, _signal, reveal) => {
         expect(store.member(guildId, alice).xp_milli).to.equal(
-          Number.MAX_SAFE_INTEGER - 6000,
+          maximumMilli - 6000,
         );
         await rejects(
           economy.execute('gift.send', bob, {
@@ -2383,9 +2398,7 @@ describe('XP economy transactions and durable recovery', () => {
         reveal();
       },
     );
-    expect(store.member(guildId, alice).xp_milli).to.equal(
-      Number.MAX_SAFE_INTEGER,
-    );
+    expect(store.member(guildId, alice).xp_milli).to.equal(maximumMilli);
     expect(store.gameReservations.size).to.equal(0);
   });
 

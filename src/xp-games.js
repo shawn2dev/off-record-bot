@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { XpError } from './xp-errors.js';
 import { XP_KO } from './xp-locale-ko.js';
+import { roundXpMilli } from './xp.js';
 
 export const XP_GAMES = Object.freeze(['slots', 'wheel', 'oddEven', 'dice']);
 export const CASINO_BAN_ROLE_ID = '1580968574577803284';
@@ -182,7 +183,7 @@ export function defaultGameSettings(game) {
   };
 }
 
-export function pvpFeeMilli(amountMilli, percent) {
+export function roundedXpFeeMilli(amountMilli, percent) {
   if (
     !Number.isSafeInteger(amountMilli) ||
     amountMilli < 0 ||
@@ -192,10 +193,16 @@ export function pvpFeeMilli(amountMilli, percent) {
     Math.abs(percent * 100 - Math.round(percent * 100)) > 1e-8
   )
     throw new XpError('INVALID_SETTINGS');
-  return Number(
-    (BigInt(amountMilli) * BigInt(Math.round(percent * 100)) + 9999n) / 10000n,
-  );
+  const fee =
+    ((BigInt(amountMilli) * BigInt(Math.round(percent * 100)) + 5000000n) /
+      10000000n) *
+    1000n;
+  if (fee > BigInt(Number.MAX_SAFE_INTEGER))
+    throw new XpError('INVALID_SETTINGS');
+  return Number(fee);
 }
+
+export const pvpFeeMilli = roundedXpFeeMilli;
 
 export function drawPvpDice(rng = randomInt) {
   return [randomIndex(6, rng) + 1, randomIndex(6, rng) + 1];
@@ -229,7 +236,7 @@ export function roundedGamePayout(amount, multiplierMilli) {
   const milli = amount * multiplierMilli;
   if (!Number.isSafeInteger(milli) || milli < 0)
     throw new XpError('INVALID_BET');
-  return Math.floor((milli + 500) / 1000) * 1000;
+  return roundXpMilli(milli);
 }
 
 export function gameRtp(game, config, choice) {

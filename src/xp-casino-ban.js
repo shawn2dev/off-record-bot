@@ -4,11 +4,12 @@ import { CASINO_BAN_ROLE_ID } from './xp-games.js';
 import { cancelMemberPvp } from './xp-pvp.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { XP_OWNER_ID } from './xp-settings.js';
+import { roundXpMilli } from './xp.js';
 
 const DAY_MS = 86400000;
 const token = () => randomBytes(16).toString('hex');
 const cost = (xpMilli) =>
-  Math.min(xpMilli, Math.max(10000000, Math.ceil(xpMilli / 2)));
+  Math.min(xpMilli, Math.max(10000000, roundXpMilli(Math.floor(xpMilli / 2))));
 const fail = (code) => {
   throw new XpError(code);
 };

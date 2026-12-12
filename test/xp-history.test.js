@@ -139,7 +139,7 @@ describe('Compacted history and bounded retention', () => {
       {
         messages: 30,
         voiceMs: 240003,
-        earnedXp: 6.912,
+        earnedXp: 7,
         participants: 1,
       },
     );

@@ -109,8 +109,15 @@ describe('Configurable activity XP and quadratic level rules', () => {
     });
   });
 
-  it('applies integer reductions precisely over multiple intervals without changing normal or ineligible voice rewards', () => {
-    for (const reduction of [0, 25, 33, 50, 67, 100]) {
+  it('rounds each reduced interval without changing normal or ineligible voice rewards', () => {
+    for (const [reduction, expectedXp] of [
+      [0, 60],
+      [25, 45],
+      [33, 39],
+      [50, 30],
+      [67, 21],
+      [100, 0],
+    ]) {
       const guild = `reduction-${reduction}`;
       store.updateSettings(
         guild,
@@ -126,9 +133,7 @@ describe('Configurable activity XP and quadratic level rules', () => {
       store.voice(guild, 'normal', 'voice', 1, 0);
       store.voice(guild, 'ineligible', 'voice', 0, 0);
       store.checkpoint(900000);
-      expect(store.member(guild, 'muted').xp_milli).to.equal(
-        (60000 * (100 - reduction)) / 100,
-      );
+      expect(store.member(guild, 'muted').xp_milli).to.equal(expectedXp * 1000);
       expect(store.member(guild, 'normal').xp_milli).to.equal(60000);
       expect(store.member(guild, 'ineligible').xp_milli).to.equal(0);
       expect(store.session(guild, 'muted').multiplier).to.equal(0.5);

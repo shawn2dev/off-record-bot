@@ -1181,14 +1181,14 @@ describe('Authenticated HTTP API', () => {
     expect(data.items).to.have.length(1);
     expect(data.items[0]).to.include({
       deltaMilli: 1000,
-      balanceAfter: 13500,
-      balanceAfterMilli: 13500,
+      balanceAfter: 14000,
+      balanceAfterMilli: 14000,
     });
     expect(data.summaries).to.have.length(1);
     expect(data.summaries[0]).to.include({
       kind: 'adjust',
       count: 1,
-      deltaXp: 12.5,
+      deltaXp: 13,
     });
   });
 

@@ -134,11 +134,11 @@ describe('All-in experience amounts', () => {
     it(`sends the whole available integer balance with included fees for ${amount}`, async () => {
       credit(101999);
       const result = await gift(amount);
-      assert.equal(result.amountXp, 101);
+      assert.equal(result.amountXp, 102);
       assert.equal(result.feeXp, 15);
-      assert.equal(result.receivedXp, 86);
-      assert.equal(balance(), 999);
-      assert.equal(balance(bob), 86000);
+      assert.equal(result.receivedXp, 87);
+      assert.equal(balance(), 0);
+      assert.equal(balance(bob), 87000);
     });
 
   for (const amount of aliases)
@@ -146,16 +146,16 @@ describe('All-in experience amounts', () => {
       it(`reserves at most the raffle limit for ${amount} and ${xp} XP`, async () => {
         credit(xp * 1000 + 999);
         const row = await raffle(amount);
-        const used = Math.min(xp, 10000);
+        const used = Math.min(xp + 1, 10000);
         assert.equal(row.amount_xp, used);
-        assert.equal(row.fee_xp, used * 0.15);
-        assert.equal(row.payout_xp, used * 0.85);
-        assert.equal(balance(), (xp - used) * 1000 + 999);
+        assert.equal(row.fee_xp, Math.round(used * 0.15));
+        assert.equal(row.payout_xp, used - row.fee_xp);
+        assert.equal(balance(), (xp + 1 - used) * 1000);
         const cancelled = await economy.execute('raffle.finish', alice, {
           id: row.id,
         });
         assert.equal(cancelled.state, 'cancelled');
-        assert.equal(balance(), xp * 1000 + 999);
+        assert.equal(balance(), (xp + 1) * 1000);
       });
 
   it('accepts case-insensitive aliases, surrounding whitespace and ordinary numeric strings', () => {
@@ -211,8 +211,8 @@ describe('All-in experience amounts', () => {
     await assert.rejects(raffle('10001'), { code: 'INVALID_RAFFLE' });
   });
 
-  it('keeps minimum stakes and payout guards and never rounds a fractional wallet upward', async () => {
-    credit(999);
+  it('keeps minimum stakes and payout guards after rounding fractional credits', async () => {
+    credit(499);
     for (const run of [
       () => play('slots', 'all'),
       () => play('dice', 'all'),
@@ -229,11 +229,11 @@ describe('All-in experience amounts', () => {
     assert.deepEqual(ledger(), before);
   });
 
-  it('leaves fractional XP in a game wallet', async () => {
+  it('rounds a fractional credit before using the whole game wallet', async () => {
     credit(100999);
     const result = await play('slots', 'all');
-    assert.equal(result.amountXp, 100);
-    assert.equal(balance(), result.payoutMilli + 999);
+    assert.equal(result.amountXp, 101);
+    assert.equal(balance(), result.payoutMilli);
   });
 
   it('caps an all-in gift at the existing transaction ceiling', async () => {
@@ -253,7 +253,7 @@ describe('All-in experience amounts', () => {
     const before = ledger();
     assert.deepEqual(await gift('올인', requestKey), result);
     assert.deepEqual(ledger(), before);
-    assert.equal(balance(), 2000999);
+    assert.equal(balance(), 2000000);
     await assert.rejects(gift('all', requestKey), {
       code: 'TRANSACTION_CONFLICT',
     });
@@ -338,10 +338,10 @@ describe('All-in experience amounts', () => {
   it('uses the owner wallet as the all-in basis for an unfunded raffle without changing its permission or charging it', async () => {
     credit(5000999, XP_OWNER_ID);
     const row = await raffle('all', { deductXp: false }, XP_OWNER_ID);
-    assert.equal(row.amount_xp, 5000);
-    assert.equal(row.payout_xp, 5000);
+    assert.equal(row.amount_xp, 5001);
+    assert.equal(row.payout_xp, 5001);
     assert.equal(row.fee_xp, 0);
-    assert.equal(balance(XP_OWNER_ID), 5000999);
+    assert.equal(balance(XP_OWNER_ID), 5001000);
     await assert.rejects(raffle('all', { deductXp: false }), {
       code: 'FORBIDDEN',
     });

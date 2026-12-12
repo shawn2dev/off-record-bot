@@ -249,8 +249,8 @@ describe('Lifetime game records', () => {
         game: 'dice',
         roundCount: 1,
         wageredXp: 1,
-        netXp: 1.82,
-        profitRate: 182,
+        netXp: 2,
+        profitRate: 200,
       },
     ];
     for (const record of expected) {
@@ -265,7 +265,7 @@ describe('Lifetime game records', () => {
     expect(store.gameRecords(guildId).total.roundCount).to.equal(8);
     expect(
       store.gameRecords(guildId, userId, { days: 7, timestamp }).total,
-    ).to.include({ roundCount: 5, wageredXp: 2201, netXp: 89.82 });
+    ).to.include({ roundCount: 5, wageredXp: 2201, netXp: 90 });
     expect(
       store.database.prepare('SELECT total_changes() AS n').get().n,
     ).to.equal(before);
@@ -439,16 +439,16 @@ describe('Lifetime game records', () => {
     await expectRejected(economy.execute('admin.summary', userId), 'FORBIDDEN');
   });
 
-  it('reports active-member XP mean and the actual middle balance(s) for empty, odd, even and fractional distributions', async () => {
+  it('reports rounded active-member XP mean and median for empty, odd, even and legacy fractional distributions', async () => {
     const ids = [...members.keys()];
     for (const [balances, average, median] of [
       [[], 0, 0],
       [[0], 0, 0],
-      [[1001], 1.001, 1.001],
-      [[10000, 0, 1000], 11 / 3, 1],
-      [[100000, 2000, 1000, 3000], 26.5, 2.5],
-      [[0, 0, 0, 1000], 0.25, 0],
-      [[1, 2], 0.0015, 0.0015],
+      [[1001], 1, 1],
+      [[10000, 0, 1000], 4, 1],
+      [[100000, 2000, 1000, 3000], 27, 3],
+      [[0, 0, 0, 1000], 0, 0],
+      [[1, 2], 0, 0],
     ]) {
       store.database
         .prepare('UPDATE xp_members SET active = 0 WHERE guild_id = ?')
@@ -480,16 +480,23 @@ describe('Lifetime game records', () => {
     }
   });
 
-  it('aggregates all historical games, counts gross payouts once and retains fractional historical payouts accurately', async () => {
+  it('rounds aggregate payouts once without rewriting fractional historical games', async () => {
     history();
     const records = await economy.execute('game.records', userId);
     expect(records.total).to.include({
       roundCount: 5,
       wageredXp: 2201,
-      payoutXp: 2290.82,
-      netXp: 89.82,
+      payoutXp: 2291,
+      netXp: 90,
     });
-    expect(records.total.profitRate).to.be.closeTo((89.82 / 2201) * 100, 1e-12);
+    expect(records.total.profitRate).to.be.closeTo((90 / 2201) * 100, 1e-12);
+    expect(
+      store.database
+        .prepare(
+          'SELECT SUM(payout_milli) AS total FROM xp_game_rounds WHERE guild_id=? AND user_id=?',
+        )
+        .get(guildId, userId).total,
+    ).to.equal(2290820);
     expect(records.games[0]).to.deep.equal({
       game: 'slots',
       roundCount: 2,
@@ -514,9 +521,9 @@ describe('Lifetime game records', () => {
     expect(records.games[3]).to.include({
       game: 'dice',
       wageredXp: 1,
-      payoutXp: 2.82,
-      netXp: 1.82,
-      profitRate: 182,
+      payoutXp: 3,
+      netXp: 2,
+      profitRate: 200,
     });
     expect(records.games.reduce((sum, row) => sum + row.wageredXp, 0)).to.equal(
       records.total.wageredXp,
@@ -532,9 +539,9 @@ describe('Lifetime game records', () => {
     expect(before.total).to.include({
       roundCount: 120,
       wageredXp: 120,
-      payoutXp: 338.4,
-      netXp: 218.4,
-      profitRate: 182,
+      payoutXp: 338,
+      netXp: 218,
+      profitRate: (218 / 120) * 100,
     });
     const games = store.settings(guildId, 'games');
     games.value.dice.enabled = false;
@@ -568,11 +575,11 @@ describe('Lifetime game records', () => {
     expect(summary.gameRecords.total).to.include({
       roundCount: 7,
       wageredXp: 3301,
-      payoutXp: 7290.82,
-      netXp: 3989.82,
+      payoutXp: 7291,
+      netXp: 3990,
     });
     expect(summary.gameRecords.total.profitRate).to.be.closeTo(
-      (3989.82 / 3301) * 100,
+      (3990 / 3301) * 100,
       1e-12,
     );
     expect(summary.gameRecords.games[1]).to.include({
@@ -778,7 +785,7 @@ describe('Lifetime game records', () => {
       '사용한 총 자금:** 2,201 xp',
     );
     expect(reply.embeds[0].fields[0].value).to.include('순이익:** +90 xp');
-    expect(reply.embeds[0].fields[0].value).to.include('이익률:** +4.08%');
+    expect(reply.embeds[0].fields[0].value).to.include('이익률:** +4.09%');
     expect(reply.embeds[0].fields[0].value).to.include('총 플레이 횟수:** 5회');
     const empty = await economyReply(economy, {
       commandName: '게임전적',

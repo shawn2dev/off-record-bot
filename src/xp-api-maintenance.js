@@ -88,6 +88,7 @@ export function verifyXpLedger(database) {
     transactionsChecked += Number(checkpoint?.transaction_count ?? 0n);
     const summary = summaries.get(member.guild_id, member.user_id);
     let validHistory =
+      member.xp_milli % 1000n === 0n &&
       summary.balance === balance &&
       summary.count === (checkpoint?.transaction_count ?? 0n);
     for (const row of history.iterate(member.guild_id, member.user_id)) {
