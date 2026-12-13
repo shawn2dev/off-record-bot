@@ -1286,13 +1286,18 @@ level's XP threshold and ends at the target threshold. Already reached goals
 Incomplete goals never show a full gauge or round up to 100%. Invalid goals and
 thresholds outside the safe milli-XP balance range return a localized error;
 the query itself does not change balances, attendance, receipts or history.
-Cards never set attachment descriptions/ALT. Rendering runs serially on one
-isolated child process, with at most four outstanding jobs; excess requests
+Cards never set attachment descriptions/ALT. Rendering runs synchronously and
+serially inside one isolated child process, leaving the bot event loop responsive.
+It retains all bundled fonts and the same lossless PNG resolution.
+With at most four outstanding jobs, excess requests
 receive a localized busy response. The process is recycled after 8 MiB of cumulative rendered pixels
 and after 60 seconds idle, bounding native allocations outside the JS heap.
 Current role metadata is read from the Gateway cache without REST; membership
 uses the existing five-second cache with Gateway invalidation. The avatar uses
-the member's guild avatar, falling back to their user/default avatar. Immutable icon and avatar
+the member's guild avatar, falling back to their user/default avatar. The photo
+is displayed at 150×150 pixels, with identity text and later sections repositioned
+to prevent overlap; the card retains its 900-pixel width and full-size resolution.
+Immutable icon and avatar
 downloads are shared, limited to four in flight and 128 KiB each. Custom avatars
 and icons are limited to 128×128 pixels; Discord's six fixed default avatars
 allow their native 256×256 size.

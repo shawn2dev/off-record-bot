@@ -505,7 +505,7 @@ describe('Unified recording profile', () => {
     expect(service.pendingIcons.size).to.equal(0);
   });
 
-  it('renders real-size default avatar pixels while rejecting oversized custom avatars and icons', async function () {
+  it('renders the enlarged avatar without identity or role overlap while retaining download limits', async function () {
     this.timeout(15000);
     const photo = new PNG({ width: 256, height: 256 });
     const color = [99, 66, 222, 255];
@@ -516,8 +516,33 @@ describe('Unified recording profile', () => {
       new Response(bytes, { headers: { 'content-type': 'image/png' } });
     const reply = await service.reply(interaction(), now);
     const card = PNG.sync.read(reply.files[0].attachment);
-    const offset = (258 * card.width + 98) * 4;
-    expect([...card.data.subarray(offset, offset + 4)]).to.deep.equal(color);
+    for (const [x, y] of [
+      [135, 295],
+      [200, 295],
+      [135, 360],
+    ]) {
+      const offset = (y * card.width + x) * 4;
+      expect([...card.data.subarray(offset, offset + 4)]).to.deep.equal(color);
+    }
+    const svg = profileSvg(snapshot(), null, bytes);
+    const avatarBounds =
+      /<image x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)" clip-path="url\(#avatar\)"/.exec(
+        svg,
+      );
+    const nickname = /<text x="(\d+)" y="\d+"[^>]*>서버 닉네임<\/text>/.exec(
+      svg,
+    );
+    const featured = /<rect x="58" y="(\d+)"[^>]*fill="url\(#featured\)"/.exec(
+      svg,
+    );
+    expect(Number(avatarBounds[3])).to.equal(150);
+    expect(Number(avatarBounds[4])).to.equal(150);
+    expect(Number(avatarBounds[1]) + Number(avatarBounds[3])).to.be.lessThan(
+      Number(nickname[1]),
+    );
+    expect(Number(avatarBounds[2]) + Number(avatarBounds[4])).to.be.lessThan(
+      Number(featured[1]),
+    );
     for (const load of [
       () =>
         service.avatar(

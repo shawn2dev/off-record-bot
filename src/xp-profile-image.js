@@ -221,8 +221,8 @@ export function profileSvg(data, icon = null, avatar = null) {
       : palette.style === 'crimson'
         ? 2
         : 6;
-  const names = wrap(data.displayName, 17);
-  const identityHeight = Math.max(96, 47 + names.length * 34);
+  const names = wrap(data.displayName, 14);
+  const identityHeight = Math.max(170, 84 + names.length * 34);
   const role = data.representative;
   const hasIcon = Boolean(icon || role?.unicodeEmoji);
   const roleLines = wrap(role?.name ?? copy.noHiddenRole, hasIcon ? 27 : 30);
@@ -250,26 +250,26 @@ export function profileSvg(data, icon = null, avatar = null) {
   `;
   let y = 210;
   const avatarY = y + 8;
-  svg += `<defs><clipPath id="avatar"><rect x="60" y="${avatarY + 2}" width="76" height="76" rx="${data.admin || palette.style === 'arcane' ? 38 : 12}"/></clipPath></defs>`;
+  svg += `<defs><clipPath id="avatar"><rect x="60" y="${avatarY + 2}" width="150" height="150" rx="${data.admin || palette.style === 'arcane' ? 75 : 24}"/></clipPath></defs>`;
   svg += rect(
     58,
     avatarY,
-    80,
-    80,
+    154,
+    154,
     palette.panel,
     data.admin ? '#b99b5c' : palette.line,
-    data.admin || palette.style === 'arcane' ? 40 : 14,
+    data.admin || palette.style === 'arcane' ? 77 : 26,
   );
   if (avatar)
-    svg += `<image x="60" y="${avatarY + 2}" width="76" height="76" clip-path="url(#avatar)" xlink:href="data:image/png;base64,${avatar.toString('base64')}"/>`;
+    svg += `<image x="60" y="${avatarY + 2}" width="150" height="150" clip-path="url(#avatar)" xlink:href="data:image/png;base64,${avatar.toString('base64')}"/>`;
   else
-    svg += `<path d="M98 ${avatarY + 19}l6 15 15 6-15 6-6 15-6-15-15-6 15-6Z" fill="${palette.text}"/>`;
-  svg += text(158, y + 22, copy.nickname, 16, muted);
+    svg += `<path d="M135 ${avatarY + 35}l12 30 30 12-30 12-12 30-12-30-30-12 30-12Z" fill="${palette.text}"/>`;
+  svg += text(232, y + 59, copy.nickname, 16, muted);
   names.forEach((name, index) => {
-    svg += text(158, y + 59 + index * 34, name, 30, ink, 700);
+    svg += text(232, y + 96 + index * 34, name, 30, ink, 700);
   });
-  svg += rect(691, y + 26, 151, 40, palette.panel, palette.line, 5);
-  svg += `<text x="766.5" y="${y + 52}" text-anchor="middle" font-size="17" fill="${ink}">${escape(data.gender)}</text>`;
+  svg += rect(691, y + 63, 151, 40, palette.panel, palette.line, 5);
+  svg += `<text x="766.5" y="${y + 89}" text-anchor="middle" font-size="17" fill="${ink}">${escape(data.gender)}</text>`;
   y += identityHeight + 16;
   svg += rect(58, y, 784, featuredHeight, 'url(#featured)', 'none', radius);
   svg += `<path d="M59 ${y}v${featuredHeight}" stroke="${data.admin ? '#d9bc7a' : palette.text}" stroke-width="3"/>`;

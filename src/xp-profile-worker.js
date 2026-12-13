@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { accessSync, constants } from 'node:fs';
-import { renderAsync } from '@resvg/resvg-js';
+import { Resvg } from '@resvg/resvg-js';
 
 const fonts = [
   'NotoSansKR.ttf',
@@ -22,15 +22,15 @@ const fonts = [
 for (const font of fonts) accessSync(font, constants.R_OK);
 
 let pending = Promise.resolve();
-async function render({ id, svg }) {
+function render({ id, svg }) {
   try {
-    const image = await renderAsync(svg, {
+    const image = new Resvg(svg, {
       font: {
         fontFiles: fonts,
         loadSystemFonts: false,
         defaultFontFamily: 'Noto Sans KR',
       },
-    });
+    }).render();
     const bytes = Uint8Array.from(image.asPng());
     process.send({ id, bytes });
   } catch (error) {
