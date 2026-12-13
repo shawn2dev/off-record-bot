@@ -69,10 +69,55 @@ describe('Unified recording profile', () => {
   const snapshot = () => ({
     ...profileIdentity(member, currentRoles),
     days: 7,
+    renderedAt: now,
     profile: store.profile(guildId, userId),
     level: store.levelTarget(guildId, userId),
     activity: store.activityRanks(guildId, userId, 7, now),
     games: store.gameRecords(guildId, userId).total,
+  });
+
+  it('shows KST date and time through midnight and year boundaries with simplified gender and rank labels', () => {
+    for (const [timestamp, expected] of [
+      [now, '2026-12-13 12:00 KST'],
+      [Date.parse('2026-12-13T14:59:59Z'), '2026-12-13 23:59 KST'],
+      [Date.parse('2026-12-31T15:00:00Z'), '2027-01-01 00:00 KST'],
+    ]) {
+      const svg = profileSvg({ ...snapshot(), renderedAt: timestamp });
+      expect(svg).to.include(expected).and.to.include('>표시 시점 기준<');
+      expect(svg).to.include('>미확인<').and.to.include('>서버 순위<');
+      expect(svg).not.to.include('성별');
+      expect(svg).not.to.include('경험치 서버 순위');
+      expect(svg).not.to.include('현재 보유 경험치 기준');
+      expect(svg).not.to.include('오늘 포함');
+    }
+    for (const timestamp of [NaN, Infinity, undefined])
+      expect(() =>
+        profileSvg({ ...snapshot(), renderedAt: timestamp }),
+      ).to.throw(RangeError);
+  });
+
+  it('reuses the image within a display minute and refreshes its timestamp at the next minute', async () => {
+    const images = [];
+    service.render = async (svg) => {
+      images.push(svg);
+      return tinyPng;
+    };
+    await service.reply(interaction(), now);
+    await service.reply(interaction(), now + 1000);
+    expect(images).to.have.length(1);
+    expect(images[0]).to.include('2026-12-13 12:00 KST');
+    await service.reply(interaction(), now + 60000);
+    expect(images).to.have.length(2);
+    expect(images[1]).to.include('2026-12-13 12:01 KST');
+  });
+
+  it('keeps the shortened chat warning on a complete separate line', () => {
+    const svg = profileSvg({
+      ...snapshot(),
+      tip: XP_KO.levelTipMessages.chatText.replace(/^💬\s*/, ''),
+    });
+    expect(svg).to.include('>도배는 경험치 대신 관리자를 소환해요!<');
+    expect(svg).not.to.include('관리자 소환술입니다');
   });
 
   it('registers only the unified command with bounded optional level and period options', () => {

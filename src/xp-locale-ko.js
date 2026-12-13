@@ -6,6 +6,16 @@ const memberName = (member) =>
 
 const gameRecordsRateHelp = '이익률 = 순이익 ÷ 사용한 총 자금 × 100';
 
+const profileTimeFormat = new Intl.DateTimeFormat('ko-KR', {
+  timeZone: 'Asia/Seoul',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
 const numberValue = (value, options) => {
   if (!Number.isFinite(value)) throw new TypeError('Number must be finite.');
   return new Intl.NumberFormat('ko-KR', {
@@ -44,12 +54,11 @@ export const XP_KO = Object.freeze({
     currentXp: '보유 경험치',
     remainingXp: '목표까지 필요한 경험치',
     completed: '목표 달성',
-    rank: '경험치 서버 순위',
+    rank: '서버 순위',
     lifetime: '전체 활동',
     messages: '메시지 수',
     voice: '누적 음성 시간',
     period: (days) => `최근 ${days}일 활동`,
-    periodHelp: '오늘 포함 · 한국 시간 기준',
     games: '전체 게임 전적',
     rounds: '총 플레이',
     wagered: '사용한 총 자금',
@@ -59,12 +68,20 @@ export const XP_KO = Object.freeze({
     brand: '오프레코드',
     system: '개인 활동 기록',
     nickname: '서버 닉네임',
-    gender: '성별',
     representative: '대표 히든 역할',
-    rankHelp: '현재 보유 경험치 기준',
     messageRank: '서버 메시지 순위',
     voiceRank: '서버 음성 순위',
     displayTime: '표시 시점 기준',
+    timestamp: (timestamp) => {
+      if (!Number.isFinite(timestamp))
+        throw new RangeError('Profile timestamp must be finite.');
+      const parts = Object.fromEntries(
+        profileTimeFormat
+          .formatToParts(timestamp)
+          .map(({ type, value }) => [type, value]),
+      );
+      return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} KST`;
+    },
     targetLevel: (level) => `목표 레벨  Lv.${numberValue(level)}`,
     voiceDuration: (hours, minutes) =>
       `${numberValue(hours)}시간 ${numberValue(minutes)}분`,
@@ -189,7 +206,7 @@ export const XP_KO = Object.freeze({
     voiceText:
       '🎧 음성 채널에 자리 하나 잡아볼까요? 혼자 있어도, 잠수방에 있어도 경험치가 쌓여요! 단, 본인 음소거·헤드셋 음소거 중에는 획득량이 {감소율}% 줄어들어요.',
     chatText:
-      '💬 키보드에도 출근 도장을 찍어주세요! 채팅으로 경험치를 모을 수 있어요. 단, 도배는 경험치 파밍이 아니라 관리자 소환술입니다.',
+      '💬 키보드에도 출근 도장을 찍어주세요! 채팅으로 경험치를 모아요.\n도배는 경험치 대신 관리자를 소환해요!',
     steadyText:
       '🌱 채팅도 음챗도 꾸준히, 아주 좋은 페이스예요! 매일 출석도 잊지 마세요. 다음 레벨이 기다리고 있어요!',
   }),

@@ -1268,6 +1268,9 @@ arcane and angular frames follow the representative color; Admin adds ornate
 gold rails and a winged seal. Rank panels remain dark with accent-colored text.
 Profile numbers show at most two decimal places; XP remains integral. Voice
 activity is shown in whole hours and minutes.
+The gender badge shows only **여자**, **남자** or **미확인**; the rank panel
+is labeled **서버 순위** without a separate XP explanation. The footer shows
+the request checkpoint's date and 24-hour time as **YYYY-MM-DD HH:mm KST**.
 
 The three buttons send **new public messages**, never update the card:
 **상세 게임 전적** shows the card owner's current lifetime records or the
@@ -1298,6 +1301,8 @@ logged-failure expiry. Failed downloads are logged and render a role name or ava
 Static frames retain at most 32 variants. Final PNGs retain at most 16 entries/
 6 MiB for 30 seconds; every request recomputes its data and SVG fingerprint, so
 balance, role, avatar, nickname, activity, goal, period and tip changes miss the cache.
+The displayed timestamp is minute-granular: identical cards share the existing
+30-second cache within a minute, and the minute boundary refreshes the timestamp.
 Rendering uses `@resvg/resvg-js` and bundled SIL OFL Noto Sans KR (static weight
 500), Noto Sans Math, Noto Sans Symbols, Noto Sans Symbols 2, Noto Emoji and
 JetBrains Mono (bold) fonts;
@@ -1316,7 +1321,9 @@ larger portrait preview. Clicking the attached image opens the full-size card.
 
 The profile's XP panel shows one small-text personalized tip for the current
 Korean calendar day (UTC+9), not the last 24 hours or the selected profile period.
-Leading emoji icons are removed. Only the first matching tip appears in this
+Leading emoji icons are removed. The default chat tip places its shortened
+anti-spam warning on a complete separate line without changing customized
+templates. Only the first matching tip appears in this
 fixed order: casino when at least 10 settled game
 participations are recorded today; voice when connected time is at most one hour;
 chat when at most 50 messages are recorded. Exactly 10 games, one hour and 50

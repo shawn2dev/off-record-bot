@@ -269,7 +269,7 @@ export function profileSvg(data, icon = null, avatar = null) {
     svg += text(158, y + 59 + index * 34, name, 30, ink, 700);
   });
   svg += rect(691, y + 26, 151, 40, palette.panel, palette.line, 5);
-  svg += text(706, y + 52, `${copy.gender}  ${data.gender}`, 17, ink);
+  svg += `<text x="766.5" y="${y + 52}" text-anchor="middle" font-size="17" fill="${ink}">${escape(data.gender)}</text>`;
   y += identityHeight + 16;
   svg += rect(58, y, 784, featuredHeight, 'url(#featured)', 'none', radius);
   svg += `<path d="M59 ${y}v${featuredHeight}" stroke="${data.admin ? '#d9bc7a' : palette.text}" stroke-width="3"/>`;
@@ -388,8 +388,7 @@ export function profileSvg(data, icon = null, avatar = null) {
   y += 232 + tipHeight;
   svg += rect(58, y, 784, 78, palette.panel, palette.line, radius);
   svg +=
-    text(80, y + 31, copy.rank, 18, ink) +
-    text(80, y + 55, copy.rankHelp, 14, muted) +
+    text(80, y + 48, copy.rank, 18, ink) +
     endText(820, y + 53, rank(data.profile.rank), 35, palette.text, 700);
   y += 105;
   const activity = (title, messages, voiceMs, ranks = null) => {
@@ -465,7 +464,7 @@ export function profileSvg(data, icon = null, avatar = null) {
   svg += `<path d="M58 ${y}H842" stroke="${palette.line}"/><circle cx="64" cy="${y + 25}" r="3" fill="${palette.text}"/>`;
   svg +=
     text(77, y + 31, copy.displayTime, 14, muted) +
-    endText(842, y + 31, copy.periodHelp, 14, muted);
+    endText(842, y + 31, copy.timestamp(data.renderedAt), 14, muted);
   svg += endText(842, height - 42, copy.footer, 12, muted);
   return svg + '</svg>';
 }

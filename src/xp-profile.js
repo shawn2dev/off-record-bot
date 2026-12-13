@@ -328,6 +328,7 @@ export class XpProfile {
       userId,
       days,
       gamesDays,
+      renderedAt: timestamp,
       profile: this.store.profile(guildId, userId),
       level: this.store.levelTarget(
         guildId,
