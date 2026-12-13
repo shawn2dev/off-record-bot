@@ -1256,7 +1256,7 @@ role supplies the palette and its PNG icon or Unicode icon beside its name.
 Missing boundary roles produce an explicit administrator-contact error;
 no hidden role or no color uses the default cyan theme. Role
 `1448364184684200097` adds a gold **Admin** frame and crest. Palette text is
-adjusted to at least 4.5:1 contrast against its actual dark panel; filled rank
+adjusted to at least 4.5:1 contrast against dark panels and role chips; filled rank
 badges select contrasting black or white text.
 
 The three buttons send **new public messages**, never update the card:

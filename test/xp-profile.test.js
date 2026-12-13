@@ -181,6 +181,9 @@ describe('Unified recording profile', () => {
       expect(contrastRatio(parse(palette.text), [16, 21, 35])).to.be.at.least(
         4.5,
       );
+      expect(contrastRatio(parse(palette.text), [27, 37, 56])).to.be.at.least(
+        4.5,
+      );
       expect(
         contrastRatio(parse(palette.accent), parse(palette.badgeInk)),
       ).to.be.at.least(4.5);

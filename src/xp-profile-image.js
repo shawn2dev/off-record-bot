@@ -38,7 +38,7 @@ export function contrastRatio(first, second) {
 export function profilePalette(color) {
   const accent = rgb(color || 0x49dccf);
   let text = [...accent];
-  while (contrastRatio(text, [16, 21, 35]) < 4.5)
+  while (contrastRatio(text, [27, 37, 56]) < 4.5)
     text = text.map((value) => value + (255 - value) * 0.1);
   const badgeInk =
     contrastRatio(accent, [0, 0, 0]) >= contrastRatio(accent, [255, 255, 255])
