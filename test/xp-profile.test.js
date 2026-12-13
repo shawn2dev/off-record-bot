@@ -606,4 +606,31 @@ describe('Unified recording profile', () => {
     expect(reply.files[0].name).to.equal('recording.png');
     expect(reply).not.to.have.property('embeds');
   });
+
+  it('reports a renderer failure and successfully handles the next valid card', async () => {
+    let error;
+    try {
+      await service.render('<svg width="900" height="1496">');
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).to.be.instanceOf(Error);
+    expect(service.jobs.size).to.equal(0);
+    const reply = await service.reply(interaction(), now);
+    expect(PNG.sync.read(reply.files[0].attachment).width).to.equal(900);
+  });
+
+  it('rejects active and queued renders during shutdown and waits until the child exits', async () => {
+    const pending = Array.from({ length: 4 }, () =>
+      service.render(profileSvg(snapshot())),
+    );
+    const child = service.worker;
+    const results = Promise.allSettled(pending);
+    await service.close();
+    expect(
+      (await results).every((result) => result.status === 'rejected'),
+    ).to.equal(true);
+    expect(child.exitCode !== null || child.signalCode !== null).to.equal(true);
+    expect(service.jobs.size).to.equal(0);
+  });
 });

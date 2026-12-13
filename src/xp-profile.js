@@ -237,6 +237,7 @@ export class XpProfile {
     if (this.closed || !this.jobs.has(id)) return;
     if (!this.worker) {
       const worker = fork(new URL('./xp-profile-worker.js', import.meta.url), {
+        env: {},
         serialization: 'advanced',
         execArgv: ['--max-old-space-size=32'],
         stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
