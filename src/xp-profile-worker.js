@@ -10,6 +10,12 @@ const fonts = [
   'NotoSansSymbols.ttf',
   'NotoSansSymbols2.ttf',
   'JetBrainsMono.ttf',
+  'NotoSans.ttf',
+  'NotoSerifTibetan.ttf',
+  'NotoSansEgyptianHieroglyphs.ttf',
+  'NotoSansSinhala.ttf',
+  'NotoSansArabic.ttf',
+  'NotoSansCanadianAboriginal.ttf',
 ].map((name) =>
   fileURLToPath(new URL(`../assets/profile/${name}`, import.meta.url)),
 );

@@ -232,7 +232,7 @@ export function profileSvg(data, icon = null, avatar = null) {
   const tipHeight = tipLines.length ? 18 + tipLines.length * 26 : 0;
   const height =
     1370 + identityHeight + featuredHeight + roleHeight + tipHeight;
-  let svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="900" height="${height}" viewBox="0 0 900 ${height}" font-family="Noto Sans KR, Noto Sans Math, Noto Sans Symbols, Noto Sans Symbols 2, Noto Emoji">
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="900" height="${height}" viewBox="0 0 900 ${height}" font-family="Noto Sans KR, Noto Sans Math, Noto Sans Symbols, Noto Sans Symbols 2, Noto Emoji, Noto Sans, Noto Serif Tibetan, Noto Sans Egyptian Hieroglyphs, Noto Sans Sinhala, Noto Sans Arabic, Noto Sans Canadian Aboriginal">
     ${rect(0, 0, 900, height, '#030911', 'none', 0)}
     ${frame(palette, data.admin, height)}
     ${text(60, 58, copy.brand, 16, data.admin ? '#efd28c' : palette.text, 700)}

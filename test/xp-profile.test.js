@@ -504,6 +504,39 @@ describe('Unified recording profile', () => {
     expect(new Set(results).size).to.equal(results.length);
   });
 
+  it('renders the actual missing decorative characters with their script fonts instead of missing-glyph boxes', async function () {
+    this.timeout(15000);
+    const family = /font-family="([^"]+)"/.exec(profileSvg(snapshot()))[1];
+    const glyphSvg = (font, character) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="200" font-family="${font}"><text x="30" y="100" font-size="70">${character}</text></svg>`;
+    const missing = await service.render(glyphSvg(family, '\u{10ffff}'));
+    for (const [font, characters] of [
+      ['Noto Sans', '⸝₊˗ˏ˖'],
+      ['Noto Serif Tibetan', '༞༼༽'],
+      ['Noto Sans Egyptian Hieroglyphs', '𓂃'],
+      ['Noto Sans Sinhala', 'ෆ'],
+      ['Noto Sans Arabic', '࣪'],
+      ['Noto Sans Canadian Aboriginal', 'ᐟ'],
+    ])
+      for (const character of characters) {
+        const actual = await service.render(glyphSvg(family, character));
+        const expected = await service.render(glyphSvg(font, character));
+        expect(
+          PNG.sync
+            .read(actual)
+            .data.some((value, index) => index % 4 === 3 && value > 0),
+          `Visible glyph for ${character}`,
+        ).to.equal(true);
+        expect(actual.equals(expected), `Fallback for ${character}`).to.equal(
+          true,
+        );
+        expect(
+          actual.equals(missing),
+          `Missing glyph for ${character}`,
+        ).to.equal(false);
+      }
+  });
+
   it('evicts expired and excess cards and rejects invalid target levels and period bounds', async () => {
     let clock = now,
       renders = 0;

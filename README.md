@@ -1302,6 +1302,11 @@ Rendering uses `@resvg/resvg-js` and bundled SIL OFL Noto Sans KR (static weight
 500), Noto Sans Math, Noto Sans Symbols, Noto Sans Symbols 2, Noto Emoji and
 JetBrains Mono (bold) fonts;
 mathematical styled letters and symbols use the bundled fallback fonts.
+Additional Noto Sans, Tibetan, Egyptian Hieroglyphs, Sinhala, Arabic and Canadian
+Aboriginal fonts cover decorative role-name characters such as `༞`, `𓂃`, `ෆ`
+and `ᐟ` without changing role names. These Noto fonts share the bundled
+`assets/profile/OFL-Symbols1.txt` license. New fonts are loaded only in the
+isolated renderer; final-image caching and process recycling remain unchanged.
 No browser, system fonts or runtime font download is
 needed. Installers and release archives must include `assets/profile/`.
 
