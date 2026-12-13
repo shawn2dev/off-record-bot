@@ -79,6 +79,18 @@ export function normalizeDiscordMember(member) {
       member.user.globalName ??
       member.user.username,
     nickname: member.nickname ?? null,
+    avatarUrl:
+      member.displayAvatarURL?.({
+        extension: 'png',
+        size: 128,
+        forceStatic: true,
+      }) ??
+      member.user.displayAvatarURL?.({
+        extension: 'png',
+        size: 128,
+        forceStatic: true,
+      }) ??
+      null,
     manageable:
       member.manageable &&
       Boolean(
@@ -279,7 +291,9 @@ export function createXpDiscord(client, guildId, store) {
         name: role.name,
         position: role.position,
         color: role.color,
-        iconUrl: role.iconURL?.({ extension: 'png', size: 64 }) ?? null,
+        iconUrl:
+          role.iconURL?.({ extension: 'png', size: 64, forceStatic: true }) ??
+          null,
         unicodeEmoji: role.unicodeEmoji ?? null,
       }));
     },

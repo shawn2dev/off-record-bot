@@ -858,7 +858,7 @@ export async function runXpRuntime(
     discord,
     onWarning: (error) =>
       runtimeDiagnostic(
-        { code: 'PROFILE_ICON_FAILED', level: 'warning' },
+        { code: 'PROFILE_MEDIA_FAILED', level: 'warning' },
         error,
       ),
   });

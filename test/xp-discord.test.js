@@ -715,9 +715,31 @@ describe('Trusted Discord economy adapter', () => {
       joinedAt: 12,
       displayName: '별명',
       nickname: '별명',
+      avatarUrl: null,
       manageable: true,
     });
     expect(calls[0]).to.deep.equal({ user: userId, force: true, cache: false });
+  });
+
+  it('uses guild avatars before user/default avatars and requests bounded static PNGs', async () => {
+    const { discord, member } = fixture();
+    const options = { extension: 'png', size: 128, forceStatic: true };
+    member.displayAvatarURL = (actual) => {
+      expect(actual).to.deep.equal(options);
+      return 'guild-avatar';
+    };
+    member.user.displayAvatarURL = () => {
+      throw new Error('Guild avatar must take precedence.');
+    };
+    expect((await discord.member(userId)).avatarUrl).to.equal('guild-avatar');
+    delete member.displayAvatarURL;
+    member.user.displayAvatarURL = (actual) => {
+      expect(actual).to.deep.equal(options);
+      return 'user-avatar';
+    };
+    expect((await discord.member(userId)).avatarUrl).to.equal('user-avatar');
+    delete member.user.displayAvatarURL;
+    expect((await discord.member(userId)).avatarUrl).to.equal(null);
   });
 
   it('treats unknown members as absent but does not hide Discord outages', async () => {

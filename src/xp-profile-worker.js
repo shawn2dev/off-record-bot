@@ -3,7 +3,14 @@ import process from 'node:process';
 import { accessSync, constants } from 'node:fs';
 import { renderAsync } from '@resvg/resvg-js';
 
-const fonts = ['NotoSansKR.ttf', 'NotoEmoji.ttf'].map((name) =>
+const fonts = [
+  'NotoSansKR.ttf',
+  'NotoEmoji.ttf',
+  'NotoSansMath.ttf',
+  'NotoSansSymbols.ttf',
+  'NotoSansSymbols2.ttf',
+  'JetBrainsMono.ttf',
+].map((name) =>
   fileURLToPath(new URL(`../assets/profile/${name}`, import.meta.url)),
 );
 for (const font of fonts) accessSync(font, constants.R_OK);

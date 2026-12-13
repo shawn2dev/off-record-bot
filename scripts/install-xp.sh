@@ -27,7 +27,7 @@ if cmp -s "$project/deploy/xp/package.json" "$application/package.json" &&
   install_dependencies=false
 fi
 install -m 644 "$project"/src/xp*.js "$application/src/"
-install -m 644 "$project"/assets/profile/NotoSansKR.ttf "$project"/assets/profile/NotoEmoji.ttf "$project"/assets/profile/OFL.txt "$project"/assets/profile/OFL-Emoji.txt "$application/assets/profile/"
+install -m 644 "$project"/assets/profile/*.ttf "$project"/assets/profile/OFL*.txt "$application/assets/profile/"
 install -m 644 "$project"/deploy/xp/package.json "$project"/deploy/xp/package-lock.json "$application/"
 if [[ "$install_dependencies" == true ]]; then
   npm ci --prefix "$application" --omit=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org

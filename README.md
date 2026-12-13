@@ -1240,7 +1240,7 @@ their existing response visibility.
 
 `/프로필` replaces `/랭크`, `/레벨` and `/게임전적`; re-register guild commands
 after deployment. It displays a public **Recording...** PNG with the subtitle
-**오늘의 일탈, 경험치로 기록 중**, the invoking member's server nickname, gender,
+**오늘의 일탈, 경험치로 기록 중**, the invoking member's server nickname, avatar, gender,
 owned hidden roles, level progress, current XP and rank, lifetime activity,
 period activity with separate message/voice ranks, and lifetime game totals.
 Its optional `목표레벨` defaults to the next level. `기간` defaults to 7 and
@@ -1256,8 +1256,11 @@ role supplies the palette and its PNG icon or Unicode icon beside its name.
 Missing boundary roles produce an explicit administrator-contact error;
 no hidden role or no color uses the default cyan theme. Role
 `1448364184684200097` adds a gold **Admin** frame and crest. Palette text is
-adjusted to at least 4.5:1 contrast against dark panels and role chips; filled rank
-badges select contrasting black or white text.
+adjusted to at least 4.5:1 contrast against dark panels and role chips. Neon,
+arcane and angular frames follow the representative color; Admin adds ornate
+gold rails and a winged seal. Rank panels remain dark with accent-colored text.
+Profile numbers show at most two decimal places; XP remains integral. Voice
+activity is shown in whole hours and minutes.
 
 The three buttons send **new public messages**, never update the card:
 **상세 게임 전적** shows the card owner's current lifetime records,
@@ -1277,16 +1280,24 @@ isolated child process, with at most four outstanding jobs; excess requests
 receive a localized busy response. The process is recycled after 8 MiB of cumulative rendered pixels
 and after 60 seconds idle, bounding native allocations outside the JS heap.
 Current role metadata is read from the Gateway cache without REST; membership
-uses the existing five-second cache with Gateway invalidation. Immutable icon
+uses the existing five-second cache with Gateway invalidation. The avatar uses
+the member's guild avatar, falling back to their user/default avatar. Immutable icon and avatar
 downloads are shared, limited to four in flight, 128 KiB and 128×128 pixels each;
-the icon cache holds at most 64 entries/1 MiB, with 24-hour success and 30-second
-logged-failure expiry. Failed downloads render the role name without its image.
+the shared image cache holds at most 64 entries/1 MiB, with 24-hour success and 30-second
+logged-failure expiry. Failed downloads are logged and render a role name or avatar placeholder.
 Static frames retain at most 32 variants. Final PNGs retain at most 16 entries/
 6 MiB for 30 seconds; every request recomputes its data and SVG fingerprint, so
-balance, role, nickname, activity, goal, period and tip changes miss the cache.
+balance, role, avatar, nickname, activity, goal, period and tip changes miss the cache.
 Rendering uses `@resvg/resvg-js` and bundled SIL OFL Noto Sans KR (static weight
-500) and Noto Emoji fonts; no browser, system fonts or runtime font download is
+500), Noto Sans Math, Noto Sans Symbols, Noto Sans Symbols 2, Noto Emoji and
+JetBrains Mono (bold) fonts;
+mathematical styled letters and symbols use the bundled fallback fonts.
+No browser, system fonts or runtime font download is
 needed. Installers and release archives must include `assets/profile/`.
+
+The card preserves its portrait aspect ratio. Discord controls the chat preview
+dimensions; increasing PNG resolution or setting embed fields cannot force a
+larger portrait preview. Clicking the attached image opens the full-size card.
 
 The profile's XP panel shows one small-text personalized tip for the current
 Korean calendar day (UTC+9), not the last 24 hours or the selected profile period.

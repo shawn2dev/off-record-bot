@@ -7,6 +7,7 @@ import { PNG } from 'pngjs';
 import { XpError } from './xp-errors.js';
 import { XP_KO } from './xp-locale-ko.js';
 import { profileSvg } from './xp-profile-image.js';
+import { xpForLevel } from './xp.js';
 
 export const PROFILE_ROLES = Object.freeze({
   female: '1448361611021520948',
@@ -119,14 +120,26 @@ export class XpProfile {
   }
 
   async icon(url) {
+    return this.image(url, 'role');
+  }
+
+  async avatar(url) {
+    return this.image(url, 'avatar');
+  }
+
+  async image(url, kind) {
     if (!url) return null;
     const address = new URL(url);
     if (
       address.protocol !== 'https:' ||
       address.hostname !== 'cdn.discordapp.com' ||
-      !/^\/role-icons\/\d{17,20}\/[a-f0-9]+\.png$/.test(address.pathname)
+      !(
+        kind === 'role'
+          ? /^\/role-icons\/\d{17,20}\/(?:a_)?[a-f0-9]+\.png$/
+          : /^\/(?:avatars\/\d{17,20}\/(?:a_)?[a-f0-9]+|guilds\/\d{17,20}\/users\/\d{17,20}\/avatars\/(?:a_)?[a-f0-9]+|embed\/avatars\/[0-5])\.png$/
+      ).test(address.pathname)
     )
-      throw new Error('Invalid Discord role-icon URL.');
+      throw new Error('Invalid Discord image URL.');
     const cached = this.icons.get(url);
     if (cached?.expires > this.clock()) return cached.bytes;
     if (cached) {
@@ -152,14 +165,15 @@ export class XpProfile {
         !response.ok ||
         !response.headers.get('content-type')?.startsWith('image/png')
       )
-        throw new Error(`Role-icon download failed: ${response.status}`);
+        throw new Error(`Discord image download failed: ${response.status}`);
       if (Number(response.headers.get('content-length')) > 128 * 1024)
-        throw new Error('Role icon exceeds size limit.');
+        throw new Error('Discord image exceeds size limit.');
       const parts = [];
       let size = 0;
       for await (const part of response.body) {
         size += part.length;
-        if (size > 128 * 1024) throw new Error('Role icon exceeds size limit.');
+        if (size > 128 * 1024)
+          throw new Error('Discord image exceeds size limit.');
         parts.push(part);
       }
       bytes = Buffer.concat(parts);
@@ -169,7 +183,7 @@ export class XpProfile {
         bytes.readUInt32BE(16) > 128 ||
         bytes.readUInt32BE(20) > 128
       )
-        throw new Error('Role icon has invalid dimensions or format.');
+        throw new Error('Discord image has invalid dimensions or format.');
       PNG.sync.read(bytes);
     } catch (error) {
       if (!this.onWarning) throw error;
@@ -313,8 +327,17 @@ export class XpProfile {
       games: this.store.gameRecords(guildId, userId).total,
       tip: profileLevelTip(this.store, guildId, userId, timestamp),
     };
-    const icon = await this.icon(data.representative?.iconUrl);
-    const svg = profileSvg(data, icon);
+    const startXp = xpForLevel(
+      data.level.currentLevel,
+      this.store.settings(guildId, 'activity').value.levelFormula,
+    );
+    data.level.progressXp = data.level.currentXp - startXp;
+    data.level.spanXp = Math.max(0, data.level.targetXp - startXp);
+    const [icon, avatar] = await Promise.all([
+      this.icon(data.representative?.iconUrl),
+      this.avatar(member.avatarUrl),
+    ]);
+    const svg = profileSvg(data, icon, avatar);
     const key = createHash('sha256').update(svg).digest('hex');
     const cached = this.images.get(key);
     let bytes;

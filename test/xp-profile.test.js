@@ -263,6 +263,101 @@ describe('Unified recording profile', () => {
     expect(renders).to.equal(8);
   });
 
+  it('caps profile fractions at two digits, preserves large integer counts and avoids negative zero or premature completion', () => {
+    const data = snapshot();
+    data.level.progress = 0.999999;
+    data.profile.messages = Number.MAX_SAFE_INTEGER;
+    data.games.roundCount = Number.MAX_SAFE_INTEGER;
+    data.games.profitRate = 0.5014357532746385;
+    let svg = profileSvg(data);
+    expect(svg).to.include('+0.50%').and.include('99.99%');
+    expect(svg).to.include('9,007,199,254,740,991');
+    expect(svg).not.to.include('100%');
+    for (const [, value] of svg.matchAll(/>([^<>]+)<\/text>/g))
+      expect(value).not.to.match(/\d+\.\d{3,}/);
+    data.games.profitRate = -0.004;
+    svg = profileSvg(data);
+    expect(svg).to.include('0.00%').and.not.to.include('-0.00%');
+    data.level.completed = true;
+    expect(profileSvg(data)).to.include('100%');
+  });
+
+  it('shares bounded avatar downloads, embeds the photo and invalidates cards when avatar content changes', async () => {
+    const avatarUrl = `https://cdn.discordapp.com/avatars/${userId}/a_abcdef.png?size=128`;
+    const changedUrl = avatarUrl.replace('abcdef', '123abc');
+    const photo = new PNG({ width: 1, height: 1 });
+    photo.data.set([220, 30, 80, 255]);
+    const first = PNG.sync.write(photo);
+    photo.data.set([30, 80, 220, 255]);
+    const second = PNG.sync.write(photo);
+    let downloads = 0;
+    const renders = [];
+    member.avatarUrl = avatarUrl;
+    service.fetcher = async (url) => {
+      downloads++;
+      return new Response(url === avatarUrl ? first : second, {
+        headers: { 'content-type': 'image/png' },
+      });
+    };
+    service.render = async (svg) => {
+      renders.push(svg);
+      return tinyPng;
+    };
+    await Promise.all([
+      service.reply(interaction(), now),
+      service.reply(interaction(), now),
+    ]);
+    expect(downloads).to.equal(1);
+    expect(renders).to.have.length(1);
+    expect(renders[0])
+      .to.include('clip-path="url(#avatar)"')
+      .and.include(first.toString('base64'));
+    member.avatarUrl = changedUrl;
+    await service.reply(interaction(), now);
+    expect(downloads).to.equal(2);
+    expect(renders).to.have.length(2);
+    expect(renders[1]).to.include(second.toString('base64'));
+    for (const url of [
+      `https://cdn.discordapp.com/guilds/${guildId}/users/${userId}/avatars/abcdef.png`,
+      'https://cdn.discordapp.com/embed/avatars/0.png',
+    ])
+      expect(await service.avatar(url)).to.deep.equal(second);
+    for (const url of [
+      'https://invalid.example/avatars/photo.png',
+      avatarUrl.replace('https:', 'http:'),
+      avatarUrl.replace('.png', '.svg'),
+    ])
+      await service.avatar(url).then(
+        () => expect.fail('Invalid avatar URL must be rejected.'),
+        (error) => expect(error.message).to.equal('Invalid Discord image URL.'),
+      );
+    const oversized = PNG.sync.write(new PNG({ width: 129, height: 1 }));
+    service.fetcher = async () =>
+      new Response(oversized, { headers: { 'content-type': 'image/png' } });
+    await service.avatar(avatarUrl.replace('abcdef', '456def')).then(
+      () => expect.fail('Oversized avatar must be rejected.'),
+      (error) => expect(error.message).to.include('invalid dimensions'),
+    );
+    expect(service.pendingIcons.size).to.equal(0);
+  });
+
+  it('renders distinct mathematical styled letters and symbols instead of repeated missing-glyph boxes', async function () {
+    this.timeout(15000);
+    const results = [];
+    for (const glyph of ['𝓐', '𝓑', '𝕬', '𝕭', '🜁', '🜃']) {
+      const bytes = await service.render(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="200" font-family="Noto Sans KR, Noto Sans Math, Noto Sans Symbols, Noto Sans Symbols 2"><text x="20" y="100" font-size="70" fill="white">${glyph}</text></svg>`,
+      );
+      const image = PNG.sync.read(bytes);
+      let painted = 0;
+      for (let index = 3; index < image.data.length; index += 4)
+        if (image.data[index]) painted++;
+      expect(painted).to.be.greaterThan(100);
+      results.push(bytes.toString('base64'));
+    }
+    expect(new Set(results).size).to.equal(results.length);
+  });
+
   it('evicts expired and excess cards and rejects invalid target levels and period bounds', async () => {
     let clock = now,
       renders = 0;
@@ -553,7 +648,7 @@ describe('Unified recording profile', () => {
       return tinyPng;
     };
     await service.reply(interaction(), now);
-    expect(svg).to.include('100').and.to.include('1.02시간');
+    expect(svg).to.include('100').and.to.include('1시간 1분');
     expect(store.gameRecords(guildId, userId).total).to.include({
       roundCount: 6,
       netXp: 0,
