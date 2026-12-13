@@ -1282,7 +1282,9 @@ and after 60 seconds idle, bounding native allocations outside the JS heap.
 Current role metadata is read from the Gateway cache without REST; membership
 uses the existing five-second cache with Gateway invalidation. The avatar uses
 the member's guild avatar, falling back to their user/default avatar. Immutable icon and avatar
-downloads are shared, limited to four in flight, 128 KiB and 128×128 pixels each;
+downloads are shared, limited to four in flight and 128 KiB each. Custom avatars
+and icons are limited to 128×128 pixels; Discord's six fixed default avatars
+allow their native 256×256 size.
 the shared image cache holds at most 64 entries/1 MiB, with 24-hour success and 30-second
 logged-failure expiry. Failed downloads are logged and render a role name or avatar placeholder.
 Static frames retain at most 32 variants. Final PNGs retain at most 16 entries/

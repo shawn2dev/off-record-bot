@@ -148,14 +148,18 @@ export class XpProfile {
     }
     if (this.pendingIcons.has(url)) return this.pendingIcons.get(url);
     if (this.pendingIcons.size >= 4) throw new XpError('PROFILE_BUSY');
-    const pending = this.downloadIcon(url).finally(() =>
+    const maxSide =
+      kind === 'avatar' && address.pathname.startsWith('/embed/avatars/')
+        ? 256
+        : 128;
+    const pending = this.downloadIcon(url, maxSide).finally(() =>
       this.pendingIcons.delete(url),
     );
     this.pendingIcons.set(url, pending);
     return pending;
   }
 
-  async downloadIcon(url) {
+  async downloadIcon(url, maxSide) {
     let bytes = null;
     try {
       const response = await this.fetcher(url, {
@@ -180,8 +184,8 @@ export class XpProfile {
       if (
         bytes.length < 24 ||
         !bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ||
-        bytes.readUInt32BE(16) > 128 ||
-        bytes.readUInt32BE(20) > 128
+        bytes.readUInt32BE(16) > maxSide ||
+        bytes.readUInt32BE(20) > maxSide
       )
         throw new Error('Discord image has invalid dimensions or format.');
       PNG.sync.read(bytes);

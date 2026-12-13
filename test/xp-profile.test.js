@@ -341,6 +341,33 @@ describe('Unified recording profile', () => {
     expect(service.pendingIcons.size).to.equal(0);
   });
 
+  it('renders real-size default avatar pixels while rejecting oversized custom avatars and icons', async function () {
+    this.timeout(15000);
+    const photo = new PNG({ width: 256, height: 256 });
+    const color = [99, 66, 222, 255];
+    for (let i = 0; i < photo.data.length; i += 4) photo.data.set(color, i);
+    const bytes = PNG.sync.write(photo);
+    member.avatarUrl = 'https://cdn.discordapp.com/embed/avatars/0.png';
+    service.fetcher = async () =>
+      new Response(bytes, { headers: { 'content-type': 'image/png' } });
+    const reply = await service.reply(interaction(), now);
+    const card = PNG.sync.read(reply.files[0].attachment);
+    const offset = (258 * card.width + 98) * 4;
+    expect([...card.data.subarray(offset, offset + 4)]).to.deep.equal(color);
+    for (const load of [
+      () =>
+        service.avatar(
+          `https://cdn.discordapp.com/avatars/${userId}/abcdef.png`,
+        ),
+      () => service.icon(iconUrl),
+    ])
+      await load().then(
+        () =>
+          expect.fail('Non-default images must retain the 128-pixel limit.'),
+        (error) => expect(error.message).to.include('invalid dimensions'),
+      );
+  });
+
   it('renders distinct mathematical styled letters and symbols instead of repeated missing-glyph boxes', async function () {
     this.timeout(15000);
     const results = [];
