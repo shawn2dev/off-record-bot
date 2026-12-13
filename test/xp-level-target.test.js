@@ -50,12 +50,12 @@ describe('Target level progress', () => {
   }
   const gauge = (embed) => /`([▰▱]+)`/u.exec(embed.description)?.[1];
 
-  it('registers optional Korean target-level and member options in the requested order', () => {
-    const command = xpCommands().find((item) => item.name === '레벨');
-    expect(command.description).to.equal(XP_KO.levelDescription);
+  it('registers the same target-level bounds on the unified profile command', () => {
+    const command = xpCommands().find((item) => item.name === '프로필');
+    expect(command.description).to.equal(XP_KO.profileDescription);
     expect(command.options.map((option) => option.name)).to.deep.equal([
-      '목표',
-      '대상',
+      '목표레벨',
+      '기간',
     ]);
     expect(command.options[0]).to.include({
       type: 4,
@@ -63,7 +63,12 @@ describe('Target level progress', () => {
       min_value: 0,
       max_value: Number.MAX_SAFE_INTEGER,
     });
-    expect(command.options[1]).to.include({ type: 6, required: false });
+    expect(command.options[1]).to.include({
+      type: 4,
+      required: false,
+      min_value: 1,
+      max_value: 30,
+    });
     expect(command.default_member_permissions).to.equal(undefined);
   });
 

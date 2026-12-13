@@ -67,6 +67,16 @@ const payload = (content, components = [], embeds = []) => ({
   embeds,
   allowedMentions: mentions,
 });
+
+export function gameRecordsReply(records, userId) {
+  const embed = new EmbedBuilder()
+    .setTitle(XP_KO.gameRecordsCommand)
+    .setDescription(`<@${userId}>`)
+    .setColor(0x24805a)
+    .addFields(gameRecordFields(records))
+    .setFooter({ text: XP_KO.gameRecordsHelp });
+  return payload('', [], [embed.toJSON()]);
+}
 const cut = (text, max) => {
   const value = text.slice(0, max);
   // Discord builders count UTF-16 units; do not split a surrogate pair.
@@ -102,15 +112,6 @@ export function economyCommands() {
     );
   const shop = command(XP_KO.shopCommand, XP_KO.shopDescription);
   const orders = command(XP_KO.ordersCommand, XP_KO.ordersDescription);
-  const gameRecords = command(
-    XP_KO.gameRecordsCommand,
-    XP_KO.gameRecordsDescription,
-  ).addUserOption((option) =>
-    option
-      .setName(XP_KO.memberOption)
-      .setDescription(XP_KO.gameRecordsMemberDescription)
-      .setRequired(false),
-  );
   const gift = command(XP_KO.giftCommand, XP_KO.giftDescription)
     .addUserOption(targetOption)
     .addStringOption(amountOption);
@@ -182,7 +183,6 @@ export function economyCommands() {
     casinoBan,
     shop,
     orders,
-    gameRecords,
     gift,
     ...adjusts,
     raffle,
@@ -506,13 +506,7 @@ export async function economyReply(
     const records = await economy.execute('game.records', userId, {
       userId: target.id,
     });
-    const embed = new EmbedBuilder()
-      .setTitle(XP_KO.gameRecordsCommand)
-      .setDescription(`<@${target.id}>`)
-      .setColor(0x24805a)
-      .addFields(gameRecordFields(records))
-      .setFooter({ text: XP_KO.gameRecordsHelp });
-    return payload('', [], [embed.toJSON()]);
+    return gameRecordsReply(records, target.id);
   }
   if (
     interaction.customId?.startsWith('xe:slot-table:') ||

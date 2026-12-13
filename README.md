@@ -707,14 +707,12 @@ per-game play counts from the existing lifetime `roundCount` aggregate, includin
 zero for unused games. Discord groups each record's four metrics into two
 label/value rows: play count with total wagered XP, then net XP with profit rate.
 
-The `/게임전적` command shows the current member's **lifetime** game records by
-default. Its optional `대상` member selector lets any current member view another
-current human member's records in the same guild. The public embed identifies
-the selected member without pinging them. Omitting the option preserves the
-existing self view. Re-register guild commands after deployment to expose the
-new option; invalid, bot, departed or stale targets are rejected without
-falling back to the caller or server totals. Reads do not change balances,
-game history or receipts. Record presentation remains unchanged:
+The `/프로필` **상세 게임 전적** button shows the card owner's **lifetime** game
+records in a new public message. Any current member can click it; the embed
+identifies the owner without pinging them or editing the card. Invalid, bot,
+departed or stale targets are rejected without falling back to the caller or
+server totals. Reads do not change balances, game history or receipts.
+Record presentation remains unchanged:
 all-game totals first, then slots, wheel, odd/even and dice separately. Each
 section shows play count, total wagered XP, net profit and profit rate. Net profit is gross
 payout minus wagered XP; profit rate is `net profit / wagered XP * 100`, or 0%
@@ -769,7 +767,7 @@ perspective, not house revenue or expected RTP; fees and historical fractional
 payouts retain their existing precision. Empty periods display zero counts,
 amounts and rates. The footer states the period, aggregation and ROI basis.
 
-Selecting a `대상` preserves activity-only personal statistics. `/게임전적` and
+Selecting a `대상` preserves activity-only personal statistics. Profile game details and
 existing game-record HTTP responses remain lifetime aggregates; dashboard
 administrator permissions are unchanged. These reads do not modify balances or
 history, and no schema migration is required. Re-register guild commands after
@@ -1042,7 +1040,7 @@ that window. See the history policy below for ledger, game and audit retention.
   requests and replay receipts for the last 30 rolling days. Sweep at most
   500 rows per domain per minute, atomically writing summaries before deletion.
 - Preserve older game totals and activity in Korean-calendar monthly summaries.
-  `/게임전적`, `/통계 전체:true` and dashboard lifetime totals combine summaries
+  `/프로필`, `/통계 전체:true` and dashboard lifetime totals combine summaries
   with current details. Existing 1–30-day statistics remain detail-based;
   `기간` and `전체:true` cannot be combined.
 - Compact contiguous ledger prefixes into per-member balance/count checkpoints
@@ -1227,7 +1225,7 @@ npm run xp:register
 npm run xp:start
 ```
 
-Commands: `/랭크 [대상]`, `/레벨 [목표] [대상]`, `/순위`, `/통계 [기간] [대상]`, `/출석`,
+Commands: `/프로필 [목표레벨] [기간]`, `/순위`, `/통계 [기간] [대상]`, `/출석`,
 `/대시보드`, `/상점`, `/내구매`, `/경험치선물`, `/경험치추가`, `/경험치제거`,
 `/경험치추첨`, `/슬롯`, `/돌림판`, `/홀짝`,
 `/주사위`. Administrative commands require their current application
@@ -1240,12 +1238,32 @@ Clicking a legacy public shop opens a private continuation instead of updating
 the public message; another user's shop is never updated. Other commands retain
 their existing response visibility.
 
-`/레벨` defaults to the invoking member and that member's next level. An optional
-`목표` integer selects a specific level and an optional `대상` selects another
-member; omitting only the goal uses the selected member's next level. The public
-compact embed shows current and target levels on the left and right of a
-20-segment gauge, current cumulative XP, target cumulative XP, remaining XP and
-progress percentage without pinging the target.
+`/프로필` replaces `/랭크`, `/레벨` and `/게임전적`; re-register guild commands
+after deployment. It displays a public **Recording...** PNG with the subtitle
+**오늘의 일탈, 경험치로 기록 중**, the invoking member's server nickname, gender,
+owned hidden roles, level progress, current XP and rank, lifetime activity,
+period activity with separate message/voice ranks, and lifetime game totals.
+Its optional `목표레벨` defaults to the next level. `기간` defaults to 7 and
+accepts 1–30 Korean calendar days including today; period ties share rank and
+only active members participate. Lifetime games combine monthly summaries and
+remaining details; lifetime activity uses the preserved member counters.
+
+Gender is female for role `1448361611021520948`, male for
+`1448361509288935465`, and **미확인** when neither or both are present. Hidden
+roles lie strictly between roles `1448385255378522276` and
+`1522143653286641754` in current Discord role order. The highest owned hidden
+role supplies the palette and its PNG icon or Unicode icon beside its name.
+Missing boundary roles produce an explicit administrator-contact error;
+no hidden role or no color uses the default cyan theme. Role
+`1448364184684200097` adds a gold **Admin** frame and crest. Palette text is
+adjusted to at least 4.5:1 contrast against its actual dark panel; filled rank
+badges select contrasting black or white text.
+
+The three buttons send **new public messages**, never update the card:
+**상세 게임 전적** shows the card owner's current lifetime records,
+**서버 순위** preserves `/순위`, and **서버 통계** preserves `/통계` using the
+card's selected period. Other current members can use these read-only buttons.
+Guild, current membership and component inputs are checked on every click.
 
 Calculations use the guild's configured level formula and stored milli-XP, not
 the default formula or rounded profile XP. The gauge starts at the current
@@ -1254,11 +1272,26 @@ level's XP threshold and ends at the target threshold. Already reached goals
 Incomplete goals never show a full gauge or round up to 100%. Invalid goals and
 thresholds outside the safe milli-XP balance range return a localized error;
 the query itself does not change balances, attendance, receipts or history.
-Re-register guild commands after deployment to publish `/레벨`.
+Cards never set attachment descriptions/ALT. Rendering runs serially on one
+isolated child process, with at most four outstanding jobs; excess requests
+receive a localized busy response. The process is recycled after 8 MiB of cumulative rendered pixels
+and after 60 seconds idle, bounding native allocations outside the JS heap.
+Current role metadata is read from the Gateway cache without REST; membership
+uses the existing five-second cache with Gateway invalidation. Immutable icon
+downloads are shared, limited to four in flight, 128 KiB and 128×128 pixels each;
+the icon cache holds at most 64 entries/1 MiB, with 24-hour success and 30-second
+logged-failure expiry. Failed downloads render the role name without its image.
+Static frames retain at most 32 variants. Final PNGs retain at most 16 entries/
+6 MiB for 30 seconds; every request recomputes its data and SVG fingerprint, so
+balance, role, nickname, activity, goal, period and tip changes miss the cache.
+Rendering uses `@resvg/resvg-js` and bundled SIL OFL Noto Sans KR (static weight
+500) and Noto Emoji fonts; no browser, system fonts or runtime font download is
+needed. Installers and release archives must include `assets/profile/`.
 
-The level footer shows personalized tips for the selected member's current
-Korean calendar day (UTC+9), not the last 24 hours or a seven-day window. All
-matching tips appear in this fixed order: casino when at least 10 settled game
+The profile's XP panel shows one small-text personalized tip for the current
+Korean calendar day (UTC+9), not the last 24 hours or the selected profile period.
+Leading emoji icons are removed. Only the first matching tip appears in this
+fixed order: casino when at least 10 settled game
 participations are recorded today; voice when connected time is at most one hour;
 chat when at most 50 messages are recorded. Exactly 10 games, one hour and 50
 messages qualify. Only when none match does the steady-activity tip appear,

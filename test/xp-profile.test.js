@@ -1,0 +1,609 @@
+import { expect } from 'chai';
+import { afterEach, beforeEach, describe, it } from 'mocha';
+import { PNG } from 'pngjs';
+import { XpStore } from '../src/xp-store.js';
+import { XpEconomy } from '../src/xp-economy.js';
+import { createXpDiscord } from '../src/xp-discord.js';
+import {
+  handleXpInteraction,
+  xpCommands,
+  xpReply,
+  xpRankingReply,
+} from '../src/xp-bot.js';
+import { gameRecordsReply } from '../src/xp-economy-ui.js';
+import { XP_KO } from '../src/xp-locale-ko.js';
+import {
+  XpProfile,
+  PROFILE_ROLES,
+  profileIdentity,
+  parseProfileButton,
+  profileLevelTip,
+} from '../src/xp-profile.js';
+import {
+  profileSvg,
+  profilePalette,
+  contrastRatio,
+} from '../src/xp-profile-image.js';
+
+const guildId = '111111111111111111';
+const userId = '222222222222222222';
+const otherId = '333333333333333333';
+const hiddenId = '444444444444444444';
+const now = Date.parse('2026-12-13T12:00:00+09:00');
+const roles = [
+  { id: PROFILE_ROLES.lower, name: '기준', position: 3, color: 0 },
+  { id: hiddenId, name: '일탈의 연금술사', position: 5, color: 0x8460e5 },
+  { id: PROFILE_ROLES.upper, name: '기준', position: 9, color: 0 },
+];
+const tinyPng = PNG.sync.write(new PNG({ width: 1, height: 1 }));
+const iconUrl = `https://cdn.discordapp.com/role-icons/${hiddenId}/abcdef.png?size=64`;
+
+describe('Unified recording profile', () => {
+  let store, service, member, currentRoles;
+  beforeEach(() => {
+    store = new XpStore(':memory:');
+    for (const id of [userId, otherId]) store.activate(guildId, id, now, 1);
+    member = { userId, displayName: '오프레코드 회원', roleIds: [hiddenId] };
+    currentRoles = structuredClone(roles);
+    service = new XpProfile({
+      store,
+      discord: {
+        member: async () => member,
+        profileRoles: () => currentRoles,
+      },
+      clock: () => now,
+    });
+  });
+  afterEach(async () => {
+    await service.close();
+    store.close();
+  });
+  const interaction = (target = null, days = null) => ({
+    guildId,
+    user: { id: userId },
+    options: {
+      getInteger: (name) => (name === XP_KO.daysOption ? days : target),
+    },
+  });
+  const snapshot = () => ({
+    ...profileIdentity(member, currentRoles),
+    days: 7,
+    profile: store.profile(guildId, userId),
+    level: store.levelTarget(guildId, userId),
+    activity: store.activityRanks(guildId, userId, 7, now),
+    games: store.gameRecords(guildId, userId).total,
+  });
+
+  it('registers only the unified command with bounded optional level and period options', () => {
+    const commands = xpCommands();
+    expect(commands.map((entry) => entry.name)).not.to.include.members([
+      '랭크',
+      '레벨',
+      '게임전적',
+    ]);
+    const command = commands.find((entry) => entry.name === '프로필');
+    expect(command.options).to.have.length(2);
+    expect(command.options[0]).to.include({
+      name: '목표레벨',
+      min_value: 0,
+      required: false,
+    });
+    expect(command.options[1]).to.include({
+      name: '기간',
+      min_value: 1,
+      max_value: 30,
+      required: false,
+    });
+  });
+
+  it('uses exclusive actual role order, highest hidden role, and the configured Admin role', () => {
+    const outside = { id: '555555555555555555', name: '외부', position: 10 };
+    const second = { id: '666666666666666666', name: '두 번째', position: 7 };
+    member.roleIds = currentRoles
+      .map((entry) => entry.id)
+      .concat(outside.id, second.id, PROFILE_ROLES.admin);
+    const identity = profileIdentity(
+      member,
+      currentRoles.concat(outside, second),
+    );
+    expect(identity.hiddenRoles.map((entry) => entry.id)).to.deep.equal([
+      second.id,
+      hiddenId,
+    ]);
+    expect(identity.representative.id).to.equal(second.id);
+    expect(identity.admin).to.equal(true);
+    expect(
+      profileIdentity(member, [...currentRoles].reverse()).hiddenRoles,
+    ).to.have.length(1);
+    currentRoles[0].position = 9;
+    currentRoles[2].position = 3;
+    expect(profileIdentity(member, currentRoles).representative.id).to.equal(
+      hiddenId,
+    );
+    expect(() => profileIdentity(member, currentRoles.slice(1)))
+      .to.throw()
+      .with.property('code', 'PROFILE_ROLES_MISSING');
+  });
+
+  it('shows unknown gender for neither or both roles, and accurate single-role gender', () => {
+    for (const [ids, expected] of [
+      [[], '미확인'],
+      [[PROFILE_ROLES.female], '여자'],
+      [[PROFILE_ROLES.male], '남자'],
+      [[PROFILE_ROLES.female, PROFILE_ROLES.male], '미확인'],
+    ])
+      expect(
+        profileIdentity({ ...member, roleIds: ids }, roles).gender,
+      ).to.equal(expected);
+  });
+
+  it('ranks messages and voice separately, excludes departed and other-guild members, and keeps ties', () => {
+    store.activate(guildId, '555555555555555555', now, 1);
+    const insert = store.database.prepare(
+      'INSERT INTO xp_daily(guild_id,user_id,day,xp_milli,messages,voice_ms) VALUES(?,?,?,0,?,?)',
+    );
+    insert.run(guildId, userId, '2026-12-07', 10, 60000);
+    insert.run(guildId, otherId, '2026-12-13', 20, 60000);
+    insert.run(guildId, userId, '2026-12-06', 999, 999999);
+    insert.run('999999999999999999', otherId, '2026-12-13', 999, 999999);
+    insert.run(guildId, '555555555555555555', '2026-12-13', 999, 999999);
+    store.database
+      .prepare('UPDATE xp_members SET active=0 WHERE user_id=?')
+      .run('555555555555555555');
+    expect(store.activityRanks(guildId, userId, 7, now)).to.deep.equal({
+      messages: 10,
+      voiceMs: 60000,
+      messageRank: 2,
+      voiceRank: 1,
+    });
+    expect(store.activityRanks(guildId, userId, 1, now)).to.include({
+      messages: 0,
+      messageRank: 2,
+      voiceRank: 2,
+    });
+    expect(store.activityRanks(guildId, userId, 30, now)).to.include({
+      messages: 1009,
+      messageRank: 1,
+      voiceRank: 1,
+    });
+    expect(
+      store.activityRanks(guildId, '555555555555555555', 7, now),
+    ).to.include({ messageRank: null, voiceRank: null });
+  });
+
+  it('has readable contrast for bright, dark and uncolored roles against the actual panel and badge', () => {
+    const parse = (value) =>
+      [1, 3, 5].map((start) => parseInt(value.slice(start, start + 2), 16));
+    for (const color of [
+      0, 0x010101, 0x000080, 0xffffff, 0xffff00, 0xff0000, 0x8460e5,
+    ]) {
+      const palette = profilePalette(color);
+      expect(contrastRatio(parse(palette.text), [16, 21, 35])).to.be.at.least(
+        4.5,
+      );
+      expect(
+        contrastRatio(parse(palette.accent), parse(palette.badgeInk)),
+      ).to.be.at.least(4.5);
+    }
+  });
+
+  it('escapes nicknames and role labels, keeps all hidden roles, and renders the approved copy with achieved goals', () => {
+    member.displayName = '<script>&"오프레코드';
+    member.roleIds.push(PROFILE_ROLES.admin);
+    currentRoles[1].name = '<image href="https://invalid.example">';
+    const data = snapshot();
+    data.level = store.levelTarget(guildId, userId, 0);
+    const svg = profileSvg(data);
+    expect(svg)
+      .to.include('Recording...')
+      .and.include('오늘의 일탈, 경험치로 기록 중')
+      .and.include('Admin');
+    expect(svg).not.to.include('<script>').and.not.to.include('<image href=');
+    expect(svg)
+      .to.include('100%')
+      .and.not.to.match(/NaN|Infinity/);
+    data.hiddenRoles = Array.from({ length: 250 }, (_, index) => ({
+      name: `히든${index}`,
+      color: 0xffffff,
+    }));
+    const long = profileSvg(data);
+    expect(long).to.include('히든249');
+    expect(Number(/height="(\d+)"/.exec(long)[1])).to.be.lessThan(8192);
+  });
+
+  it('coalesces identical images while invalidating immediately on XP, activity, role color, nickname or Admin changes', async () => {
+    let renders = 0;
+    service.render = async () => {
+      renders += 1;
+      return tinyPng;
+    };
+    const changes = store.database
+      .prepare('SELECT total_changes() AS n')
+      .get().n;
+    const replies = await Promise.all([
+      service.reply(interaction(), now),
+      service.reply(interaction(), now),
+    ]);
+    expect(renders).to.equal(1);
+    expect(replies[0].files[0]).not.to.have.property('description');
+    expect(
+      replies[0].components[0].components.map((entry) => entry.label),
+    ).to.deep.equal(['상세 게임 전적', '서버 순위', '서버 통계']);
+    expect(
+      store.database.prepare('SELECT total_changes() AS n').get().n,
+    ).to.equal(changes);
+    for (const change of [
+      () =>
+        store.database
+          .prepare('UPDATE xp_members SET xp_milli=21852000 WHERE user_id=?')
+          .run(userId),
+      () => store.message(guildId, userId, 'new-message', now),
+      () => {
+        currentRoles[1].color = 0xffffff;
+      },
+      () => {
+        member.displayName = '새 닉네임';
+      },
+      () => {
+        member.roleIds.push(PROFILE_ROLES.admin);
+      },
+      () => {
+        member.roleIds = [];
+      },
+    ]) {
+      change();
+      await service.reply(interaction(), now);
+    }
+    expect(renders).to.equal(7);
+    expect(snapshot().level).to.include({ currentLevel: 25, targetLevel: 26 });
+    await service.reply(interaction(30, 30), now);
+    expect(renders).to.equal(8);
+  });
+
+  it('evicts expired and excess cards and rejects invalid target levels and period bounds', async () => {
+    let clock = now,
+      renders = 0;
+    service.clock = () => clock;
+    service.render = async () => {
+      renders += 1;
+      return tinyPng;
+    };
+    for (let index = 0; index < 20; index += 1) {
+      member.displayName = `회원${index}`;
+      await service.reply(interaction(), now);
+    }
+    expect(service.images.size).to.equal(16);
+    clock += 30001;
+    await service.reply(interaction(), now);
+    expect(renders).to.equal(21);
+    for (const [target, days, code] of [
+      [-1, 7, 'INVALID_LEVEL_TARGET'],
+      [null, 0, 'INVALID_PROFILE_PERIOD'],
+      [null, 31, 'INVALID_PROFILE_PERIOD'],
+    ]) {
+      let error;
+      try {
+        await service.reply(interaction(target, days), now);
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error?.code).to.equal(code);
+    }
+  });
+
+  it('deduplicates immutable icon downloads, validates PNGs, caches explicit logged failures briefly and rejects foreign URLs', async () => {
+    let calls = 0,
+      clock = now;
+    const warnings = [];
+    service.clock = () => clock;
+    service.onWarning = (error) => warnings.push(error.message);
+    service.fetcher = async () => {
+      calls += 1;
+      return new Response(tinyPng, {
+        headers: { 'content-type': 'image/png' },
+      });
+    };
+    const icons = await Promise.all([
+      service.icon(iconUrl),
+      service.icon(iconUrl),
+    ]);
+    expect(calls).to.equal(1);
+    expect(icons[0]).to.deep.equal(tinyPng);
+    await service.icon(iconUrl);
+    expect(calls).to.equal(1);
+    service.fetcher = async () => {
+      calls += 1;
+      return new Response('bad', { status: 503 });
+    };
+    const changed = iconUrl.replace('abcdef', '123abc');
+    expect(await service.icon(changed)).to.equal(null);
+    expect(await service.icon(changed)).to.equal(null);
+    expect(warnings).to.have.length(1);
+    clock += 30001;
+    await service.icon(changed);
+    expect(warnings).to.have.length(2);
+    let caught;
+    try {
+      await service.icon('https://invalid.example/role.png');
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught.message).to.include('Invalid Discord');
+    expect(service.pendingIcons.size).to.equal(0);
+  });
+
+  it('renders a real Korean PNG on a bounded worker and rejects excess queued work', async function () {
+    this.timeout(15000);
+    const reply = await service.reply(interaction(), now);
+    const image = PNG.sync.read(reply.files[0].attachment);
+    expect(image.width).to.equal(900);
+    expect(image.height).to.be.greaterThan(1496);
+    const pending = Array.from({ length: 4 }, () =>
+      service.render(profileSvg(snapshot())),
+    );
+    let caught;
+    try {
+      await service.render(profileSvg(snapshot()));
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.code).to.equal('PROFILE_BUSY');
+    await Promise.all(pending);
+    expect(service.jobs.size).to.equal(0);
+  });
+
+  it('sends button results as separate public replies without editing the original card, with current data and the selected period', async () => {
+    const economy = new XpEconomy(store, {
+      guildId,
+      discord: {
+        member: async (id) => ({
+          userId: id,
+          bot: false,
+          joinedAt: 1,
+          roleIds: [],
+        }),
+      },
+    });
+    try {
+      for (const action of ['games', 'ranking', 'stats']) {
+        let response;
+        const button = {
+          guildId,
+          user: { id: otherId },
+          customId: `xp:profile:${action}:${userId}:30`,
+          isButton: () => true,
+          isChatInputCommand: () => false,
+          deferReply: async (options) => {
+            expect(options).to.equal(undefined);
+          },
+          editReply: async (value) => {
+            response = value;
+          },
+          deferUpdate: () => {
+            throw new Error('Must not edit the original profile');
+          },
+        };
+        await handleXpInteraction(
+          button,
+          store,
+          { guildId, active: true, checkpoint() {} },
+          () => false,
+          economy,
+        );
+        const expected =
+          action === 'games'
+            ? gameRecordsReply(store.gameRecords(guildId, userId), userId)
+            : action === 'ranking'
+              ? xpRankingReply(store, guildId, otherId, 'xp', now)
+              : xpReply(
+                  store,
+                  {
+                    guildId,
+                    user: button.user,
+                    commandName: '통계',
+                    options: {
+                      getInteger: () => 30,
+                      getUser: () => null,
+                      getBoolean: () => false,
+                    },
+                  },
+                  now,
+                );
+        expect(response).to.deep.equal(expected);
+      }
+    } finally {
+      await economy.close();
+    }
+  });
+
+  it('rejects malformed profile buttons and cross-guild interactions instead of exposing records', async () => {
+    for (const customId of [
+      `xp:profile:games:${userId}:31`,
+      `xp:profile:games:invalid:7`,
+      `xp:profile:delete:${userId}:7`,
+    ])
+      expect(() => parseProfileButton(customId))
+        .to.throw()
+        .with.property('code', 'INVALID_PROFILE_COMPONENT');
+    let response;
+    await handleXpInteraction(
+      {
+        guildId: '999999999999999999',
+        user: { id: userId },
+        customId: `xp:profile:games:${userId}:7`,
+        isButton: () => true,
+        isChatInputCommand: () => false,
+        deferReply: async () => {},
+        editReply: async (value) => {
+          response = value;
+        },
+      },
+      store,
+      { guildId, active: true },
+    );
+    expect(response).to.equal(XP_KO.trackingUnavailable);
+  });
+
+  it('reads current role colors and icons directly from Gateway cache without REST requests', () => {
+    let requested = 0;
+    const guild = {
+      available: true,
+      roles: {
+        cache: new Map(
+          currentRoles.map((role) => [
+            role.id,
+            { ...role, iconURL: () => iconUrl },
+          ]),
+        ),
+        fetch: () => {
+          requested += 1;
+        },
+      },
+    };
+    const discord = createXpDiscord(
+      { isReady: () => true, guilds: { cache: new Map([[guildId, guild]]) } },
+      guildId,
+    );
+    expect(discord.profileRoles()[1]).to.include({ color: 0x8460e5, iconUrl });
+    guild.roles.cache.get(hiddenId).color = 0xffffff;
+    expect(discord.profileRoles()[1].color).to.equal(0xffffff);
+    expect(requested).to.equal(0);
+  });
+
+  it('shows only the first applicable casino, voice or chat tip, stripping its icon and preserving configured reduction', () => {
+    const tips = () => profileLevelTip(store, guildId, userId, now);
+    expect(tips())
+      .to.include('음성 채널')
+      .and.not.to.match(/\p{Extended_Pictographic}/u);
+    const insert = store.database.prepare(
+      `INSERT INTO xp_game_rounds(guild_id,user_id,game,amount_xp,payout_milli,outcome,settings_version,snapshot_json,generation,created_at)
+       VALUES(?,?,'slots',100,0,'legacy',0,'{}',1,?)`,
+    );
+    for (let index = 0; index < 10; index += 1)
+      insert.run(guildId, userId, now);
+    expect(tips())
+      .to.include('카지노 출석률')
+      .and.not.to.include('음성 채널')
+      .and.not.to.include('키보드');
+    store.database
+      .prepare('UPDATE xp_game_rounds SET created_at=?')
+      .run(now - 86400000);
+    expect(tips()).to.include('음성 채널');
+    store.database
+      .prepare(
+        'INSERT INTO xp_daily(guild_id,user_id,day,xp_milli,messages,voice_ms) VALUES(?,?,?,0,0,3600001)',
+      )
+      .run(guildId, userId, '2026-12-13');
+    expect(tips()).to.include('키보드').and.not.to.include('음성 채널');
+    store.database.prepare('UPDATE xp_daily SET messages=51').run();
+    expect(tips()).to.include('꾸준히');
+    const custom = profileLevelTip(
+      {
+        levelTips: () => ({
+          kinds: ['voice', 'chat'],
+          voiceMuteReductionPercent: 75,
+          settings: {
+            casinoText: '',
+            voiceText: '🎧 음소거 감소 {감소율}%',
+            chatText: '채팅 팁',
+            steadyText: '',
+          },
+        }),
+      },
+      guildId,
+      userId,
+      now,
+    );
+    expect(custom).to.equal('음소거 감소 75%');
+  });
+
+  it('combines archived lifetime games with current rounds while activity remains lifetime and period ranks exclude archived days', async () => {
+    store.database
+      .prepare(
+        'INSERT INTO xp_game_summary(guild_id,user_id,month,game,round_count,wagered_xp,payout_milli) VALUES(?,?,?, ?,5,500,600000)',
+      )
+      .run(guildId, userId, '2026-10', 'slots');
+    store.database
+      .prepare(
+        `INSERT INTO xp_game_rounds(guild_id,user_id,game,amount_xp,payout_milli,outcome,settings_version,snapshot_json,generation,created_at)
+       VALUES(?,?,'slots',100,0,'legacy',0,'{}',1,?)`,
+      )
+      .run(guildId, userId, now);
+    store.database
+      .prepare(
+        'INSERT INTO xp_activity_summary(guild_id,user_id,month,xp_milli,messages,voice_ms) VALUES(?,?,?,100000,90,3600000)',
+      )
+      .run(guildId, userId, '2026-10');
+    store.database
+      .prepare(
+        'INSERT INTO xp_daily(guild_id,user_id,day,xp_milli,messages,voice_ms) VALUES(?,?,?,10000,10,60000)',
+      )
+      .run(guildId, userId, '2026-12-13');
+    store.database
+      .prepare(
+        'UPDATE xp_members SET messages=100,voice_ms=3660000 WHERE user_id=?',
+      )
+      .run(userId);
+    let svg;
+    service.render = async (value) => {
+      svg = value;
+      return tinyPng;
+    };
+    await service.reply(interaction(), now);
+    expect(svg).to.include('100').and.to.include('1.02시간');
+    expect(store.gameRecords(guildId, userId).total).to.include({
+      roundCount: 6,
+      netXp: 0,
+    });
+    expect(store.activityRanks(guildId, userId, 7, now)).to.include({
+      messages: 10,
+      voiceMs: 60000,
+    });
+    expect(store.stats(guildId, userId, null, now)).to.include({
+      messages: 100,
+      voiceMs: 3660000,
+    });
+    currentRoles[1].unicodeEmoji = '✨';
+    const unicode = profileSvg(snapshot());
+    expect(unicode).to.include('font-family="Noto Emoji"').and.to.include('✨');
+    expect(profileSvg(snapshot(), tinyPng))
+      .to.include('data:image/png;base64')
+      .and.not.to.include('font-family="Noto Emoji"');
+  });
+
+  it('routes /프로필 through the public handler after checkpointing without legacy embeds', async () => {
+    let checkpoints = 0,
+      reply;
+    service.render = async () => tinyPng;
+    const command = {
+      ...interaction(),
+      commandName: XP_KO.profileCommand,
+      isChatInputCommand: () => true,
+      isButton: () => false,
+      deferReply: async (options) => {
+        expect(options).to.equal(undefined);
+      },
+      editReply: async (response) => {
+        reply = response;
+      },
+    };
+    await handleXpInteraction(
+      command,
+      store,
+      {
+        guildId,
+        active: true,
+        checkpoint() {
+          checkpoints += 1;
+        },
+      },
+      () => false,
+      null,
+      () => ({}),
+      service,
+    );
+    expect(checkpoints).to.equal(1);
+    expect(reply.files[0].name).to.equal('recording.png');
+    expect(reply).not.to.have.property('embeds');
+  });
+});

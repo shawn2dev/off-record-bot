@@ -43,6 +43,7 @@ import { WHEEL_ANIMATION_MS } from './xp-wheel-image.js';
 import { XpError } from './xp-errors.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { XpEconomy } from './xp-economy.js';
+import { XpProfile, parseProfileButton } from './xp-profile.js';
 import {
   createXpDiscord,
   createXpGuildAdmin,
@@ -52,6 +53,7 @@ import { activeXpGuild, XpGuildControl } from './xp-guild-control.js';
 import {
   economyCommands,
   economyReply,
+  gameRecordsReply,
   isEconomyCommand,
 } from './xp-economy-ui.js';
 import { readXpApiConfig, startXpApi } from './xp-api.js';
@@ -154,28 +156,22 @@ export function readXpConfig(environment = process.env) {
 }
 
 export function xpCommands() {
-  const rank = new SlashCommandBuilder()
-    .setName(XP_KO.rankCommand)
-    .setDescription(XP_KO.rankDescription);
-  rank.addUserOption((option) =>
+  const profile = new SlashCommandBuilder()
+    .setName(XP_KO.profileCommand)
+    .setDescription(XP_KO.profileDescription);
+  profile.addIntegerOption((option) =>
     option
-      .setName(XP_KO.memberOption)
-      .setDescription(XP_KO.profileMemberDescription),
-  );
-  const level = new SlashCommandBuilder()
-    .setName(XP_KO.levelCommand)
-    .setDescription(XP_KO.levelDescription);
-  level.addIntegerOption((option) =>
-    option
-      .setName(XP_KO.levelTargetOption)
-      .setDescription(XP_KO.levelTargetDescription)
+      .setName(XP_KO.profileTargetOption)
+      .setDescription(XP_KO.profileTargetDescription)
       .setMinValue(0)
       .setMaxValue(Number.MAX_SAFE_INTEGER),
   );
-  level.addUserOption((option) =>
+  profile.addIntegerOption((option) =>
     option
-      .setName(XP_KO.memberOption)
-      .setDescription(XP_KO.levelMemberDescription),
+      .setName(XP_KO.daysOption)
+      .setDescription(XP_KO.profileDaysDescription)
+      .setMinValue(1)
+      .setMaxValue(30),
   );
   const leaderboard = new SlashCommandBuilder()
     .setName(XP_KO.leaderboardCommand)
@@ -204,7 +200,7 @@ export function xpCommands() {
     .setName(XP_KO.attendanceCommand)
     .setDescription(XP_KO.attendanceDescription);
   return [
-    ...[rank, level, leaderboard, stats, attendance].map((command) =>
+    ...[profile, leaderboard, stats, attendance].map((command) =>
       command.toJSON(),
     ),
     ...economyCommands(),
@@ -420,6 +416,7 @@ export function handleXpInteraction(
   isStopping = () => false,
   economy = null,
   runtimeContext = () => ({}),
+  profile = null,
 ) {
   return withXpLogSource(interaction, () =>
     executeXpInteraction(
@@ -429,6 +426,7 @@ export function handleXpInteraction(
       isStopping,
       economy,
       runtimeContext,
+      profile,
     ),
   );
 }
@@ -440,6 +438,7 @@ async function executeXpInteraction(
   isStopping = () => false,
   economy = null,
   runtimeContext = () => ({}),
+  profile = null,
 ) {
   const startedAt = Date.now();
   const traceId = interaction.id ?? randomUUID();
@@ -447,6 +446,8 @@ async function executeXpInteraction(
   const isRankingButton =
     interaction.isButton?.() &&
     /^xp:ranking:(xp|total|streak)$/.test(interaction.customId);
+  const isProfileButton =
+    interaction.isButton?.() && interaction.customId?.startsWith('xp:profile:');
   const isEconomyComponent =
     interaction.customId?.startsWith('xe:') &&
     (interaction.isButton?.() || interaction.isStringSelectMenu?.());
@@ -461,7 +462,8 @@ async function executeXpInteraction(
       (isEconomyComponent && interaction.customId.startsWith('xe:casino:'))) &&
     interaction.customId.split(':')[2] === interaction.user.id &&
     interaction.message?.flags?.has(MessageFlags.Ephemeral);
-  if (!isCommand && !isRankingButton && !isEconomyComponent) return;
+  if (!isCommand && !isRankingButton && !isProfileButton && !isEconomyComponent)
+    return;
   interaction.xpFinalResponse = false;
   let reconcileReply = false;
   const finalReply = async (response) => {
@@ -623,10 +625,61 @@ async function executeXpInteraction(
       return;
     }
     if (economy) await economy.trusted(interaction.user.id);
-    if (isCommand || interaction.customId === 'xp:ranking:xp') {
+    if (
+      isCommand ||
+      isProfileButton ||
+      interaction.customId === 'xp:ranking:xp'
+    ) {
       tracker.checkpoint(timestamp);
     }
     phase = 'reply';
+    if (isCommand && interaction.commandName === XP_KO.profileCommand) {
+      if (!profile) throw new XpError('PROFILE_UNAVAILABLE');
+      await finalReply(await profile.reply(interaction, timestamp));
+      return;
+    }
+    if (isProfileButton) {
+      const selected = parseProfileButton(interaction.customId);
+      if (selected.action === 'games') {
+        if (!economy) throw new XpError('PROFILE_UNAVAILABLE');
+        await finalReply(
+          gameRecordsReply(
+            await economy.execute('game.records', interaction.user.id, {
+              userId: selected.userId,
+            }),
+            selected.userId,
+          ),
+        );
+      } else if (selected.action === 'ranking') {
+        await finalReply(
+          xpRankingReply(
+            store,
+            interaction.guildId,
+            interaction.user.id,
+            'xp',
+            timestamp,
+          ),
+        );
+      } else {
+        await finalReply(
+          xpReply(
+            store,
+            {
+              guildId: interaction.guildId,
+              user: interaction.user,
+              commandName: XP_KO.statsCommand,
+              options: {
+                getInteger: () => selected.days,
+                getBoolean: () => false,
+                getUser: () => null,
+              },
+            },
+            timestamp,
+          ),
+        );
+      }
+      return;
+    }
     await finalReply(
       isRankingButton
         ? xpRankingReply(
@@ -800,6 +853,15 @@ export async function runXpRuntime(
   let workerTimer;
   let api;
   const discord = createXpDiscord(client, config.guildId, store);
+  const profile = new XpProfile({
+    store,
+    discord,
+    onWarning: (error) =>
+      runtimeDiagnostic(
+        { code: 'PROFILE_ICON_FAILED', level: 'warning' },
+        error,
+      ),
+  });
   const economyAvailable = () =>
     tracker.active && !stopping && client.isReady();
   const isAvailable = () => economyAvailable() && !switching;
@@ -841,8 +903,12 @@ export async function runXpRuntime(
           await api?.close();
         } finally {
           await Promise.allSettled([...interactions]);
-          await guildControl.running;
-          await economy.close();
+          try {
+            await guildControl.running;
+            await economy.close();
+          } finally {
+            await profile.close();
+          }
         }
       } finally {
         try {
@@ -1196,6 +1262,7 @@ export async function runXpRuntime(
         gatewayPingMs: client.ws?.ping,
         switching,
       }),
+      profile,
     );
     interactions.add(task);
     void task.finally(() => interactions.delete(task));

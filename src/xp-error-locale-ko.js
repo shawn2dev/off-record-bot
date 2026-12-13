@@ -1,4 +1,11 @@
 export const XP_ERRORS_KO = Object.freeze({
+  PROFILE_BUSY: '프로필 생성 요청이 많습니다. 잠시 후 다시 시도해 주세요.',
+  PROFILE_ROLES_MISSING:
+    '히든 역할 구간의 기준 역할을 찾을 수 없습니다. 관리자에게 문의해 주세요.',
+  PROFILE_UNAVAILABLE: '프로필 이미지 생성기가 준비되지 않았습니다.',
+  INVALID_PROFILE_PERIOD: '프로필 기간은 1일에서 30일 사이로 선택해 주세요.',
+  INVALID_PROFILE_COMPONENT:
+    '유효하지 않은 프로필 버튼입니다. /프로필을 다시 실행해 주세요.',
   INVALID_STATS_OPTIONS: '전체 통계와 기간 옵션은 함께 지정할 수 없습니다.',
   AUDIT_BUSY: '관리 기록 검색이 진행 중입니다. 잠시 후 다시 시도해 주세요.',
   AUDIT_TIMEOUT:

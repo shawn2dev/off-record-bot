@@ -273,6 +273,16 @@ export function createXpDiscord(client, guildId, store) {
   };
   return {
     invalidateReadCache,
+    profileRoles() {
+      return [...guild().roles.cache.values()].map((role) => ({
+        id: role.id,
+        name: role.name,
+        position: role.position,
+        color: role.color,
+        iconUrl: role.iconURL?.({ extension: 'png', size: 64 }) ?? null,
+        unicodeEmoji: role.unicodeEmoji ?? null,
+      }));
+    },
     observeMember(member) {
       if (member.guild.id !== guildId) throw new XpError('INVALID_MEMBER');
       const value = normalizeDiscordMember(member);

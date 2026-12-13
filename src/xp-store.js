@@ -1675,6 +1675,37 @@ export class XpStore {
       }));
   }
 
+  activityRanks(guildId, userId, days, timestamp) {
+    const { firstDay, lastDay } = statsPeriod(days, timestamp);
+    return (
+      this.database
+        .prepare(
+          `
+        WITH activity AS (
+          SELECT user_id, SUM(messages) AS messages, SUM(voice_ms) AS voiceMs
+          FROM xp_daily WHERE guild_id = ? AND day BETWEEN ? AND ?
+          GROUP BY user_id
+        ), members AS (
+          SELECT m.user_id, COALESCE(a.messages, 0) AS messages,
+            COALESCE(a.voiceMs, 0) AS voiceMs
+          FROM xp_members m LEFT JOIN activity a ON a.user_id = m.user_id
+          WHERE m.guild_id = ? AND m.active = 1
+        )
+        SELECT messages, voiceMs,
+          (SELECT COUNT(*) + 1 FROM members WHERE messages > own.messages) AS messageRank,
+          (SELECT COUNT(*) + 1 FROM members WHERE voiceMs > own.voiceMs) AS voiceRank
+        FROM members own WHERE user_id = ?
+      `,
+        )
+        .get(guildId, firstDay, lastDay, guildId, userId) ?? {
+        messages: 0,
+        voiceMs: 0,
+        messageRank: null,
+        voiceRank: null,
+      }
+    );
+  }
+
   stats(guildId, userId, days, timestamp) {
     if (days === null) {
       const condition = `guild_id=?${userId ? ' AND user_id=?' : ''}`;

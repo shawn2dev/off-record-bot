@@ -705,27 +705,17 @@ describe('Lifetime game records', () => {
     );
   });
 
-  it('registers and dispatches Korean /게임전적 as a public read with overall totals before PVE/PVP per-game groups', async () => {
+  it('replaces /게임전적 registration while preserving its public reply for profile buttons and in-flight commands', async () => {
     history();
     const command = economyCommands().find((item) => item.name === '게임전적');
-    expect(command).to.include({
-      name: '게임전적',
-      description: XP_KO.gameRecordsDescription,
-    });
-    expect(command.options).to.have.length(1);
-    expect(command.options[0]).to.include({
-      name: '대상',
-      description: XP_KO.gameRecordsMemberDescription,
-      type: 6,
-      required: false,
-    });
+    expect(command).to.equal(undefined);
     expect(isEconomyCommand('게임전적')).to.equal(true);
     expect(isEconomyCommand('도박전적')).to.equal(false);
     expect(xpCommands().some((item) => item.name === '도박전적')).to.equal(
       false,
     );
     expect(xpCommands().some((item) => item.name === '게임전적')).to.equal(
-      true,
+      false,
     );
     const responses = [];
     const interaction = {

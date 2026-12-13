@@ -507,8 +507,7 @@ describe('XP commands and configuration', () => {
   it('registers Korean XP and economy commands with a bounded activity window', () => {
     const commands = xpCommands();
     expect(commands.map((command) => command.name)).to.deep.equal([
-      '랭크',
-      '레벨',
+      '프로필',
       '순위',
       '통계',
       '출석',
@@ -516,7 +515,6 @@ describe('XP commands and configuration', () => {
       '카지노금지',
       '상점',
       '내구매',
-      '게임전적',
       '경험치선물',
       '경험치추가',
       '경험치제거',
@@ -535,6 +533,7 @@ describe('XP commands and configuration', () => {
         expect([
           '대상',
           '목표',
+          '목표레벨',
           '기간',
           '전체',
           '경험치',
