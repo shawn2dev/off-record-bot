@@ -1225,7 +1225,7 @@ npm run xp:register
 npm run xp:start
 ```
 
-Commands: `/프로필 [목표레벨] [기간]`, `/순위`, `/통계 [기간] [대상]`, `/출석`,
+Commands: `/프로필 [대상] [목표레벨] [기간]`, `/순위`, `/통계 [기간] [대상]`, `/출석`,
 `/대시보드`, `/상점`, `/내구매`, `/경험치선물`, `/경험치추가`, `/경험치제거`,
 `/경험치추첨`, `/슬롯`, `/돌림판`, `/홀짝`,
 `/주사위`. Administrative commands require their current application
@@ -1240,13 +1240,20 @@ their existing response visibility.
 
 `/프로필` replaces `/랭크`, `/레벨` and `/게임전적`; re-register guild commands
 after deployment. It displays a public **Recording...** PNG with the subtitle
-**오늘의 일탈, 경험치로 기록 중**, the invoking member's server nickname, avatar, gender,
+**오늘의 일탈, 경험치로 기록 중**, the selected member's server nickname, avatar, gender,
 owned hidden roles, level progress, current XP and rank, lifetime activity,
-period activity with separate message/voice ranks, and lifetime game totals.
+period activity with separate message/voice ranks, and game totals.
+Optional `대상` defaults to the invoking member and accepts other current human
+guild members without administrator permissions. Identity, avatar, level tips,
+all metrics and the detailed-game button use that selected member.
 Its optional `목표레벨` defaults to the next level. `기간` defaults to 7 and
 accepts 1–30 Korean calendar days including today; period ties share rank and
 only active members participate. Lifetime games combine monthly summaries and
 remaining details; lifetime activity uses the preserved member counters.
+Omitting `기간` keeps lifetime game totals, even though activity defaults to 7
+days. Explicitly choosing 1–30 days (including 7) instead shows **최근 N일 게임
+전적**, filtered at Korean calendar-day boundaries using retained details only.
+An empty game period shows zero totals, never lifetime fallback.
 
 Gender is female for role `1448361611021520948`, male for
 `1448361509288935465`, and **미확인** when neither or both are present. Hidden
@@ -1263,7 +1270,8 @@ Profile numbers show at most two decimal places; XP remains integral. Voice
 activity is shown in whole hours and minutes.
 
 The three buttons send **new public messages**, never update the card:
-**상세 게임 전적** shows the card owner's current lifetime records,
+**상세 게임 전적** shows the card owner's current lifetime records or the
+explicitly selected game period,
 **서버 순위** preserves `/순위`, and **서버 통계** preserves `/통계` using the
 card's selected period. Other current members can use these read-only buttons.
 Guild, current membership and component inputs are checked on every click.

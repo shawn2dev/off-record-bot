@@ -49,7 +49,7 @@ export function profileIdentity(member, roles) {
 
 export function parseProfileButton(customId) {
   const match =
-    /^xp:profile:(games|ranking|stats):(\d{17,20}):(30|[12]\d|[1-9])$/.exec(
+    /^xp:profile:(games|period-games|ranking|stats):(\d{17,20}):(30|[12]\d|[1-9])$/.exec(
       customId,
     );
   if (!match) throw new XpError('INVALID_PROFILE_COMPONENT');
@@ -67,12 +67,15 @@ export function profileLevelTip(store, guildId, userId, timestamp) {
   );
 }
 
-function buttons(userId, days) {
+function buttons(userId, days, gamesDays) {
   return [
     new ActionRowBuilder()
       .addComponents(
         ...[
-          ['games', XP_KO.profileGamesButton],
+          [
+            gamesDays === null ? 'games' : 'period-games',
+            XP_KO.profileGamesButton,
+          ],
           ['ranking', XP_KO.profileRankingButton],
           ['stats', XP_KO.profileStatsButton],
         ].map(([action, label]) =>
@@ -310,17 +313,21 @@ export class XpProfile {
 
   async reply(interaction, timestamp) {
     const guildId = interaction.guildId;
-    const userId = interaction.user.id;
-    const days = interaction.options.getInteger(XP_KO.daysOption) ?? 7;
+    const userId =
+      interaction.options.getUser(XP_KO.memberOption)?.id ??
+      interaction.user.id;
+    const gamesDays = interaction.options.getInteger(XP_KO.daysOption);
+    const days = gamesDays ?? 7;
     if (!Number.isInteger(days) || days < 1 || days > 30)
       throw new XpError('INVALID_PROFILE_PERIOD');
     const member = await this.discord.member(userId, { cached: true });
-    if (!member) throw new XpError('INVALID_MEMBER');
+    if (!member || member.bot) throw new XpError('INVALID_MEMBER');
     const data = {
       ...profileIdentity(member, this.discord.profileRoles()),
       guildId,
       userId,
       days,
+      gamesDays,
       profile: this.store.profile(guildId, userId),
       level: this.store.levelTarget(
         guildId,
@@ -328,7 +335,11 @@ export class XpProfile {
         interaction.options.getInteger(XP_KO.profileTargetOption),
       ),
       activity: this.store.activityRanks(guildId, userId, days, timestamp),
-      games: this.store.gameRecords(guildId, userId).total,
+      games: this.store.gameRecords(
+        guildId,
+        userId,
+        gamesDays === null ? null : { days: gamesDays, timestamp },
+      ).total,
       tip: profileLevelTip(this.store, guildId, userId, timestamp),
     };
     const startXp = xpForLevel(
@@ -379,7 +390,7 @@ export class XpProfile {
     }
     return {
       files: [{ attachment: bytes, name: 'recording.png' }],
-      components: buttons(userId, days),
+      components: buttons(userId, days, gamesDays),
       allowedMentions: { parse: [] },
     };
   }

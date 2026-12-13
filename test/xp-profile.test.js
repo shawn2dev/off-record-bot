@@ -58,11 +58,12 @@ describe('Unified recording profile', () => {
     await service.close();
     store.close();
   });
-  const interaction = (target = null, days = null) => ({
+  const interaction = (target = null, days = null, targetUser = null) => ({
     guildId,
     user: { id: userId },
     options: {
       getInteger: (name) => (name === XP_KO.daysOption ? days : target),
+      getUser: () => targetUser,
     },
   });
   const snapshot = () => ({
@@ -82,18 +83,136 @@ describe('Unified recording profile', () => {
       '게임전적',
     ]);
     const command = commands.find((entry) => entry.name === '프로필');
-    expect(command.options).to.have.length(2);
+    expect(command.options).to.have.length(3);
     expect(command.options[0]).to.include({
+      name: '대상',
+      type: 6,
+      required: false,
+    });
+    expect(command.options[1]).to.include({
       name: '목표레벨',
       min_value: 0,
       required: false,
     });
-    expect(command.options[1]).to.include({
+    expect(command.options[2]).to.include({
       name: '기간',
       min_value: 1,
       max_value: 30,
       required: false,
     });
+  });
+
+  it('uses the selected member for identity, avatar, all metrics, tips and buttons without administrator permissions', async () => {
+    const selected = {
+      userId: otherId,
+      displayName: '다른 회원',
+      roleIds: [hiddenId, PROFILE_ROLES.female, PROFILE_ROLES.admin],
+      avatarUrl: `https://cdn.discordapp.com/avatars/${otherId}/abcdef.png`,
+    };
+    const reads = [];
+    service.discord.member = async (id, options) => {
+      reads.push(id);
+      expect(options).to.deep.equal({ cached: true });
+      return id === otherId ? selected : member;
+    };
+    service.fetcher = async () =>
+      new Response(tinyPng, { headers: { 'content-type': 'image/png' } });
+    store.database
+      .prepare(
+        'UPDATE xp_members SET xp_milli=25000000,messages=9876,voice_ms=125400000 WHERE user_id=?',
+      )
+      .run(otherId);
+    store.database
+      .prepare(
+        'INSERT INTO xp_daily(guild_id,user_id,day,xp_milli,messages,voice_ms) VALUES(?,?,?,0,432,7200000)',
+      )
+      .run(guildId, otherId, '2026-12-13');
+    let svg;
+    service.render = async (value) => {
+      svg = value;
+      return tinyPng;
+    };
+    const reply = await service.reply(
+      interaction(30, null, { id: otherId }),
+      now,
+    );
+    expect(reads).to.deep.equal([otherId]);
+    expect(svg)
+      .to.include('다른 회원')
+      .and.include('Admin')
+      .and.include('여자');
+    expect(svg)
+      .to.include('25,000 xp')
+      .and.include('9,876')
+      .and.include('34시간 50분')
+      .and.include('432')
+      .and.include('꾸준히');
+    expect(svg)
+      .to.include(tinyPng.toString('base64'))
+      .and.not.to.include(member.displayName);
+    for (const button of reply.components[0].components)
+      expect(parseProfileButton(button.custom_id).userId).to.equal(otherId);
+  });
+
+  it('keeps lifetime games by default but applies explicitly selected 1, 7 and 30-day windows without summary or empty-period fallback', async () => {
+    const insert = store.database
+      .prepare(`INSERT INTO xp_game_rounds(guild_id,user_id,game,amount_xp,payout_milli,outcome,settings_version,snapshot_json,generation,created_at)
+      VALUES(?,?,'slots',?,0,'legacy',0,'{}',1,?)`);
+    insert.run(guildId, userId, 100, now - 8 * 86400000);
+    insert.run(guildId, userId, 321, now - 2 * 86400000);
+    store.database
+      .prepare(
+        "INSERT INTO xp_game_summary(guild_id,user_id,month,game,round_count,wagered_xp,payout_milli) VALUES(?,?,'2026-10','slots',5,500,600000)",
+      )
+      .run(guildId, userId);
+    const read = store.gameRecords.bind(store),
+      totals = [];
+    store.gameRecords = (guild, user, period) => {
+      const records = read(guild, user, period);
+      totals.push(records.total);
+      return records;
+    };
+    const images = [];
+    service.render = async (svg) => {
+      images.push(svg);
+      return tinyPng;
+    };
+    for (const [days, count, wagered] of [
+      [null, 7, 921],
+      [7, 1, 321],
+      [30, 2, 421],
+      [1, 0, 0],
+    ]) {
+      const reply = await service.reply(interaction(null, days), now);
+      expect(totals.at(-1)).to.include({
+        roundCount: count,
+        wageredXp: wagered,
+      });
+      expect(images.at(-1)).to.include(
+        days === null
+          ? XP_KO.profileCard.games
+          : XP_KO.gameRecordsPeriodLabel(days),
+      );
+      expect(
+        parseProfileButton(reply.components[0].components[0].custom_id),
+      ).to.deep.equal({
+        action: days === null ? 'games' : 'period-games',
+        userId,
+        days: days ?? 7,
+      });
+    }
+    expect(images).to.have.length(4);
+  });
+
+  it('rejects unavailable or bot targets without falling back to the invoking member', async () => {
+    for (const selected of [null, { userId: otherId, bot: true }]) {
+      service.discord.member = async () => selected;
+      await service.reply(interaction(null, null, { id: otherId }), now).then(
+        () => expect.fail('Invalid selected members must be rejected.'),
+        (error) => expect(error.code).to.equal('INVALID_MEMBER'),
+      );
+    }
+    expect(service.images.size).to.equal(0);
   });
 
   it('uses exclusive actual role order, highest hidden role, and the configured Admin role', () => {
@@ -535,6 +654,73 @@ describe('Unified recording profile', () => {
                   now,
                 );
         expect(response).to.deep.equal(expected);
+      }
+    } finally {
+      await economy.close();
+    }
+  });
+
+  it('shows selected-member period details in a new public message while preserving legacy lifetime buttons', async () => {
+    const economy = new XpEconomy(store, {
+      guildId,
+      clock: () => now,
+      discord: {
+        member: async (id) => ({
+          userId: id,
+          bot: false,
+          joinedAt: 1,
+          roleIds: [],
+        }),
+      },
+    });
+    const insert = store.database
+      .prepare(`INSERT INTO xp_game_rounds(guild_id,user_id,game,amount_xp,payout_milli,outcome,settings_version,snapshot_json,generation,created_at)
+      VALUES(?,?,'slots',100,200000,'legacy',0,'{}',1,?)`);
+    insert.run(guildId, otherId, now - 8 * 86400000);
+    insert.run(guildId, otherId, now);
+    try {
+      for (const action of ['period-games', 'games']) {
+        let reply;
+        await handleXpInteraction(
+          {
+            guildId,
+            user: { id: userId },
+            customId: `xp:profile:${action}:${otherId}:7`,
+            isButton: () => true,
+            isChatInputCommand: () => false,
+            deferReply: async (options) => expect(options).to.equal(undefined),
+            editReply: async (response) => {
+              reply = response;
+            },
+            deferUpdate: () => {
+              throw new Error('Must not edit the original card.');
+            },
+          },
+          store,
+          { guildId, active: true, checkpoint() {} },
+          () => false,
+          economy,
+        );
+        const days = action === 'period-games' ? 7 : null;
+        expect(reply).to.deep.equal(
+          gameRecordsReply(
+            store.gameRecords(
+              guildId,
+              otherId,
+              days === null ? null : { days, timestamp: now },
+            ),
+            otherId,
+            days,
+          ),
+        );
+        expect(reply.embeds[0].fields[0].name).to.equal(
+          days === null
+            ? XP_KO.gameRecordsTotalLabel
+            : XP_KO.gameRecordsPeriodLabel(days),
+        );
+        expect(reply.embeds[0].fields[0].value).to.include(
+          days === null ? '2회' : '1회',
+        );
       }
     } finally {
       await economy.close();

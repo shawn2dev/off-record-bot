@@ -431,7 +431,12 @@ export function profileSvg(data, icon = null, avatar = null) {
     data.activity.voiceMs,
     data.activity,
   );
-  svg += section('04', copy.games);
+  svg += section(
+    '04',
+    data.gamesDays == null
+      ? copy.games
+      : XP_KO.gameRecordsPeriodLabel(data.gamesDays),
+  );
   svg += rect(58, y, 784, 184, palette.panel, palette.line, radius);
   svg += `<path d="M450 ${y}v184M58 ${y + 92}H842" stroke="${palette.line}"/>`;
   const game = data.games;

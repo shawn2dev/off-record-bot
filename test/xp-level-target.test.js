@@ -54,16 +54,17 @@ describe('Target level progress', () => {
     const command = xpCommands().find((item) => item.name === '프로필');
     expect(command.description).to.equal(XP_KO.profileDescription);
     expect(command.options.map((option) => option.name)).to.deep.equal([
+      '대상',
       '목표레벨',
       '기간',
     ]);
-    expect(command.options[0]).to.include({
+    expect(command.options[1]).to.include({
       type: 4,
       required: false,
       min_value: 0,
       max_value: Number.MAX_SAFE_INTEGER,
     });
-    expect(command.options[1]).to.include({
+    expect(command.options[2]).to.include({
       type: 4,
       required: false,
       min_value: 1,

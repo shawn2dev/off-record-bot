@@ -159,6 +159,11 @@ export function xpCommands() {
   const profile = new SlashCommandBuilder()
     .setName(XP_KO.profileCommand)
     .setDescription(XP_KO.profileDescription);
+  profile.addUserOption((option) =>
+    option
+      .setName(XP_KO.memberOption)
+      .setDescription(XP_KO.profileViewMemberDescription),
+  );
   profile.addIntegerOption((option) =>
     option
       .setName(XP_KO.profileTargetOption)
@@ -640,14 +645,17 @@ async function executeXpInteraction(
     }
     if (isProfileButton) {
       const selected = parseProfileButton(interaction.customId);
-      if (selected.action === 'games') {
+      if (selected.action === 'games' || selected.action === 'period-games') {
         if (!economy) throw new XpError('PROFILE_UNAVAILABLE');
+        const days = selected.action === 'period-games' ? selected.days : null;
         await finalReply(
           gameRecordsReply(
             await economy.execute('game.records', interaction.user.id, {
               userId: selected.userId,
+              ...(days === null ? {} : { days }),
             }),
             selected.userId,
+            days,
           ),
         );
       } else if (selected.action === 'ranking') {

@@ -68,13 +68,22 @@ const payload = (content, components = [], embeds = []) => ({
   allowedMentions: mentions,
 });
 
-export function gameRecordsReply(records, userId) {
+export function gameRecordsReply(records, userId, days = null) {
   const embed = new EmbedBuilder()
     .setTitle(XP_KO.gameRecordsCommand)
     .setDescription(`<@${userId}>`)
     .setColor(0x24805a)
-    .addFields(gameRecordFields(records))
-    .setFooter({ text: XP_KO.gameRecordsHelp });
+    .addFields(
+      gameRecordFields(
+        records,
+        days === null
+          ? XP_KO.gameRecordsTotalLabel
+          : XP_KO.gameRecordsPeriodLabel(days),
+      ),
+    )
+    .setFooter({
+      text: days === null ? XP_KO.gameRecordsHelp : XP_KO.gameRecordsPeriodHelp,
+    });
   return payload('', [], [embed.toJSON()]);
 }
 const cut = (text, max) => {

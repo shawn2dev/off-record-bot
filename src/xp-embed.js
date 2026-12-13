@@ -1,9 +1,12 @@
 import { XP_KO } from './xp-locale-ko.js';
 
-export function gameRecordFields(records) {
+export function gameRecordFields(
+  records,
+  totalLabel = XP_KO.gameRecordsTotalLabel,
+) {
   return [
     {
-      name: XP_KO.gameRecordsTotalLabel,
+      name: totalLabel,
       value: `${XP_KO.gameRecordValue(records.total)}\n\n${XP_KO.gameRecordsDivider}`,
       inline: false,
     },

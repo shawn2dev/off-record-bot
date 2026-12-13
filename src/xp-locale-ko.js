@@ -27,7 +27,10 @@ export const XP_KO = Object.freeze({
   profileDescription: '레벨, 활동 순위와 게임 전적을 한 장으로 확인합니다.',
   profileTargetOption: '목표레벨',
   profileTargetDescription: '목표 레벨입니다. 기본값은 바로 다음 레벨입니다.',
-  profileDaysDescription: '활동 통계 기간입니다. 기본 7일, 최대 30일입니다.',
+  profileDaysDescription:
+    '활동·게임 전적 기간(1~30일)입니다. 생략하면 활동 7일·게임 전체를 표시합니다.',
+  profileViewMemberDescription:
+    '프로필을 확인할 회원입니다. 생략하면 본인 프로필을 표시합니다.',
   profileCard: Object.freeze({
     title: 'Recording...',
     subtitle: '오늘의 일탈, 경험치로 기록 중',
@@ -517,6 +520,8 @@ export const XP_KO = Object.freeze({
   gameRecordsMemberDescription:
     '전적을 확인할 회원입니다. 선택하지 않으면 본인을 조회합니다.',
   gameRecordsTotalLabel: '전체 게임 전적',
+  gameRecordsPeriodLabel: (days) => `최근 ${days}일 게임 전적`,
+  gameRecordsPeriodHelp: `${gameRecordsRateHelp} · 오늘 포함 · 한국 시간 기준`,
   gameRecordsPveLabel: 'PVE',
   gameRecordsPvpLabel: 'PVP',
   gameRecordsDivider: '─'.repeat(24),

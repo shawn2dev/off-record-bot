@@ -632,6 +632,35 @@ describe('Lifetime game records', () => {
     );
   });
 
+  it('supports validated selected-member game periods using the trusted clock without writes', async () => {
+    const timestamp = Date.parse('2026-12-13T12:00:00+09:00');
+    economy.clock = () => timestamp;
+    round('slots', 100, 200000, otherId, guildId, 1, timestamp);
+    round('wheel', 100, 0, otherId, guildId, 1, timestamp - 8 * 86400000);
+    round('slots', 100, 900000, userId, guildId, 1, timestamp);
+    const before = store.database
+      .prepare('SELECT total_changes() AS n')
+      .get().n;
+    for (const days of [1, 7, 30]) {
+      const records = await economy.execute('game.records', userId, {
+        userId: otherId,
+        days,
+      });
+      expect(records).to.deep.equal(
+        store.gameRecords(guildId, otherId, { days, timestamp }),
+      );
+      expect(records.total.roundCount).to.equal(days === 30 ? 2 : 1);
+    }
+    for (const days of [undefined, null, 0, -1, 31, 1.5, '7', NaN])
+      await expectRejected(
+        economy.execute('game.records', userId, { userId: otherId, days }),
+        'INVALID_PROFILE_PERIOD',
+      );
+    expect(
+      store.database.prepare('SELECT total_changes() AS n').get().n,
+    ).to.equal(before);
+  });
+
   it('rejects invalid overrides, invalid targets, bots and departed or stale members instead of falling back to self or server totals', async () => {
     history();
     for (const input of [

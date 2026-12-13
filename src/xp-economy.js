@@ -427,14 +427,25 @@ export class XpEconomy {
       case 'pvp.cancel':
         return this.pvp.execute(action, actor, input);
       case 'game.records': {
-        if (Object.keys(input).some((key) => key !== 'userId'))
+        if (Object.keys(input).some((key) => !['userId', 'days'].includes(key)))
           fail('INVALID_TRANSACTION');
+        if (
+          Object.hasOwn(input, 'days') &&
+          (!Number.isInteger(input.days) || input.days < 1 || input.days > 30)
+        )
+          fail('INVALID_PROFILE_PERIOD');
         const targetId = Object.hasOwn(input, 'userId')
           ? input.userId
           : actor.userId;
         if (targetId !== actor.userId)
           await this.trusted(targetId, { cached: true });
-        return this.store.gameRecords(this.guildId, targetId);
+        return this.store.gameRecords(
+          this.guildId,
+          targetId,
+          Object.hasOwn(input, 'days')
+            ? { days: input.days, timestamp: this.clock() }
+            : null,
+        );
       }
       case 'game.odds':
         return this.gameOdds(input);
