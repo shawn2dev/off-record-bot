@@ -216,6 +216,75 @@ function fixture(store) {
 }
 
 describe('Trusted Discord economy adapter', () => {
+  it('creates and edits managed embeds without mentions and checks channel guild permissions', async () => {
+    const { discord, client } = fixture();
+    const calls = [];
+    const channel = {
+      guildId,
+      type: ChannelType.GuildText,
+      permissionsFor: () =>
+        permissions(
+          PermissionFlagsBits.ViewChannel,
+          PermissionFlagsBits.SendMessages,
+          PermissionFlagsBits.EmbedLinks,
+        ),
+    };
+    client.channels = { fetch: async () => channel };
+    client.rest.post = client.rest.patch = async (route, request) => {
+      calls.push({ route, body: request.body });
+      return { id: userId };
+    };
+    const body = {
+      embeds: [{ title: '공지' }],
+      allowed_mentions: { parse: ['everyone'] },
+    };
+    await discord.managedEmbedMessage(
+      'create',
+      roleId,
+      null,
+      body,
+      'unique-nonce',
+    );
+    await discord.managedEmbedMessage('edit', roleId, userId, body);
+    expect(calls[0].route).to.equal(`/channels/${roleId}/messages`);
+    expect(calls[0].body).to.include({
+      nonce: 'unique-nonce',
+      enforce_nonce: true,
+    });
+    expect(calls[1].route).to.equal(`/channels/${roleId}/messages/${userId}`);
+    for (const call of calls)
+      expect(call.body.allowed_mentions).to.deep.equal({
+        parse: [],
+        replied_user: false,
+      });
+    channel.guildId = userId;
+    await discord
+      .managedEmbedMessage('create', roleId, null, body, 'nonce')
+      .then(
+        () => expect.fail('Expected a guild permission error'),
+        (error) => expect(error.code).to.equal('LOG_CHANNEL'),
+      );
+    expect(calls).to.have.length(2);
+  });
+
+  it('removes managed messages idempotently after channel deletion without hiding access errors', async () => {
+    const { discord, client } = fixture();
+    for (const code of [10003, 10008, 50013]) {
+      client.rest.delete = async () => {
+        throw Object.assign(new Error('Discord failure'), { code });
+      };
+      if (code === 50013) {
+        await discord.managedEmbedMessage('delete', roleId, userId).then(
+          () => expect.fail('Expected a Discord access error'),
+          (error) => expect(error.code).to.equal(code),
+        );
+      } else
+        expect(
+          await discord.managedEmbedMessage('delete', roleId, userId),
+        ).to.equal(null);
+    }
+  });
+
   it('lists only server text/announcement channels in category order, caches reads and freshly checks permissions for log posts', async () => {
     const { discord, guild, client } = fixture();
     const channel = {

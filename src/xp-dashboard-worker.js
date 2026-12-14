@@ -14,7 +14,7 @@ const policy = [
   "script-src 'self'",
   "style-src 'self'",
   'connect-src https://off-record-xp-api.cbycdy2.workers.dev',
-  "img-src 'self' https://cdn.discordapp.com https://media.discordapp.net",
+  "img-src 'self' https:",
   "font-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",

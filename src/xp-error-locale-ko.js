@@ -1,4 +1,17 @@
 export const XP_ERRORS_KO = Object.freeze({
+  INVALID_EMBED:
+    '임베드 입력이 올바르지 않습니다. 이름·URL·필수 항목과 Discord 글자 수 제한을 확인해 주세요.',
+  EMBED_NOT_FOUND: '저장된 임베드 또는 게시물을 찾을 수 없습니다.',
+  EMBED_NAME_CONFLICT:
+    '같은 이름이 이미 있습니다. 다른 고유 이름을 지정해 주세요.',
+  EMBED_CONFLICT:
+    '다른 변경사항이 먼저 저장되었습니다. 새로 불러온 뒤 다시 시도해 주세요.',
+  EMBED_IN_USE:
+    '이 임베드를 사용하는 게시물이 있습니다. 먼저 게시물을 다른 임베드로 바꾸거나 삭제해 주세요.',
+  EMBED_DELIVERY_FAILED:
+    'Discord 메시지를 갱신하지 못했습니다. 채널과 봇 권한을 확인한 뒤 재시도해 주세요.',
+  EMBED_UNCERTAIN:
+    '게시 완료 여부를 확인하지 못했습니다. Discord 채널에 이미 게시되었는지 확인한 뒤 재시도해 주세요.',
   PROFILE_BUSY: '프로필 생성 요청이 많습니다. 잠시 후 다시 시도해 주세요.',
   PROFILE_ROLES_MISSING:
     '히든 역할 구간의 기준 역할을 찾을 수 없습니다. 관리자에게 문의해 주세요.',

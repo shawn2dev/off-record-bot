@@ -17,6 +17,7 @@ import {
 import { readXpApiConfig } from './xp-api-config.js';
 import { ROLE_PERMISSION_CATALOG } from './xp-role-policy.js';
 import { xpDataEpoch } from './xp-data-epoch.js';
+import { XpManagedEmbeds } from './xp-managed-embeds.js';
 import {
   HOSTING_CHUNK_BYTES,
   hostingChunkPath,
@@ -100,8 +101,11 @@ function manageFlag(url) {
   return raw === 'true';
 }
 
-function readJson(request, binary = false) {
-  const limit = binary ? HOSTING_CHUNK_BYTES : BODY_LIMIT;
+function readJson(
+  request,
+  binary = false,
+  limit = binary ? HOSTING_CHUNK_BYTES : BODY_LIMIT,
+) {
   if (
     typeof request.headers['content-type'] !== 'string' ||
     !(
@@ -220,6 +224,7 @@ export class XpApi {
     this.hosting = hosting;
     this.onDatabaseRestore = onDatabaseRestore;
     this.downloads = new Set();
+    this.embeds = new XpManagedEmbeds({ store, discord, clock });
   }
 
   available() {
@@ -509,7 +514,13 @@ export class XpApi {
         url.pathname.startsWith('/api/owner/hosting/');
       if (ownerHosting && session.user.id !== XP_OWNER_ID)
         throw new XpApiError('FORBIDDEN', 403);
-      let body = write && !ownerHosting ? await readJson(request) : null;
+      const bodyLimit = url.pathname.startsWith('/api/embeds/')
+        ? 131072
+        : BODY_LIMIT;
+      let body =
+        write && !ownerHosting
+          ? await readJson(request, false, bodyLimit)
+          : null;
       if (url.pathname === '/auth/logout' && request.method === 'POST') {
         assertBody(body, []);
         response.setHeader('Set-Cookie', this.auth.logout(session.sessionHash));
@@ -645,6 +656,10 @@ export class XpApi {
     const execute = (action, input = {}) =>
       this.economy.execute(action, actor.userId, input);
     const path = url.pathname;
+    if (path.startsWith('/api/embeds/')) {
+      requirePermission('embeds.manage');
+      return this.embeds.route(guildId, actor.userId, method, url, body);
+    }
     if (
       path === '/api/owner/hosting' ||
       path.startsWith('/api/owner/hosting/')
@@ -1098,6 +1113,7 @@ export class XpApi {
 
   async close() {
     this.closed = true;
+    await this.embeds.close();
     this.gate.close();
     for (const response of this.downloads) response.destroy();
     await Promise.allSettled([...this.inFlight]);
@@ -1160,6 +1176,10 @@ export async function startXpApi(options) {
       },
       error,
     ),
+  );
+  api.embeds.start(
+    () => api.config.guildId,
+    () => !api.closed && api.isAvailable(),
   );
   const timer = setInterval(() => {
     try {

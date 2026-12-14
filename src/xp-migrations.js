@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 17;
+const SCHEMA_VERSION = 18;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -637,6 +637,36 @@ export function migrateXpDatabase(database, onBalanceRounded) {
         update.run(balance, member.guild_id, member.user_id);
         onBalanceRounded?.(member, balance, timestamp);
       }
+    }
+    if (version < 18) {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_embed_templates (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL,
+          name TEXT NOT NULL COLLATE NOCASE, document_json TEXT NOT NULL,
+          version INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+          UNIQUE(guild_id,name), UNIQUE(guild_id,id)
+        );
+        CREATE TABLE IF NOT EXISTS xp_embed_posts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL,
+          name TEXT NOT NULL COLLATE NOCASE, template_id INTEGER NOT NULL,
+          channel_id TEXT NOT NULL, message_id TEXT, nonce TEXT NOT NULL,
+          version INTEGER NOT NULL, synced_version INTEGER NOT NULL DEFAULT 0,
+          state TEXT NOT NULL CHECK(state IN ('pending','working','synced','failed')),
+          deleting INTEGER NOT NULL DEFAULT 0 CHECK(deleting IN (0,1)),
+          attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER NOT NULL,
+          error_code TEXT, sending_at INTEGER, UNIQUE(guild_id,name),
+          FOREIGN KEY(guild_id,template_id) REFERENCES xp_embed_templates(guild_id,id),
+          UNIQUE(guild_id,channel_id,message_id)
+        );
+        CREATE INDEX IF NOT EXISTS xp_embed_posts_queue ON xp_embed_posts(guild_id,state,next_attempt_at,id);
+        CREATE INDEX IF NOT EXISTS xp_embed_posts_template ON xp_embed_posts(guild_id,template_id);
+        CREATE TABLE IF NOT EXISTS xp_embed_requests (
+          guild_id TEXT NOT NULL, actor_id TEXT NOT NULL, request_key TEXT NOT NULL,
+          fingerprint TEXT NOT NULL, result_json TEXT NOT NULL, created_at INTEGER NOT NULL,
+          PRIMARY KEY(guild_id,actor_id,request_key)
+        );
+        CREATE INDEX IF NOT EXISTS xp_embed_requests_time ON xp_embed_requests(created_at);
+      `);
     }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {

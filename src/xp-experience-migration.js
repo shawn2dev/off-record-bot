@@ -11,7 +11,7 @@ const configurationActions = [
   'bot.pause',
   'bot.resume',
 ];
-const configurationAudit = `(action IN (${configurationActions.map((action) => `'${action}'`).join(',')}) OR action LIKE 'migration.%')`;
+const configurationAudit = `(action IN (${configurationActions.map((action) => `'${action}'`).join(',')}) OR action LIKE 'migration.%' OR action LIKE 'embed.%')`;
 const personalTables = [
   'xp_attendance_archive',
   'xp_attendance_monthly',
@@ -43,6 +43,9 @@ const personalTables = [
   'xp_voice',
 ];
 const preservedTables = new Set([
+  'xp_embed_templates',
+  'xp_embed_posts',
+  'xp_embed_requests',
   'xp_history_policy',
   'xp_casino_bans',
   'xp_settings',
@@ -173,7 +176,7 @@ function assertInputs(db, inputs) {
     expectedTables,
     'Unexpected database tables; the reset inventory must be reviewed.',
   );
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 17);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 18);
   const runtime = db
     .prepare('SELECT guild_id,version FROM xp_runtime WHERE id=1')
     .get();

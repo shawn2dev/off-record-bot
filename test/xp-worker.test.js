@@ -35,6 +35,28 @@ const environment = (fetch) => ({
 describe('Private XP Worker gateway', () => {
   afterEach(() => sinon.restore());
 
+  it('admits larger Discord embed documents only within the managed-embed API cap', async () => {
+    const upstream = sinon
+      .stub()
+      .callsFake(async () => Response.json({ queued: true }));
+    for (const [path, length, status] of [
+      ['/api/embeds/templates', 131072, 200],
+      ['/api/embeds/templates', 131073, 413],
+      ['/api/embeds-forged/templates', 32769, 413],
+      ['/api/gifts', 32769, 413],
+    ]) {
+      const response = await worker.fetch(
+        request(path, {
+          method: 'POST',
+          headers: { 'Content-Length': String(length) },
+        }),
+        environment(upstream),
+      );
+      expect(response.status).to.equal(status);
+    }
+    expect(upstream.callCount).to.equal(1);
+  });
+
   it('raises the body cap only for exact hosting chunk PUT paths and preserves the existing cap elsewhere', async () => {
     const upstream = sinon
       .stub()

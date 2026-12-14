@@ -1,0 +1,335 @@
+import { expect } from 'chai';
+import { randomUUID } from 'node:crypto';
+import { afterEach, beforeEach, describe, it } from 'mocha';
+import { XpStore } from '../src/xp-store.js';
+import {
+  XpManagedEmbeds,
+  validateManagedEmbed,
+} from '../src/xp-managed-embeds.js';
+import { XpApi } from '../src/xp-api.js';
+import { XP_OWNER_ID } from '../src/xp-settings.js';
+import { migrateXpDatabase } from '../src/xp-migrations.js';
+
+const guildId = '111111111111111111';
+const actorId = '222222222222222222';
+const channelId = '333333333333333333';
+const messageId = '444444444444444444';
+const document = (title = '공지') => ({
+  content: '',
+  embed: { title, description: '내용', color: 0x00e5ff },
+  timestamp: true,
+});
+const rejected = async (promise, code) => {
+  const error = await promise.then(
+    () => null,
+    (caught) => caught,
+  );
+  expect(error).to.have.property('code', code);
+};
+
+describe('Managed dashboard embeds', () => {
+  let store, service, discord, calls, timestamp;
+  beforeEach(() => {
+    store = new XpStore(':memory:');
+    timestamp = 1800000000000;
+    calls = [];
+    discord = {
+      channels: async () => ({ items: [] }),
+      managedEmbedMessage: async (...args) => {
+        calls.push(args);
+        return { id: messageId };
+      },
+    };
+    service = new XpManagedEmbeds({ store, discord, clock: () => timestamp });
+  });
+  afterEach(async () => {
+    await service.close();
+    store.close();
+  });
+  const request = (method, path, body, guild = guildId) =>
+    service.route(
+      guild,
+      actorId,
+      method,
+      new URL(`/api/embeds/${path}`, 'https://test.invalid'),
+      body ? { key: randomUUID(), ...body } : undefined,
+    );
+  const template = (name = '공지', title = '공지') =>
+    request('POST', 'templates', { name, document: document(title) });
+  const post = (templateId, name = '공지 게시물') =>
+    request('POST', 'posts', { templateId, name, channelId });
+
+  it('migrates schema 17 additively without changing existing balances or settings', () => {
+    const db = store.database;
+    db.prepare(
+      'INSERT INTO xp_members (guild_id,user_id,xp_milli) VALUES (?,?,12345000)',
+    ).run(guildId, actorId);
+    db.prepare("INSERT INTO xp_settings VALUES (?,'gift',1,'{}',1,?)").run(
+      guildId,
+      actorId,
+    );
+    db.exec(
+      'DROP TABLE xp_embed_posts; DROP TABLE xp_embed_templates; DROP TABLE xp_embed_requests; PRAGMA user_version=17',
+    );
+    const member = db.prepare('SELECT * FROM xp_members').get();
+    const settings = db.prepare('SELECT * FROM xp_settings').get();
+    migrateXpDatabase(db);
+    expect(db.prepare('PRAGMA user_version').get().user_version).to.equal(18);
+    expect(db.prepare('SELECT * FROM xp_members').get()).to.deep.equal(member);
+    expect(db.prepare('SELECT * FROM xp_settings').get()).to.deep.equal(
+      settings,
+    );
+    expect(service.list(guildId, 'templates', null).items).to.deep.equal([]);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).to.deep.equal([]);
+  });
+
+  it('enforces Discord field, URL and 6000-character limits on the server', () => {
+    const valid = document();
+    valid.embed = {
+      title: '제'.repeat(256),
+      description: '설'.repeat(4096),
+      footer: { text: '푸'.repeat(1648) },
+    };
+    expect(validateManagedEmbed(valid).embed.footer.text).to.have.length(1648);
+    for (const embed of [
+      { ...valid.embed, footer: { text: '푸'.repeat(1649) } },
+      { description: '설'.repeat(4097) },
+      { title: '공지', url: 'javascript:alert(1)' },
+      {
+        author: {
+          name: '작성자',
+          icon_url: 'https://user:password@example.com/icon.png',
+        },
+      },
+      { fields: [{ name: '이름', value: '', inline: true }] },
+      {
+        fields: Array.from({ length: 26 }, () => ({
+          name: '이름',
+          value: '값',
+          inline: true,
+        })),
+      },
+      { color: 0xff00ff },
+      { title: '공지', provider: { name: 'forged' } },
+    ])
+      expect(() => validateManagedEmbed({ ...document(), embed }))
+        .to.throw()
+        .with.property('code', 'INVALID_EMBED');
+  });
+
+  it('creates named templates, saves independent copies and prevents stale or conflicting overwrites', async () => {
+    const first = await template();
+    const copy = await template('복사본');
+    await rejected(template('공지'), 'EMBED_NAME_CONFLICT');
+    await request('PUT', `templates/${first.id}`, {
+      version: 1,
+      name: '새 공지',
+      document: document('수정됨'),
+    });
+    await rejected(
+      request('PUT', `templates/${first.id}`, {
+        version: 1,
+        name: '덮어쓰기',
+        document: document(),
+      }),
+      'EMBED_CONFLICT',
+    );
+    expect(
+      (await request('GET', `templates/${copy.id}`)).document.embed.title,
+    ).to.equal('공지');
+    expect(
+      (await request('GET', `templates/${first.id}`)).document.embed.title,
+    ).to.equal('수정됨');
+    await rejected(
+      request('GET', `templates/${first.id}`, undefined, '555555555555555555'),
+      'EMBED_NOT_FOUND',
+    );
+  });
+
+  it('replays a request without duplicating a post and rejects reuse for another operation', async () => {
+    const saved = await template();
+    const body = {
+      key: randomUUID(),
+      templateId: saved.id,
+      name: '고유 게시물',
+      channelId,
+    };
+    const first = await request('POST', 'posts', body);
+    expect(await request('POST', 'posts', body)).to.deep.equal(first);
+    await rejected(
+      request('POST', 'posts', { ...body, name: '다른 게시물' }),
+      'EMBED_CONFLICT',
+    );
+    expect((await request('GET', 'posts')).items).to.have.length(1);
+  });
+
+  it('sends without mentions and updates existing message IDs when a linked template is edited', async () => {
+    const saved = await template();
+    const queued = await post(saved.id);
+    await service.drain(guildId);
+    expect(calls[0][0]).to.equal('create');
+    expect(calls[0][3].allowed_mentions).to.deep.equal({
+      parse: [],
+      replied_user: false,
+    });
+    expect(calls[0][4]).to.have.length(24);
+    await request('PUT', `templates/${saved.id}`, {
+      version: 1,
+      name: '공지',
+      document: document('수정된 공지'),
+    });
+    await service.drain(guildId);
+    expect(calls[1].slice(0, 3)).to.deep.equal(['edit', channelId, messageId]);
+    expect(calls[1][3].embeds[0].title).to.equal('수정된 공지');
+    const [item] = (await request('GET', 'posts')).items;
+    expect(item).to.include({
+      id: queued.id,
+      messageId,
+      state: 'synced',
+      syncedVersion: 2,
+    });
+  });
+
+  it('keeps the first message ID and reapplies the latest edit after an in-flight creation', async () => {
+    const saved = await template();
+    await post(saved.id);
+    let finish;
+    discord.managedEmbedMessage = (...args) => {
+      calls.push(args);
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    };
+    const delivery = service.drain(guildId);
+    await request('PUT', `templates/${saved.id}`, {
+      version: 1,
+      name: '공지',
+      document: document('최신 내용'),
+    });
+    finish({ id: messageId });
+    await delivery;
+    expect((await request('GET', 'posts')).items[0]).to.include({
+      messageId,
+      state: 'pending',
+    });
+    discord.managedEmbedMessage = async (...args) => {
+      calls.push(args);
+      return { id: messageId };
+    };
+    await service.drain(guildId);
+    expect(calls[1][0]).to.equal('edit');
+    expect(calls[1][3].embeds[0].title).to.equal('최신 내용');
+  });
+
+  it('changes a posted message to another template and does not resurrect queued deletions', async () => {
+    const first = await template();
+    const other = await template('다른 공지', '다른 내용');
+    const queued = await post(first.id);
+    await service.drain(guildId);
+    await request('PUT', `posts/${queued.id}`, {
+      version: 1,
+      name: '변경한 게시물',
+      templateId: other.id,
+    });
+    await service.drain(guildId);
+    expect(calls[1][3].embeds[0].title).to.equal('다른 내용');
+    await rejected(
+      request('DELETE', `templates/${other.id}`, { version: 1 }),
+      'EMBED_IN_USE',
+    );
+    await request('DELETE', `posts/${queued.id}`, { version: 2 });
+    await request('PUT', `templates/${other.id}`, {
+      version: 1,
+      name: '다른 공지',
+      document: document('또 수정'),
+    });
+    await service.drain(guildId);
+    expect(calls[2].slice(0, 3)).to.deep.equal([
+      'delete',
+      channelId,
+      messageId,
+    ]);
+    expect((await request('GET', 'posts')).items).to.have.length(0);
+    await request('DELETE', `templates/${other.id}`, { version: 2 });
+  });
+
+  it('does not silently repost missing messages or retry uncertain creations on template edits', async () => {
+    const saved = await template();
+    await post(saved.id);
+    discord.managedEmbedMessage = async () => {
+      throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' });
+    };
+    await service.drain(guildId);
+    expect((await request('GET', 'posts')).items[0]).to.include({
+      state: 'failed',
+      error: 'EMBED_UNCERTAIN',
+    });
+    await request('PUT', `templates/${saved.id}`, {
+      version: 1,
+      name: '공지',
+      document: document('수정됨'),
+    });
+    expect((await request('GET', 'posts')).items[0].state).to.equal('failed');
+    const item = (await request('GET', 'posts')).items[0];
+    await request('POST', `posts/${item.id}/retry`, { version: item.version });
+    discord.managedEmbedMessage = async (...args) => {
+      calls.push(args);
+      return { id: messageId };
+    };
+    await service.drain(guildId);
+    discord.managedEmbedMessage = async () => {
+      throw Object.assign(new Error('deleted'), { code: 10008 });
+    };
+    await request('PUT', `templates/${saved.id}`, {
+      version: 2,
+      name: '공지',
+      document: document('다시 수정'),
+    });
+    await service.drain(guildId);
+    expect((await request('GET', 'posts')).items[0]).to.include({
+      state: 'failed',
+      messageId,
+    });
+    expect(calls).to.have.length(1);
+  });
+
+  it('recovers interrupted sends as explicit failures instead of creating duplicates after restart', async () => {
+    const saved = await template();
+    const queued = await post(saved.id);
+    store.database
+      .prepare(
+        "UPDATE xp_embed_posts SET state='pending',sending_at=? WHERE id=?",
+      )
+      .run(timestamp, queued.id);
+    service.start(
+      () => guildId,
+      () => false,
+    );
+    expect((await request('GET', 'posts')).items[0]).to.include({
+      state: 'failed',
+      error: 'EMBED_UNCERTAIN',
+    });
+  });
+
+  it('enforces owner-assigned embed permission for every API operation', async () => {
+    const context = { config: { guildId }, embeds: service };
+    const body = { key: randomUUID(), name: '권한 공지', document: document() };
+    const url = new URL('/api/embeds/templates', 'https://test.invalid');
+    const route = (actor, permissions) =>
+      XpApi.prototype.route.call(context, 'POST', url, body, {
+        actor: { userId: actor },
+        permissions,
+      });
+    await rejected(route(actorId, []), 'FORBIDDEN');
+    const saved = await route(actorId, ['embeds.manage']);
+    expect(saved).to.have.property('id');
+    const listed = await XpApi.prototype.route.call(
+      context,
+      'GET',
+      url,
+      undefined,
+      { actor: { userId: XP_OWNER_ID }, permissions: [] },
+    );
+    expect(listed.items).to.have.length(1);
+  });
+});

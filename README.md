@@ -11,6 +11,39 @@ user-approval commands have been removed from this repository. Local source
 removal does not delete independently deployed applications, remote secrets/KV
 data, historic Discord attachments or existing private local credential files.
 
+## Managed embeds
+
+The dashboard's server-management embed page has builder and post-management
+tabs. The owner delegates `embeds.manage` through role/permission management;
+it authorizes both tabs and their API endpoints. Templates and posted messages
+have separate unique internal names, never included in Discord message bodies.
+The builder supports author links/icons, title/link, description, images,
+thumbnail, footer/icon, timestamp, 25 fields, save-as and versioned overwrites.
+Preview rendering stays in the browser. HTTPS image previews load directly
+from their supplied URLs without referrers; unsupported Markdown is approximate.
+
+Schema 18 adds templates, tracked posts and persistent mutation receipts.
+Migration preserves existing data. The offline experience-reset workflow also
+preserves these tables and their configuration audit records.
+Deploy the backend and API/dashboard Workers before serving the updated UI.
+Only embed API requests accept up to 128 KiB; other JSON limits stay 32 KiB.
+
+Posting supports ordinary server text and announcement channels where the bot
+can view, send and embed. Mentions never trigger notifications. Editing a
+template queues updates to every linked post while preserving message IDs;
+saving a copy leaves existing posts unchanged. Delivery is serial, with a
+two-second gap between attempts. The manager reports pending/failed work and
+supports retries, switching templates, renaming records and deleting messages.
+A referenced template cannot be deleted. Deleted Discord messages are not
+silently recreated. Existing unrelated bot messages cannot be imported.
+
+Interrupted or uncertain first sends require manual Discord inspection before
+retry, because a message may already exist. Delete any untracked duplicate
+manually before retrying. Such uncertain records cannot be automatically removed
+without a known message ID. Successful deletes, including already-missing
+messages/channels, remove the tracking record. Persistent mutation receipts
+prevent repeated dashboard submissions from creating duplicate tracked posts.
+
 ## Dependency safety
 
 Required development tools use Mocha 12, c8 12 and Sinon 22.

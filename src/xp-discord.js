@@ -323,6 +323,45 @@ export function createXpDiscord(client, guildId, store) {
     channels: ({ cached = false } = {}) =>
       read('channels', fetchChannels, cached),
     logChannel: checkLogChannel,
+    async managedEmbedMessage(action, channelId, messageId, body, nonce) {
+      if (!['create', 'edit', 'delete'].includes(action))
+        throw new XpError('INVALID_EMBED');
+      if (action === 'delete') guild();
+      else await checkLogChannel(channelId);
+      if (action === 'create') {
+        return bounded((signal) =>
+          client.rest.post(Routes.channelMessages(channelId), {
+            body: {
+              ...body,
+              allowed_mentions: { parse: [], replied_user: false },
+              nonce,
+              enforce_nonce: true,
+            },
+            signal,
+          }),
+        );
+      }
+      const route = Routes.channelMessage(channelId, messageId);
+      if (action === 'delete') {
+        try {
+          return await bounded((signal) =>
+            client.rest.delete(route, { signal }),
+          );
+        } catch (error) {
+          if ([10003, 10008].includes(error.code)) return null;
+          throw error;
+        }
+      }
+      return bounded((signal) =>
+        client.rest.patch(route, {
+          body: {
+            ...body,
+            allowed_mentions: { parse: [], replied_user: false },
+          },
+          signal,
+        }),
+      );
+    },
     async logMessage(channelId, body, nonce) {
       await checkLogChannel(channelId);
       return bounded((signal) =>

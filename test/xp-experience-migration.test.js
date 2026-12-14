@@ -181,6 +181,44 @@ describe('Approved offline experience migration', () => {
     dashboardVersion: '7'.repeat(16),
   });
 
+  it('preserves managed templates, posts, mutation receipts and their audit records during an XP reset', () => {
+    db.prepare(
+      `INSERT INTO xp_embed_templates
+      (id,guild_id,name,document_json,version,updated_at) VALUES (1,?,'notice','{}',1,1)`,
+    ).run(guildId);
+    db.prepare(
+      `INSERT INTO xp_embed_posts
+      (guild_id,name,template_id,channel_id,message_id,nonce,version,state,next_attempt_at)
+      VALUES (?,'notice-post',1,'channel','message','nonce',1,'synced',1)`,
+    ).run(guildId);
+    db.prepare(
+      "INSERT INTO xp_embed_requests VALUES (?,?,'key','fingerprint','{}',1)",
+    ).run(guildId, users[0]);
+    db.prepare(
+      "INSERT INTO xp_audit (guild_id,actor_id,action,details_json,created_at) VALUES (?,?,'embed.POST.template.','{}',1)",
+    ).run(guildId, XP_OWNER_ID);
+    const tables = [
+      'xp_embed_templates',
+      'xp_embed_posts',
+      'xp_embed_requests',
+    ];
+    const before = tables.map((table) =>
+      db.prepare(`SELECT * FROM ${table}`).all(),
+    );
+    const plan = planExperienceReset(db, inputs);
+    resetExperience(db, inputs, plan, options);
+    expect(
+      tables.map((table) => db.prepare(`SELECT * FROM ${table}`).all()),
+    ).to.deep.equal(before);
+    expect(
+      db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM xp_audit WHERE action LIKE 'embed.%'",
+        )
+        .get().n,
+    ).to.equal(1);
+  });
+
   it('prepares stripped nickname bases without crediting again or lifting the global pause', () => {
     const plan = planExperienceReset(db, inputs);
     resetExperience(db, inputs, plan, options);

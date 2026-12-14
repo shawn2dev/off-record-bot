@@ -2129,6 +2129,61 @@ describe('Authenticated HTTP API', () => {
     expect(calls).to.have.length(0);
   });
 
+  it('saves large managed embeds only for delegated roles and keeps the larger cap bounded', async () => {
+    const body = JSON.stringify({
+      key: 'large-embed-request',
+      name: '긴 공지',
+      document: {
+        content: '본'.repeat(2000),
+        timestamp: false,
+        embed: {
+          description: '설'.repeat(4000),
+          author: {
+            name: '작'.repeat(256),
+            icon_url: `https://example.com/${'가'.repeat(1900)}`,
+          },
+          footer: {
+            text: '푸'.repeat(1744),
+            icon_url: `https://example.com/${'나'.repeat(1900)}`,
+          },
+          image: { url: `https://example.com/${'다'.repeat(1900)}` },
+        },
+      },
+    });
+    expect(Buffer.byteLength(body)).to.be.greaterThan(32768);
+    const send = () =>
+      request(base, config, token, '/api/embeds/templates', {
+        method: 'POST',
+        body,
+      });
+    expect((await send()).status).to.equal(403);
+    const adminRole = '333333333333333333';
+    store.updateSettings(
+      GUILD,
+      'access',
+      { adminRoles: { [adminRole]: ['embeds.manage'] } },
+      0,
+      owner,
+      Date.now(),
+    );
+    membership.roleIds = [adminRole];
+    token = (await login(running.api.auth, config)).accessToken;
+    expect((await send()).status).to.equal(200);
+    expect(
+      store.database
+        .prepare('SELECT COUNT(*) AS n FROM xp_embed_templates')
+        .get().n,
+    ).to.equal(1);
+    expect(
+      (
+        await request(base, config, token, '/api/embeds/templates', {
+          method: 'POST',
+          body: JSON.stringify({ unexpected: 'x'.repeat(131072) }),
+        })
+      ).status,
+    ).to.equal(413);
+  });
+
   it('guards administrator actions and ignores forged actor fields', async () => {
     for (const path of [
       '/api/shop?manage=true',

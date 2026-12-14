@@ -76,9 +76,10 @@ export default {
     if (length !== null && !/^\d+$/.test(length))
       return failure(request, env, 'INVALID_REQUEST', 400);
     const chunk = request.method === 'PUT' && hostingChunkPath(url.pathname);
+    const bodyLimit = url.pathname.startsWith('/api/embeds/') ? 131072 : 32768;
     if (
       length !== null &&
-      Number(length) > (chunk ? HOSTING_CHUNK_BYTES : 32768)
+      Number(length) > (chunk ? HOSTING_CHUNK_BYTES : bodyLimit)
     )
       return failure(request, env, 'BODY_TOO_LARGE', 413);
     if (request.method === 'GET' && request.body)

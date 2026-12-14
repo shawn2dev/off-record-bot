@@ -34,6 +34,7 @@ export const XP_PERMISSIONS = Object.freeze([
   'nickname.manage',
   'levelroles.manage',
   'forumrewards.manage',
+  'embeds.manage',
   'games.manage',
   'casinoban.manage',
   'raffle.manage',
