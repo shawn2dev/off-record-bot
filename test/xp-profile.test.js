@@ -25,6 +25,7 @@ import {
   profilePalette,
   contrastRatio,
 } from '../src/xp-profile-image.js';
+import { PROFILE_TIERS } from '../src/xp-profile-tier.js';
 
 const guildId = '111111111111111111';
 const userId = '222222222222222222';
@@ -382,6 +383,48 @@ describe('Unified recording profile', () => {
     }
   });
 
+  it('uses the representative role color without changing tier geometry or mixing cached themes', () => {
+    for (const { id: tier } of PROFILE_TIERS) {
+      const data = { ...snapshot(), tier };
+      const geometry = (svg) => svg.replace(/#[\da-f]{6}/gi, '#color');
+      const original = profileSvg(data);
+      const rendered = [];
+      for (const color of [0xe14c3c, 0x1e92cb, 0x24b89d, 0xe14c3c]) {
+        const palette = profilePalette(color);
+        const svg = profileSvg({
+          ...data,
+          representative: { ...data.representative, color },
+        });
+        expect(svg).to.include(
+          `<linearGradient id="bar"><stop stop-color="${palette.accent}"`,
+        );
+        expect(svg).to.include(
+          `fill="${palette.text}" font-size="25" font-weight="700">${data.representative.name}</text>`,
+        );
+        expect(svg).to.include(
+          `fill="${palette.panel}" stroke="${palette.line}"`,
+        );
+        expect(geometry(svg)).to.equal(geometry(original));
+        rendered.push(svg);
+      }
+      expect(rendered[3]).to.equal(rendered[0]);
+    }
+  });
+
+  it('keeps tier fallback colors for absent or uncolored representatives', () => {
+    for (const { id: tier, color } of PROFILE_TIERS) {
+      const data = { ...snapshot(), tier };
+      for (const representative of [
+        null,
+        { ...data.representative, color: 0 },
+        { name: data.representative.name },
+      ])
+        expect(profileSvg({ ...data, representative })).to.include(
+          `<linearGradient id="bar"><stop stop-color="${profilePalette(color).accent}"`,
+        );
+    }
+  });
+
   it('renders gender labels with larger text, exactly 15px ink padding and distinct readable colors', async function () {
     this.timeout(15000);
     const fills = new Set();
@@ -499,7 +542,7 @@ describe('Unified recording profile', () => {
     expect(Number(/height="(\d+)"/.exec(long)[1])).to.be.lessThan(8192);
   });
 
-  it('coalesces identical images while invalidating immediately on XP, activity, role tier, nickname or Admin changes', async () => {
+  it('coalesces identical images while invalidating immediately on XP, activity, role color or tier, nickname or Admin changes', async () => {
     let renders = 0;
     service.render = async () => {
       renders += 1;
@@ -527,6 +570,9 @@ describe('Unified recording profile', () => {
           .run(userId),
       () => store.message(guildId, userId, 'new-message', now),
       () => {
+        currentRoles[1].color = 0xff0000;
+      },
+      () => {
         currentRoles[1].position = 7;
       },
       () => {
@@ -542,10 +588,10 @@ describe('Unified recording profile', () => {
       change();
       await service.reply(interaction(), now);
     }
-    expect(renders).to.equal(7);
+    expect(renders).to.equal(8);
     expect(snapshot().level).to.include({ currentLevel: 25, targetLevel: 26 });
     await service.reply(interaction(30, 30), now);
-    expect(renders).to.equal(8);
+    expect(renders).to.equal(9);
   });
 
   it('caps profile fractions at two digits, preserves large integer counts and avoids negative zero or premature completion', () => {

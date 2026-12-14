@@ -130,7 +130,7 @@ export function profileTierLight(tier, height, foreground = false) {
 }
 
 export function profileTierFrame(tier, palette, height) {
-  const key = `${tier}:${height}`;
+  const key = `${tier}:${height}:${palette.accent}`;
   if (frames.has(key)) return frames.get(key);
   const { id, edge, second } = PROFILE_TIERS[tier];
   const boundedLayers = height > 2400;

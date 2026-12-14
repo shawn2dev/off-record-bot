@@ -1267,8 +1267,12 @@ selects **Common**, **Uncommon**, **Rare**, **Epic** or **Legendary**:
 No hidden role uses Common. Only role `1448364184684200097` overrides the visual
 tier to **God**, without replacing the representative hidden role.
 Missing boundary/divider roles or invalid divider order produce an explicit
-administrator-contact error. Each tier has its approved fixed palette, frame,
-crest and ornaments; Common is deliberately restrained. Legendary has one
+administrator-contact error. Each tier keeps its approved frame, crest,
+ornaments and decoration colors; Common is deliberately restrained. The
+representative hidden role's nonzero Discord color supplies the body text,
+panel and XP-bar theme. Missing or unset role colors retain the tier palette.
+Role colors never change tier geometry, typography or effects, and static
+frame caches distinguish color themes. Legendary has one
 diagonal light source and God two; lower tiers have none. Tier names use
 Cinzel Bold at 40px, optically centered vertically with Recording..., with the
 approved extra 20px left offset for God. Palette text retains at least 4.5:1

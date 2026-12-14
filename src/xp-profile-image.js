@@ -178,7 +178,10 @@ export function profileSvg(data, icon = null, avatar = null) {
     ({ id }) => id === (data.tier ?? (data.admin ? 'god' : 'common')),
   );
   if (tier < 0) throw new RangeError('Unknown profile tier.');
-  const palette = profilePalette(PROFILE_TIERS[tier].color);
+  const palette = {
+    ...profilePalette(data.representative?.color || PROFILE_TIERS[tier].color),
+    style: profilePalette(PROFILE_TIERS[tier].color).style,
+  };
   const radius =
     palette.style === 'arcane' ? 11 : palette.style === 'crimson' ? 2 : 6;
   const names = wrap(data.displayName, 14);
