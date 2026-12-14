@@ -15,6 +15,7 @@ import { XP_KO } from '../src/xp-locale-ko.js';
 import {
   XpProfile,
   PROFILE_ROLES,
+  PROFILE_TIER_DIVIDERS,
   profileIdentity,
   parseProfileButton,
   profileLevelTip,
@@ -33,7 +34,13 @@ const now = Date.parse('2026-12-13T12:00:00+09:00');
 const roles = [
   { id: PROFILE_ROLES.lower, name: '기준', position: 3, color: 0 },
   { id: hiddenId, name: '일탈의 연금술사', position: 5, color: 0x8460e5 },
-  { id: PROFILE_ROLES.upper, name: '기준', position: 9, color: 0 },
+  { id: PROFILE_ROLES.upper, name: '기준', position: 19, color: 0 },
+  ...PROFILE_TIER_DIVIDERS.map((id, index) => ({
+    id,
+    name: '티어 구분선',
+    position: 6 + index * 3,
+    color: 0,
+  })),
 ];
 const tinyPng = PNG.sync.write(new PNG({ width: 1, height: 1 }));
 const iconUrl = `https://cdn.discordapp.com/role-icons/${hiddenId}/abcdef.png?size=64`;
@@ -182,12 +189,9 @@ describe('Unified recording profile', () => {
       now,
     );
     expect(reads).to.deep.equal([otherId]);
+    expect(svg).to.include('다른 회원').and.include('God').and.include('여자');
     expect(svg)
-      .to.include('다른 회원')
-      .and.include('Admin')
-      .and.include('여자');
-    expect(svg)
-      .to.include('25,000 xp')
+      .to.include('25,000 XP')
       .and.include('9,876')
       .and.include('34시간 50분')
       .and.include('432')
@@ -261,7 +265,7 @@ describe('Unified recording profile', () => {
   });
 
   it('uses exclusive actual role order, highest hidden role, and the configured Admin role', () => {
-    const outside = { id: '555555555555555555', name: '외부', position: 10 };
+    const outside = { id: '555555555555555555', name: '외부', position: 20 };
     const second = { id: '666666666666666666', name: '두 번째', position: 7 };
     member.roleIds = currentRoles
       .map((entry) => entry.id)
@@ -279,7 +283,7 @@ describe('Unified recording profile', () => {
     expect(
       profileIdentity(member, [...currentRoles].reverse()).hiddenRoles,
     ).to.have.length(1);
-    currentRoles[0].position = 9;
+    currentRoles[0].position = 19;
     currentRoles[2].position = 3;
     expect(profileIdentity(member, currentRoles).representative.id).to.equal(
       hiddenId,
@@ -299,6 +303,123 @@ describe('Unified recording profile', () => {
       expect(
         profileIdentity({ ...member, roleIds: ids }, roles).gender,
       ).to.equal(expected);
+  });
+
+  it('derives rarity from live divider positions, excludes divider roles, and reserves God for the configured role', () => {
+    member.roleIds = [hiddenId, ...PROFILE_TIER_DIVIDERS];
+    for (const [position, tier] of [
+      [5, 'common'],
+      [7, 'uncommon'],
+      [10, 'rare'],
+      [13, 'epic'],
+      [16, 'legendary'],
+    ]) {
+      currentRoles[1].position = position;
+      const identity = profileIdentity(member, [...currentRoles].reverse());
+      expect(identity.tier).to.equal(tier);
+      expect(identity.hiddenRoles.map(({ id }) => id)).to.deep.equal([
+        hiddenId,
+      ]);
+    }
+    currentRoles[1].name = '도와줘요 관리자님!';
+    expect(profileIdentity(member, currentRoles).tier).to.equal('legendary');
+    member.roleIds.push(PROFILE_ROLES.admin);
+    expect(profileIdentity(member, currentRoles)).to.include({
+      tier: 'god',
+      admin: true,
+    });
+    expect(profileIdentity(member, currentRoles).representative.id).to.equal(
+      hiddenId,
+    );
+    member.roleIds = [];
+    expect(profileIdentity(member, currentRoles)).to.include({
+      tier: 'common',
+      representative: null,
+    });
+    currentRoles.pop();
+    expect(() => profileIdentity(member, currentRoles))
+      .to.throw()
+      .with.property('code', 'PROFILE_TIERS_MISSING');
+  });
+
+  it('rejects reversed tier dividers and changes rarity when roles cross a live divider', () => {
+    expect(snapshot().tier).to.equal('common');
+    currentRoles.find(({ id }) => id === PROFILE_TIER_DIVIDERS[0]).position = 4;
+    expect(snapshot().tier).to.equal('uncommon');
+    currentRoles.find(({ id }) => id === PROFILE_TIER_DIVIDERS[1]).position = 3;
+    expect(() => snapshot())
+      .to.throw()
+      .with.property('code', 'PROFILE_TIERS_MISSING');
+  });
+
+  it('renders the approved tier hierarchy without runtime blur and preserves XP wording', () => {
+    for (const [tier, lights] of [
+      ['common', 0],
+      ['uncommon', 0],
+      ['rare', 0],
+      ['epic', 0],
+      ['legendary', 1],
+      ['god', 2],
+    ]) {
+      const svg = profileSvg({ ...snapshot(), tier });
+      expect(svg).to.include(`>${XP_KO.profileCard.tiers[tier]}</text>`);
+      expect(svg).to.match(
+        new RegExp(
+          `font-family="Cinzel" font-size="40"[^>]+>${XP_KO.profileCard.tiers[tier]}</text>`,
+        ),
+      );
+      expect([
+        ...svg.matchAll(/data-flare-layer="background"/g),
+      ]).to.have.length(lights);
+      expect([
+        ...svg.matchAll(/data-flare-layer="foreground"/g),
+      ]).to.have.length(lights);
+      expect(svg)
+        .not.to.include('feGaussianBlur')
+        .and.not.to.include('도와줘요 관리자님! 전용');
+      expect(svg).to.include('>사용한 XP</text>').and.include('0 XP');
+      expect(svg).not.to.include('자금').and.not.to.include(' xp');
+    }
+  });
+
+  it('renders gender labels with larger text, exactly 15px ink padding and distinct readable colors', async function () {
+    this.timeout(15000);
+    const fills = new Set();
+    for (const gender of ['남자', '여자', '미확인']) {
+      const svg = profileSvg({ ...snapshot(), gender });
+      const group = /<g data-profile-gender="[^"]+">([\s\S]*?)<\/g>/.exec(
+        svg,
+      )[1];
+      const rectangle = /<rect[^>]+\/>/.exec(group)[0];
+      const attr = (key) =>
+        Number(new RegExp(` ${key}="([^"]+)"`).exec(rectangle)[1]);
+      const label = /<text[^>]+>[^<]+<\/text>/.exec(group)[0];
+      expect(label).to.include('font-size="22"');
+      fills.add(/fill="([^"]+)"/.exec(label)[1]);
+      const bytes = await service.render(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="400">${label.replace(/fill="[^"]+"/, 'fill="white"')}</svg>`,
+      );
+      const png = PNG.sync.read(bytes);
+      let left = 900,
+        right = -1,
+        top = 400,
+        bottom = -1;
+      for (let y = 0; y < png.height; y++)
+        for (let x = 0; x < png.width; x++)
+          if (png.data[(y * png.width + x) * 4 + 3] > 16) {
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+            top = Math.min(top, y);
+            bottom = Math.max(bottom, y);
+          }
+      expect([
+        left - attr('x'),
+        attr('x') + attr('width') - 1 - right,
+        top - attr('y'),
+        attr('y') + attr('height') - 1 - bottom,
+      ]).to.deep.equal([15, 15, 15, 15]);
+    }
+    expect(fills.size).to.equal(3);
   });
 
   it('ranks messages and voice separately, excludes departed and other-guild members, and keeps ties', () => {
@@ -364,9 +485,9 @@ describe('Unified recording profile', () => {
     expect(svg)
       .to.include('Recording...')
       .and.include('오늘의 일탈, 경험치로 기록 중')
-      .and.include('Admin');
+      .and.include('God');
     expect(svg).not.to.include('<script>').and.not.to.include('<image href=');
-    expect(svg)
+    expect(svg.replace(/data:image\/png;base64,[A-Za-z0-9+/=]+/g, ''))
       .to.include('100%')
       .and.not.to.match(/NaN|Infinity/);
     data.hiddenRoles = Array.from({ length: 250 }, (_, index) => ({
@@ -378,7 +499,7 @@ describe('Unified recording profile', () => {
     expect(Number(/height="(\d+)"/.exec(long)[1])).to.be.lessThan(8192);
   });
 
-  it('coalesces identical images while invalidating immediately on XP, activity, role color, nickname or Admin changes', async () => {
+  it('coalesces identical images while invalidating immediately on XP, activity, role tier, nickname or Admin changes', async () => {
     let renders = 0;
     service.render = async () => {
       renders += 1;
@@ -406,7 +527,7 @@ describe('Unified recording profile', () => {
           .run(userId),
       () => store.message(guildId, userId, 'new-message', now),
       () => {
-        currentRoles[1].color = 0xffffff;
+        currentRoles[1].position = 7;
       },
       () => {
         member.displayName = '새 닉네임';

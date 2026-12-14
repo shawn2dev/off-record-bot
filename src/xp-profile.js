@@ -16,6 +16,14 @@ export const PROFILE_ROLES = Object.freeze({
   upper: '1522143653286641754',
   admin: '1448364184684200097',
 });
+export const PROFILE_TIER_DIVIDERS = Object.freeze([
+  '1581952275017113681',
+  '1581951669762265118',
+  '1581951635582615657',
+  '1581951597246685274',
+  '1581953310045249697',
+]);
+const tierNames = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
 
 export function profileIdentity(member, roles) {
   const owned = new Set(member.roleIds);
@@ -25,14 +33,34 @@ export function profileIdentity(member, roles) {
   if (bounds.some((value) => value === undefined))
     throw new XpError('PROFILE_ROLES_MISSING');
   const [low, high] = bounds.sort((a, b) => a - b);
+  const dividers = PROFILE_TIER_DIVIDERS.map(
+    (id) => roles.find((role) => role.id === id)?.position,
+  );
+  if (
+    dividers.some(
+      (position, index) =>
+        position === undefined ||
+        position <= (index ? dividers[index - 1] : low) ||
+        position >= high,
+    )
+  )
+    throw new XpError('PROFILE_TIERS_MISSING');
   const hiddenRoles = roles
     .filter(
       (role) =>
-        owned.has(role.id) && role.position > low && role.position < high,
+        owned.has(role.id) &&
+        role.position > low &&
+        role.position < high &&
+        !PROFILE_TIER_DIVIDERS.includes(role.id),
     )
     .sort((a, b) => b.position - a.position);
   const female = owned.has(PROFILE_ROLES.female);
   const male = owned.has(PROFILE_ROLES.male);
+  const admin = owned.has(PROFILE_ROLES.admin);
+  const tierIndex = hiddenRoles.length
+    ? dividers.findIndex((position) => hiddenRoles[0].position < position)
+    : 0;
+  if (tierIndex < 0) throw new XpError('PROFILE_TIERS_MISSING');
   return {
     displayName: member.displayName,
     gender:
@@ -43,7 +71,8 @@ export function profileIdentity(member, roles) {
           : XP_KO.profileCard.male,
     hiddenRoles,
     representative: hiddenRoles[0] ?? null,
-    admin: owned.has(PROFILE_ROLES.admin),
+    admin,
+    tier: admin ? 'god' : tierNames[tierIndex],
   };
 }
 

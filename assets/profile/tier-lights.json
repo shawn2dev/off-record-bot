@@ -1,0 +1,50 @@
+[
+  {
+    "tier": "legendary",
+    "kind": "primary",
+    "layer": "background",
+    "filename": "tier-legendary-primary-background.png",
+    "offsetY": -103,
+    "height": 1307
+  },
+  {
+    "tier": "legendary",
+    "kind": "primary",
+    "layer": "foreground",
+    "filename": "tier-legendary-primary-foreground.png",
+    "offsetY": -103,
+    "height": 1300
+  },
+  {
+    "tier": "god",
+    "kind": "primary",
+    "layer": "background",
+    "filename": "tier-god-primary-background.png",
+    "offsetY": -103,
+    "height": 1347
+  },
+  {
+    "tier": "god",
+    "kind": "primary",
+    "layer": "foreground",
+    "filename": "tier-god-primary-foreground.png",
+    "offsetY": -103,
+    "height": 1300
+  },
+  {
+    "tier": "god",
+    "kind": "secondary",
+    "layer": "background",
+    "filename": "tier-god-secondary-background.png",
+    "offsetY": -1119,
+    "height": 1268
+  },
+  {
+    "tier": "god",
+    "kind": "secondary",
+    "layer": "foreground",
+    "filename": "tier-god-secondary-foreground.png",
+    "offsetY": -1110,
+    "height": 1210
+  }
+]

@@ -1258,18 +1258,30 @@ An empty game period shows zero totals, never lifetime fallback.
 Gender is female for role `1448361611021520948`, male for
 `1448361509288935465`, and **미확인** when neither or both are present. Hidden
 roles lie strictly between roles `1448385255378522276` and
-`1522143653286641754` in current Discord role order. The highest owned hidden
-role supplies the palette and its PNG icon or Unicode icon beside its name.
-Missing boundary roles produce an explicit administrator-contact error;
-no hidden role or no color uses the default cyan theme. Role
-`1448364184684200097` adds a gold **Admin** frame and crest. Palette text is
-adjusted to at least 4.5:1 contrast against dark panels and role chips. Neon,
-arcane and angular frames follow the representative color; Admin adds ornate
-gold rails and a winged seal. Rank panels remain dark with accent-colored text.
+`1522143653286641754` in current Discord role order, excluding the tier dividers.
+The highest owned hidden role supplies the displayed representative name and
+its PNG icon or Unicode icon beside its name. Its live position below a divider
+selects **Common**, **Uncommon**, **Rare**, **Epic** or **Legendary**:
+`1581952275017113681`, `1581951669762265118`, `1581951635582615657`,
+`1581951597246685274`, `1581953310045249697`, respectively.
+No hidden role uses Common. Only role `1448364184684200097` overrides the visual
+tier to **God**, without replacing the representative hidden role.
+Missing boundary/divider roles or invalid divider order produce an explicit
+administrator-contact error. Each tier has its approved fixed palette, frame,
+crest and ornaments; Common is deliberately restrained. Legendary has one
+diagonal light source and God two; lower tiers have none. Tier names use
+Cinzel Bold at 40px, optically centered vertically with Recording..., with the
+approved extra 20px left offset for God. Palette text retains at least 4.5:1
+contrast against dark panels and role chips.
 Profile numbers show at most two decimal places; XP remains integral. Voice
 activity is shown in whole hours and minutes.
-The gender badge shows only **여자**, **남자** or **미확인**; the rank panel
-is labeled **서버 순위** without a separate XP explanation. The footer shows
+The gender badge shows only **여자**, **남자** or **미확인**, at 22px with 15px
+padding on all four sides measured from the bundled font's visible glyph bounds.
+Its width follows the label; male uses muted blue, female muted pink and unknown
+neutral gray. The rank panel
+is labeled **서버 순위** without a separate XP explanation. The card uses
+uppercase **XP**, including **사용한 XP** instead of the former funds label.
+The footer shows
 the request checkpoint's date and 24-hour time as **YYYY-MM-DD HH:mm KST**.
 
 The three buttons send **new public messages**, never update the card:
@@ -1289,6 +1301,10 @@ the query itself does not change balances, attendance, receipts or history.
 Cards never set attachment descriptions/ALT. Rendering runs synchronously and
 serially inside one isolated child process, leaving the bot event loop responsive.
 It retains all bundled fonts and the same lossless PNG resolution.
+On cards taller than 2,400px, tier effects are clipped independently rather than
+into a full-card intermediate surface. The grid uses the same rounded boundary
+directly, bounding native layer allocations without truncating nicknames, roles
+or resolution. Normal-height cards preserve the original compositing order.
 With at most four outstanding jobs, excess requests
 receive a localized busy response. The process is recycled after 8 MiB of cumulative rendered pixels
 and after 60 seconds idle, bounding native allocations outside the JS heap.
@@ -1303,19 +1319,26 @@ and icons are limited to 128×128 pixels; Discord's six fixed default avatars
 allow their native 256×256 size.
 the shared image cache holds at most 64 entries/1 MiB, with 24-hour success and 30-second
 logged-failure expiry. Failed downloads are logged and render a role name or avatar placeholder.
-Static frames retain at most 32 variants. Final PNGs retain at most 16 entries/
+Static frames retain at most 32 variants/2 MiB. Glows and diagonal lights use
+bundled original lossless PNG sprites, not per-request Gaussian filters or
+large rotated gradient surfaces. Frame middle strips stretch only along their
+uniform axis, preserving sharp vector borders and card resolution at any height.
+Converting transparent effects to sprites introduces only small 8-bit alpha
+compositing differences (sample comparison at least 61 dB PSNR), not a change
+to avatar/text resolution. Final PNGs retain at most 16 entries/
 6 MiB for 30 seconds; every request recomputes its data and SVG fingerprint, so
 balance, role, avatar, nickname, activity, goal, period and tip changes miss the cache.
 The displayed timestamp is minute-granular: identical cards share the existing
 30-second cache within a minute, and the minute boundary refreshes the timestamp.
 Rendering uses `@resvg/resvg-js` and bundled SIL OFL Noto Sans KR (static weight
 500), Noto Sans Math, Noto Sans Symbols, Noto Sans Symbols 2, Noto Emoji and
-JetBrains Mono (bold) fonts;
+JetBrains Mono (bold) and Cinzel Bold fonts;
 mathematical styled letters and symbols use the bundled fallback fonts.
 Additional Noto Sans, Tibetan, Egyptian Hieroglyphs, Sinhala, Arabic and Canadian
 Aboriginal fonts cover decorative role-name characters such as `༞`, `𓂃`, `ෆ`
 and `ᐟ` without changing role names. These Noto fonts share the bundled
-`assets/profile/OFL-Symbols1.txt` license. New fonts are loaded only in the
+`assets/profile/OFL-Symbols1.txt` license. Cinzel uses `OFL-Cinzel.txt`.
+New fonts are loaded only in the
 isolated renderer; final-image caching and process recycling remain unchanged.
 No browser, system fonts or runtime font download is
 needed. Installers and release archives must include `assets/profile/`.

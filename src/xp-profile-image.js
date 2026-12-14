@@ -1,8 +1,13 @@
 import { XP_KO } from './xp-locale-ko.js';
+import {
+  PROFILE_TIERS,
+  profileTierFrame,
+  profileTierHeader,
+  profileTierLight,
+} from './xp-profile-tier.js';
 
 const copy = XP_KO.profileCard;
 const segmenter = new Intl.Segmenter('ko', { granularity: 'grapheme' });
-const frames = new Map();
 const ink = '#f3f5ff';
 const muted = '#b6bfd4';
 
@@ -112,7 +117,7 @@ const endText = (x, y, value, size = 20, color = ink, weight = 500) =>
   `<text x="${x}" y="${y}" text-anchor="end" fill="${color}" font-size="${size}" font-weight="${weight}">${escape(value)}</text>`;
 const rank = (value) =>
   value === null ? XP_KO.unranked : XP_KO.rankValue(value);
-const xp = (value) => `${number(value)} xp`;
+const xp = (value) => `${number(value)} XP`;
 const numericSize = (value, size, width = 340) =>
   Math.min(
     size,
@@ -123,79 +128,34 @@ const numericSize = (value, size, width = 340) =>
       ),
   );
 
-function frame(palette, admin, height) {
-  const key = `${palette.accent}:${admin}:${height}`;
-  if (frames.has(key)) return frames.get(key);
-  const edge = admin ? '#efd28c' : palette.text;
-  const radius = admin || palette.style === 'arcane' ? 22 : 0;
-  const outline = (stroke, width, opacity = 1, inset = 16) =>
-    palette.style === 'crimson' && !admin
-      ? `<polygon points="${inset},${inset + 22} ${inset + 22},${inset} ${900 - inset - 22},${inset} ${900 - inset},${inset + 22} ${900 - inset},${height - inset - 22} ${900 - inset - 22},${height - inset} ${inset + 22},${height - inset} ${inset},${height - inset - 22}" fill="none" stroke="${stroke}" stroke-width="${width}" opacity="${opacity}"/>`
-      : `<rect x="${inset}" y="${inset}" width="${900 - inset * 2}" height="${height - inset * 2}" rx="${radius}" fill="none" stroke="${stroke}" stroke-width="${width}" opacity="${opacity}"/>`;
-  let result = `
-    <defs>
-      <linearGradient id="surface" x2="0.85" y2="1">
-        <stop stop-color="${admin ? '#281930' : palette.panel}"/><stop offset="1" stop-color="${admin ? '#120d20' : '#030d16'}"/>
-      </linearGradient>
-      <radialGradient id="aura"><stop stop-color="${edge}" stop-opacity=".18"/><stop offset="1" stop-color="${edge}" stop-opacity="0"/></radialGradient>
-      <clipPath id="auraClip"><rect x="29" y="29" width="842" height="${height - 58}" rx="${radius}"/></clipPath>
-      <linearGradient id="bar">
-        <stop stop-color="${palette.accent}" stop-opacity=".4"/><stop offset="1" stop-color="${palette.text}"/>
-      </linearGradient>
-      <linearGradient id="featured"><stop stop-color="${palette.accent}" stop-opacity=".13"/><stop offset="1" stop-color="${palette.accent}" stop-opacity=".02"/></linearGradient>
-      <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="${palette.text}" stroke-opacity=".035"/></pattern>
-    </defs>
-    ${rect(16, 16, 868, height - 32, 'url(#surface)', 'none', radius)}
-    ${rect(18, 18, 864, height - 36, 'url(#grid)', 'none', radius)}
-    ${outline(edge, 12, 0.05)}${outline(edge, 6, 0.12)}${outline(edge, admin ? 3 : 2)}
-    ${outline(edge, 1, 0.4, 27)}
-    <ellipse cx="775" cy="85" rx="270" ry="280" fill="url(#aura)" clip-path="url(#auraClip)"/>
-  `;
-  for (const [x, y, sx, sy] of [
-    [22, 22, 1, 1],
-    [878, 22, -1, 1],
-    [22, height - 22, 1, -1],
-    [878, height - 22, -1, -1],
-  ]) {
-    if (admin)
-      result += `<polygon points="${[
-        [0, 0],
-        [20, 8],
-        [40, 0],
-        [28, 20],
-        [40, 40],
-        [20, 28],
-        [0, 40],
-        [8, 20],
-      ]
-        .map(([dx, dy]) => `${x + sx * dx},${y + sy * dy}`)
-        .join(' ')}" fill="${edge}"/>`;
-    else if (palette.style === 'arcane')
-      result += `<path d="M${x + sx * 10},${y - sy * 2} l${sx * 14},${sy * 14} l${-sx * 14},${sy * 14} l${-sx * 14},${-sy * 14} Z" fill="${palette.panel}" stroke="${edge}"/>`;
-    else
-      result += `<path d="M${x},${y + sy * 62} V${y} H${x + sx * 62}" fill="none" stroke="${edge}" stroke-width="3"/>`;
-  }
-  if (palette.style === 'arcane' || admin)
-    for (const r of [74, 98, 123])
-      result += `<circle cx="853" cy="105" r="${r}" fill="none" stroke="${palette.text}" stroke-opacity=".12"/>`;
-  if (admin) {
-    for (let y = 100; y < height - 80; y += 58)
-      for (const x of [30, 870])
-        result += `<path d="M${x},${y} v14 l6,12 l-6,12 l-6,-12 l6,-12 m0,24 v14" fill="none" stroke="${edge}" stroke-opacity=".45"/>`;
-    for (let i = 0; i < 24; i++)
-      result += `<circle cx="${48 + ((i * 137) % 800)}" cy="${65 + ((i * 211) % (height - 110))}" r="${i % 3 ? 1 : 2}" fill="${edge}" opacity=".5"/>`;
-  }
-  if (frames.size >= 32) frames.delete(frames.keys().next().value);
-  frames.set(key, result);
-  return result;
-}
-
-function seal(x, y, color, admin) {
-  return `<g transform="translate(${x} ${y})" fill="none" stroke="${color}" stroke-width="1.5">
-    ${admin ? '<path d="M-28 0L-104 -43l23 24-24-5 29 20-24 1 37 15-15 2 48 8M28 0l76-43-23 24 24-5-29 20 24 1-37 15 15 2-48 8M-37 12l-60-36M37 12l60-36"/>' : ''}
-    <path d="M0 -44L44 0 0 44 -44 0Z M0 -31L31 0 0 31 -31 0Z"/>
-    <circle r="23"/><path d="M0 -18L5 -5 18 0 5 5 0 18 -5 5 -18 0 -5 -5Z"/>
-  </g>`;
+function genderBadge(gender, y) {
+  const styles = {
+    [copy.male]: {
+      width: 68,
+      textX: 787,
+      fill: '#172a3d',
+      stroke: '#527b9e',
+      color: '#b8dbfb',
+    },
+    [copy.female]: {
+      width: 69,
+      textX: 787,
+      fill: '#30212f',
+      stroke: '#956781',
+      color: '#f0bfd7',
+    },
+    [copy.unknownGender]: {
+      width: 87,
+      textX: 768,
+      fill: '#222735',
+      stroke: '#586477',
+      color: '#cad2df',
+    },
+  };
+  if (!Object.hasOwn(styles, gender))
+    throw new RangeError('Unknown profile gender.');
+  const style = styles[gender];
+  return `<g data-profile-gender="${escape(gender)}">${rect(842 - style.width, y + 58, style.width, 51, style.fill, style.stroke, 8)}<text x="${style.textX}" y="${y + 92}" font-family="Noto Sans KR" font-size="22" font-weight="600" fill="${style.color}">${escape(gender)}</text></g>`;
 }
 
 function glyph(x, y, voice, color) {
@@ -214,13 +174,13 @@ const signed = (value, suffix, digits = 0) => {
 };
 
 export function profileSvg(data, icon = null, avatar = null) {
-  const palette = profilePalette(data.representative?.color ?? 0);
+  const tier = PROFILE_TIERS.findIndex(
+    ({ id }) => id === (data.tier ?? (data.admin ? 'god' : 'common')),
+  );
+  if (tier < 0) throw new RangeError('Unknown profile tier.');
+  const palette = profilePalette(PROFILE_TIERS[tier].color);
   const radius =
-    data.admin || palette.style === 'arcane'
-      ? 11
-      : palette.style === 'crimson'
-        ? 2
-        : 6;
+    palette.style === 'arcane' ? 11 : palette.style === 'crimson' ? 2 : 6;
   const names = wrap(data.displayName, 14);
   const identityHeight = Math.max(170, 84 + names.length * 34);
   const role = data.representative;
@@ -234,31 +194,20 @@ export function profileSvg(data, icon = null, avatar = null) {
     1370 + identityHeight + featuredHeight + roleHeight + tipHeight;
   let svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="900" height="${height}" viewBox="0 0 900 ${height}" font-family="Noto Sans KR, Noto Sans Math, Noto Sans Symbols, Noto Sans Symbols 2, Noto Emoji, Noto Sans, Noto Serif Tibetan, Noto Sans Egyptian Hieroglyphs, Noto Sans Sinhala, Noto Sans Arabic, Noto Sans Canadian Aboriginal">
     ${rect(0, 0, 900, height, '#030911', 'none', 0)}
-    ${frame(palette, data.admin, height)}
-    ${text(60, 58, copy.brand, 16, data.admin ? '#efd28c' : palette.text, 700)}
-    ${
-      data.admin
-        ? rect(738, 35, 105, 32, '#392b28', '#b99b5c', 5) +
-          text(760, 58, copy.admin, 18, '#efd28c', 700)
-        : endText(840, 58, copy.system, 14, muted)
-    }
-    <circle cx="65" cy="111" r="6" fill="#ff657b"/>
-    <text x="84" y="124" font-family="JetBrains Mono" font-size="40" font-weight="700" fill="${data.admin ? '#ffe7a5' : ink}">${escape(copy.title)}</text>
-    ${text(60, 162, copy.subtitle, 18, muted)}
-    ${seal(766, 126, data.admin ? '#efd28c' : palette.text, data.admin)}
-    <path d="M58 190H842" stroke="${palette.line}"/>
+    ${profileTierFrame(tier, palette, height)}
+    ${profileTierHeader(tier)}
   `;
   let y = 210;
   const avatarY = y + 8;
-  svg += `<defs><clipPath id="avatar"><rect x="60" y="${avatarY + 2}" width="150" height="150" rx="${data.admin || palette.style === 'arcane' ? 75 : 24}"/></clipPath></defs>`;
+  svg += `<defs><clipPath id="avatar"><rect x="60" y="${avatarY + 2}" width="150" height="150" rx="${palette.style === 'arcane' ? 75 : 24}"/></clipPath></defs>`;
   svg += rect(
     58,
     avatarY,
     154,
     154,
     palette.panel,
-    data.admin ? '#b99b5c' : palette.line,
-    data.admin || palette.style === 'arcane' ? 77 : 26,
+    palette.line,
+    palette.style === 'arcane' ? 77 : 26,
   );
   if (avatar)
     svg += `<image x="60" y="${avatarY + 2}" width="150" height="150" clip-path="url(#avatar)" xlink:href="data:image/png;base64,${avatar.toString('base64')}"/>`;
@@ -268,11 +217,10 @@ export function profileSvg(data, icon = null, avatar = null) {
   names.forEach((name, index) => {
     svg += text(232, y + 96 + index * 34, name, 30, ink, 700);
   });
-  svg += rect(691, y + 63, 151, 40, palette.panel, palette.line, 5);
-  svg += `<text x="766.5" y="${y + 89}" text-anchor="middle" font-size="17" fill="${ink}">${escape(data.gender)}</text>`;
+  svg += genderBadge(data.gender, y);
   y += identityHeight + 16;
   svg += rect(58, y, 784, featuredHeight, 'url(#featured)', 'none', radius);
-  svg += `<path d="M59 ${y}v${featuredHeight}" stroke="${data.admin ? '#d9bc7a' : palette.text}" stroke-width="3"/>`;
+  svg += `<path d="M59 ${y}v${featuredHeight}" stroke="${palette.text}" stroke-width="3"/>`;
   svg += text(78, y + 26, copy.representative, 16, muted);
   if (icon)
     svg += `<image x="78" y="${y + 42}" width="32" height="32" xlink:href="data:image/png;base64,${icon.toString('base64')}"/>`;
@@ -370,7 +318,7 @@ export function profileSvg(data, icon = null, avatar = null) {
     );
   for (let i = 1; i < 12; i++)
     svg +=
-      palette.style === 'crimson' && !data.admin
+      palette.style === 'crimson'
         ? `<path d="M${84 + i * 61} ${y + 156}l-6 13" stroke="#060a12" stroke-width="3"/>`
         : rect(84 + i * 61 - 3, y + 156, 3, 13, '#060a12', 'none', 0);
   const percent = data.level.completed
@@ -446,7 +394,7 @@ export function profileSvg(data, icon = null, avatar = null) {
       58,
       92,
       copy.net,
-      signed(game.netXp, ' xp'),
+      signed(game.netXp, ' XP'),
       game.netXp >= 0 ? '#91e7bf' : '#ff999f',
     ],
     [
@@ -463,8 +411,8 @@ export function profileSvg(data, icon = null, avatar = null) {
   y += 212;
   svg += `<path d="M58 ${y}H842" stroke="${palette.line}"/><circle cx="64" cy="${y + 25}" r="3" fill="${palette.text}"/>`;
   svg +=
-    text(77, y + 31, copy.displayTime, 14, muted) +
+    text(tier >= 4 ? 102 : 77, y + 31, copy.displayTime, 14, muted) +
     endText(842, y + 31, copy.timestamp(data.renderedAt), 14, muted);
-  svg += endText(842, height - 42, copy.footer, 12, muted);
-  return svg + '</svg>';
+  svg += endText(tier >= 4 ? 793 : 842, height - 42, copy.footer, 12, muted);
+  return svg + profileTierLight(tier, height, true) + '</svg>';
 }
