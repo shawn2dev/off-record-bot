@@ -629,6 +629,60 @@ describe('Trusted Discord economy adapter', () => {
     expect(roles.callCount).to.equal(3);
   });
 
+  it('shares guild emoji metadata for one minute and invalidates it without returning stale or mutable snapshots', async () => {
+    const { discord, guild, client } = fixture();
+    const clock = sinon.useFakeTimers({ now: 0, toFake: ['Date'] });
+    guild.emojis = {
+      fetch: sinon.stub().resolves(
+        new Map([
+          [
+            roleId,
+            { id: roleId, name: 'dance', animated: true, available: true },
+          ],
+          [
+            unsafeId,
+            {
+              id: unsafeId,
+              name: 'unavailable',
+              animated: false,
+              available: false,
+            },
+          ],
+        ]),
+      ),
+    };
+    try {
+      const values = await Promise.all(
+        Array.from({ length: 3 }, () => discord.emojis({ cached: true })),
+      );
+      expect(guild.emojis.fetch.calledOnce).to.equal(true);
+      expect(values[0]).to.deep.equal([
+        { id: roleId, name: 'dance', animated: true },
+      ]);
+      values[0][0].name = 'modified';
+      clock.setSystemTime(20000);
+      expect((await discord.emojis({ cached: true }))[0].name).to.equal(
+        'dance',
+      );
+      expect(guild.emojis.fetch.calledOnce).to.equal(true);
+      clock.setSystemTime(60001);
+      await discord.emojis({ cached: true });
+      expect(guild.emojis.fetch.callCount).to.equal(2);
+      discord.invalidateReadCache();
+      await discord.emojis({ cached: true });
+      expect(guild.emojis.fetch.callCount).to.equal(3);
+      client.isReady = () => false;
+      try {
+        await discord.emojis({ cached: true });
+        expect.fail('Disconnected guild metadata must not be served.');
+      } catch (error) {
+        expect(error.message).to.include('unavailable');
+      }
+    } finally {
+      clock.restore();
+    }
+  });
+
   it('retries invalidated reads using the newer shared lookup without returning revoked roles', async () => {
     const { discord, guild, member } = fixture();
     const releases = [];
@@ -835,6 +889,7 @@ describe('Trusted Discord economy adapter', () => {
       {
         id: roleId,
         name: '역할',
+        color: 0,
         position: 2,
         managed: false,
         permissionBits: '0',
@@ -844,6 +899,7 @@ describe('Trusted Discord economy adapter', () => {
       {
         id: unsafeId,
         name: '관리',
+        color: 0,
         position: 1,
         managed: false,
         permissionBits: String(PermissionFlagsBits.ManageRoles),

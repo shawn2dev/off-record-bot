@@ -1022,6 +1022,20 @@ colors and motion blur are unchanged. Slots use the three-step, 2.25-second
 animation timeline described above. The separate probability-table font atlas retains
 its bundled SIL OFL license.
 
+### Managed embed emoji resolution
+
+The embed-permission-gated `/api/embeds/metadata` endpoint supplies role names,
+colors and available guild custom emojis. Emoji reads share a bounded one-minute
+cache and are invalidated on guild emoji changes; role authorization caching
+retains its existing five-second lifetime. Neither typing nor preview rendering
+calls Discord. Template saves and queued message deliveries resolve `:name:`
+aliases and infer animated `<a:name:ID>` syntax from guild metadata. Stored
+templates retain their original text. Code, URLs and unknown aliases stay literal;
+ambiguous names and post-expansion Discord limits fail explicitly.
+Metadata failures before an initial send do not become uncertain sends, and no
+message is posted until resolution and validation succeed. Mentions remain disabled.
+Deploy the bot before the dashboard; no schema or dependency migration is needed.
+
 ### Compatible game deployment
 
 For this cooldown-removal release, publish the dashboard first: its editor

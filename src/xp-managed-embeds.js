@@ -118,6 +118,49 @@ export function validateManagedEmbed(document) {
 }
 const named = (value) => string(value, 80, true).trim().normalize('NFC');
 
+export function normalizeManagedEmbed(document, emojis) {
+  const byId = new Map(emojis.map((emoji) => [emoji.id, emoji]));
+  const byName = new Map();
+  emojis.forEach((emoji) => {
+    const matches = byName.get(emoji.name) || [];
+    matches.push(emoji);
+    byName.set(emoji.name, matches);
+  });
+  const normalize = (value) =>
+    value.replace(
+      /(?<!\\)(?:```[\s\S]*?(?:```|$)|`[^`\n]*(?:`|$)|\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>]+|<(a?):([\p{L}\p{N}_]+):(\d{17,20})>|:([\p{L}\p{N}_]{2,32}):)/gu,
+      (match, animated, name, id, alias) => {
+        if (!id && !alias) return match;
+        const matches = alias ? byName.get(alias) : null;
+        if (matches?.length > 1) throw new XpError('INVALID_EMBED');
+        const emoji = id ? byId.get(id) : matches?.[0];
+        return emoji
+          ? `<${emoji.animated ? 'a' : ''}:${emoji.name}:${emoji.id}>`
+          : match;
+      },
+    );
+  const embed = { ...document.embed };
+  for (const key of ['title', 'description'])
+    if (embed[key] !== undefined) embed[key] = normalize(embed[key]);
+  for (const [key, label] of [
+    ['author', 'name'],
+    ['footer', 'text'],
+  ])
+    if (embed[key])
+      embed[key] = { ...embed[key], [label]: normalize(embed[key][label]) };
+  if (embed.fields)
+    embed.fields = embed.fields.map((field) => ({
+      ...field,
+      name: normalize(field.name),
+      value: normalize(field.value),
+    }));
+  return validateManagedEmbed({
+    ...document,
+    content: normalize(document.content),
+    embed,
+  });
+}
+
 export class XpManagedEmbeds {
   constructor({ store, discord, clock = Date.now }) {
     Object.assign(this, { store, discord, clock });
@@ -234,6 +277,18 @@ export class XpManagedEmbeds {
     if (!Number.isSafeInteger(version) || row.version !== version)
       throw new XpError('EMBED_CONFLICT');
   }
+  async resolveDocument(document) {
+    if (
+      !/<a?:[\p{L}\p{N}_]+:\d{17,20}>|:[\p{L}\p{N}_]{2,32}:/u.test(
+        JSON.stringify(document),
+      )
+    )
+      return validateManagedEmbed(document);
+    return normalizeManagedEmbed(
+      document,
+      await this.discord.emojis({ cached: true }),
+    );
+  }
   async route(guildId, actorId, method, requestUrl, body) {
     const match =
       /^\/api\/embeds\/(templates|posts)(?:\/([1-9]\d{0,15}))?(\/retry)?$/.exec(
@@ -243,6 +298,17 @@ export class XpManagedEmbeds {
       if ([...requestUrl.searchParams].length)
         throw new XpError('INVALID_EMBED');
       return { items: await this.discord.channels({ cached: true }) };
+    }
+    if (method === 'GET' && requestUrl.pathname === '/api/embeds/metadata') {
+      if (requestUrl.search) throw new XpError('INVALID_EMBED');
+      const [roles, emojis] = await Promise.all([
+        this.discord.roles({ cached: true }),
+        this.discord.emojis({ cached: true }),
+      ]);
+      return {
+        roles: roles.map(({ id, name, color }) => ({ id, name, color })),
+        emojis,
+      };
     }
     if (!match) throw new XpError('EMBED_NOT_FOUND');
     const [, kind, id, retry] = match;
@@ -274,6 +340,9 @@ export class XpManagedEmbeds {
       );
       if ((method === 'POST' && id) || (method !== 'POST' && !id))
         throw new XpError('INVALID_EMBED');
+      const document =
+        method === 'DELETE' ? null : validateManagedEmbed(body.document);
+      if (document) await this.resolveDocument(document);
       return this.change(
         guildId,
         actorId,
@@ -299,7 +368,6 @@ export class XpManagedEmbeds {
             return { id, deleted: true };
           }
           const name = named(body.name);
-          const document = validateManagedEmbed(body.document);
           this.checkName(guildId, kind, name, id);
           const timestamp = this.clock();
           if (!old) {
@@ -454,6 +522,7 @@ export class XpManagedEmbeds {
         "UPDATE xp_embed_posts SET state='working',sending_at=CASE WHEN message_id IS NULL AND deleting=0 THEN ? ELSE sending_at END WHERE guild_id=? AND id=? AND version=?",
       )
       .run(this.clock(), guildId, row.id, row.version);
+    let sent = false;
     try {
       if (row.deleting) {
         if (row.message_id)
@@ -469,7 +538,9 @@ export class XpManagedEmbeds {
           .run(guildId, row.id, row.version);
         return;
       }
-      const document = JSON.parse(row.document_json);
+      const document = await this.resolveDocument(
+        JSON.parse(row.document_json),
+      );
       const payload = {
         content: document.content,
         embeds: [
@@ -482,6 +553,7 @@ export class XpManagedEmbeds {
         ],
         allowed_mentions: { parse: [], replied_user: false },
       };
+      sent = true;
       const message = await this.discord.managedEmbedMessage(
         row.message_id ? 'edit' : 'create',
         row.channel_id,
@@ -504,7 +576,14 @@ export class XpManagedEmbeds {
         .run(row.template_version, guildId, row.id, row.version);
     } catch (error) {
       const attempts = row.attempts + 1;
-      if (!row.message_id && !row.deleting) {
+      if (!sent && !row.deleting) {
+        this.db
+          .prepare(
+            'UPDATE xp_embed_posts SET sending_at=NULL WHERE guild_id=? AND id=? AND message_id IS NULL',
+          )
+          .run(guildId, row.id);
+      }
+      if (!row.message_id && !row.deleting && sent) {
         this.db
           .prepare(
             "UPDATE xp_embed_posts SET state='failed',attempts=?,error_code='EMBED_UNCERTAIN' WHERE guild_id=? AND id=? AND message_id IS NULL",
@@ -523,7 +602,13 @@ export class XpManagedEmbeds {
           retry ? 'pending' : 'failed',
           attempts,
           this.clock() + Math.min(300000, 5000 * 2 ** attempts),
-          row.message_id ? 'EMBED_DELIVERY_FAILED' : 'EMBED_UNCERTAIN',
+          row.message_id
+            ? 'EMBED_DELIVERY_FAILED'
+            : sent
+              ? 'EMBED_UNCERTAIN'
+              : error.code === 'INVALID_EMBED'
+                ? 'INVALID_EMBED'
+                : 'EMBED_METADATA_FAILED',
           guildId,
           row.id,
           row.version,

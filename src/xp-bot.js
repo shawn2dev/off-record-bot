@@ -1250,6 +1250,14 @@ export async function runXpRuntime(
   client.on(Events.GuildRoleUpdate, (previous, role) =>
     invalidateRoleCache(role),
   );
+  const invalidateEmojiCache = protect((emoji) => {
+    if (emoji.guild.id === config.guildId) discord.invalidateReadCache();
+  });
+  client.on(Events.GuildEmojiCreate, invalidateEmojiCache);
+  client.on(Events.GuildEmojiDelete, invalidateEmojiCache);
+  client.on(Events.GuildEmojiUpdate, (previous, emoji) =>
+    invalidateEmojiCache(emoji),
+  );
   const invalidateChannelCache = protect((channel) => {
     if (channel.guildId === config.guildId) discord.invalidateReadCache();
   });

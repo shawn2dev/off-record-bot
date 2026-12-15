@@ -5,6 +5,7 @@ import { XpStore } from '../src/xp-store.js';
 import {
   XpManagedEmbeds,
   validateManagedEmbed,
+  normalizeManagedEmbed,
 } from '../src/xp-managed-embeds.js';
 import { XpApi } from '../src/xp-api.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
@@ -35,6 +36,11 @@ describe('Managed dashboard embeds', () => {
     calls = [];
     discord = {
       channels: async () => ({ items: [] }),
+      roles: async () => [{ id: actorId, name: '운영진', color: 0x9b59b6 }],
+      emojis: async () => [
+        { id: '555555555555555555', name: 'party', animated: false },
+        { id: '666666666666666666', name: 'dance', animated: true },
+      ],
       managedEmbedMessage: async (...args) => {
         calls.push(args);
         return { id: messageId };
@@ -190,6 +196,85 @@ describe('Managed dashboard embeds', () => {
     });
   });
 
+  it('normalizes aliases and missing animated prefixes while preserving stored inputs, code and URLs', async () => {
+    const input = document();
+    input.content = ':dance: <@&222222222222222222> :missing:';
+    input.embed.description =
+      '<:dance:666666666666666666> `:dance:` [보기](https://example.com/:dance:)\n```:dance:```';
+    input.embed.fields = [{ name: ':party:', value: ':dance:', inline: true }];
+    input.embed.author = { name: ':party:' };
+    input.embed.footer = { text: ':dance:' };
+    const saved = await request('POST', 'templates', {
+      name: '이모지 공지',
+      document: input,
+    });
+    await post(saved.id);
+    await service.drain(guildId);
+    expect(calls[0][3].content).to.equal(
+      '<a:dance:666666666666666666> <@&222222222222222222> :missing:',
+    );
+    expect(calls[0][3].embeds[0].description).to.equal(
+      '<a:dance:666666666666666666> `:dance:` [보기](https://example.com/:dance:)\n```:dance:```',
+    );
+    expect(calls[0][3].embeds[0].fields[0]).to.include({
+      name: '<:party:555555555555555555>',
+      value: '<a:dance:666666666666666666>',
+    });
+    expect(calls[0][3].allowed_mentions.parse).to.deep.equal([]);
+    expect(
+      (await request('GET', `templates/${saved.id}`)).document,
+    ).to.deep.equal(input);
+  });
+
+  it('rejects ambiguous emoji aliases and length expansion before saving a template', async () => {
+    const emojis = await discord.emojis();
+    expect(() =>
+      normalizeManagedEmbed(
+        {
+          ...document(),
+          content: ':party:',
+        },
+        [
+          ...emojis,
+          { id: '777777777777777777', name: 'party', animated: false },
+        ],
+      ),
+    )
+      .to.throw()
+      .with.property('code', 'INVALID_EMBED');
+    const input = document();
+    input.embed.title = ':party:'.repeat(30);
+    await rejected(
+      request('POST', 'templates', { name: '긴 이모지', document: input }),
+      'INVALID_EMBED',
+    );
+    expect((await request('GET', 'templates')).items).to.have.length(0);
+  });
+
+  it('reports metadata failure before a first send without marking the message uncertain', async () => {
+    const input = document();
+    input.content = ':party:';
+    const saved = await request('POST', 'templates', {
+      name: '공지',
+      document: input,
+    });
+    await post(saved.id);
+    discord.emojis = async () => {
+      throw new Error('metadata unavailable');
+    };
+    await service.drain(guildId);
+    expect(calls).to.have.length(0);
+    expect((await request('GET', 'posts')).items[0]).to.include({
+      state: 'failed',
+      error: 'EMBED_METADATA_FAILED',
+      messageId: null,
+    });
+    expect(
+      store.database.prepare('SELECT sending_at FROM xp_embed_posts').get()
+        .sending_at,
+    ).to.equal(null);
+  });
+
   it('keeps the first message ID and reapplies the latest edit after an in-flight creation', async () => {
     const saved = await template();
     await post(saved.id);
@@ -331,5 +416,29 @@ describe('Managed dashboard embeds', () => {
       { actor: { userId: XP_OWNER_ID }, permissions: [] },
     );
     expect(listed.items).to.have.length(1);
+    const metadata = new URL('/api/embeds/metadata', 'https://test.invalid');
+    await rejected(
+      XpApi.prototype.route.call(context, 'GET', metadata, undefined, {
+        actor: { userId: actorId },
+        permissions: [],
+      }),
+      'FORBIDDEN',
+    );
+    const result = await XpApi.prototype.route.call(
+      context,
+      'GET',
+      metadata,
+      undefined,
+      {
+        actor: { userId: actorId },
+        permissions: ['embeds.manage'],
+      },
+    );
+    expect(result.roles[0]).to.deep.equal({
+      id: actorId,
+      name: '운영진',
+      color: 0x9b59b6,
+    });
+    expect(result.emojis).to.have.length(2);
   });
 });

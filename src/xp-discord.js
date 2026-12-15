@@ -127,7 +127,7 @@ export function createXpDiscord(client, guildId, store) {
       readCache.delete(readCache.keys().next().value);
     readCache.set(key, {
       value: structuredClone(value),
-      expiresAt: Date.now() + 5000,
+      expiresAt: Date.now() + (key === 'emojis' ? 60000 : 5000),
     });
   };
   const bounded = async (action) => {
@@ -215,6 +215,7 @@ export function createXpDiscord(client, guildId, store) {
     return [...roles.values()].filter(Boolean).map((role) => ({
       id: role.id,
       name: role.name,
+      color: role.color ?? 0,
       position: role.position,
       managed: role.managed,
       permissionBits: role.permissions.bitfield.toString(),
@@ -322,6 +323,21 @@ export function createXpDiscord(client, guildId, store) {
     },
     channels: ({ cached = false } = {}) =>
       read('channels', fetchChannels, cached),
+    emojis: ({ cached = false } = {}) =>
+      read(
+        'emojis',
+        async () => {
+          const emojis = await bounded(() => guild().emojis.fetch());
+          return [...emojis.values()]
+            .filter((emoji) => emoji.name && emoji.available !== false)
+            .map((emoji) => ({
+              id: emoji.id,
+              name: emoji.name,
+              animated: Boolean(emoji.animated),
+            }));
+        },
+        cached,
+      ),
     logChannel: checkLogChannel,
     async managedEmbedMessage(action, channelId, messageId, body, nonce) {
       if (!['create', 'edit', 'delete'].includes(action))
