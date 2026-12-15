@@ -474,10 +474,54 @@ describe('Lifetime game records', () => {
       );
       expect(summary.averageBalanceXp).to.be.closeTo(average, 1e-12);
       expect(summary.medianBalanceXp).to.be.closeTo(median, 1e-12);
+      expect(summary.shopSpentXp).to.equal(0);
       expect(
         store.database.prepare('SELECT total_changes() AS n').get().n,
       ).to.equal(before);
     }
+  });
+
+  it('reports lifetime guild shop charges net of actual refunds across order states and membership generations without writes', () => {
+    const insert = store.database.prepare(`
+      INSERT INTO xp_orders (guild_id,user_id,product_id,product_version,
+        snapshot_json,role_id,amount_milli,generation,reset_version,state,
+        refund_milli,available_at,created_at,updated_at)
+      VALUES (?,?,1,0,'{}',?,?,1,0,?,?,0,0,0)
+    `);
+    [
+      ['completed', 100125, 0],
+      ['pending', 200000, 0],
+      ['processing', 300000, 0],
+      ['review', 400000, 0],
+      ['refunded', 500000, 500000],
+      ['refunded', 750000, 250000],
+      ['refund_forfeited', 600000, 0],
+    ].forEach(([state, amount, refund], index) =>
+      insert.run(guildId, userId, `role-${index}`, amount, state, refund),
+    );
+    insert.run(guildId, departedId, 'departed', 800000, 'completed', 0);
+    insert.run('999999999999999999', userId, 'other', 900000, 'completed', 0);
+    store.database
+      .prepare(
+        'UPDATE xp_members SET active = 0, generation = 2, reset_version = 1 WHERE guild_id = ? AND user_id IN (?, ?)',
+      )
+      .run(guildId, userId, departedId);
+    const before = store.database
+      .prepare('SELECT total_changes() AS n')
+      .get().n;
+    const summary = economy.summary(members.get(XP_OWNER_ID));
+    expect(summary.shopSpentXp).to.equal(2900.125);
+    expect(summary.orders).to.deep.equal({
+      completed: 2,
+      pending: 1,
+      processing: 1,
+      review: 1,
+      refunded: 2,
+      refund_forfeited: 1,
+    });
+    expect(
+      store.database.prepare('SELECT total_changes() AS n').get().n,
+    ).to.equal(before);
   });
 
   it('rounds aggregate payouts once without rewriting fractional historical games', async () => {

@@ -179,6 +179,7 @@ describe('Dashboard and bot shared-service integration', () => {
     expect(summary.gameRecords).to.deep.equal(store.gameRecords(GUILD));
     expect(summary.averageBalanceXp).to.equal(3533);
     expect(summary.medianBalanceXp).to.equal(0);
+    expect(summary.shopSpentXp).to.equal(0);
     expect(
       store.database.prepare('SELECT total_changes() AS n').get().n,
     ).to.equal(before);

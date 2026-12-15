@@ -1624,7 +1624,7 @@ export class XpEconomy {
       .get(this.guildId);
     const orders = this.db
       .prepare(
-        'SELECT state, COUNT(*) AS count FROM xp_orders WHERE guild_id = ? GROUP BY state',
+        'SELECT state, COUNT(*) AS count, SUM(amount_milli - refund_milli) AS spentMilli FROM xp_orders WHERE guild_id = ? GROUP BY state',
       )
       .all(this.guildId);
     const jobs = this.db
@@ -1634,6 +1634,7 @@ export class XpEconomy {
       .all(this.guildId);
     return {
       ...members,
+      shopSpentXp: orders.reduce((sum, row) => sum + row.spentMilli, 0) / 1000,
       gameRecords: this.store.gameRecords(this.guildId),
       activityRecords: this.store.stats(this.guildId, null, null, this.clock()),
       orders: Object.fromEntries(orders.map((row) => [row.state, row.count])),

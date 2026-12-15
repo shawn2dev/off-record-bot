@@ -770,6 +770,16 @@ without rewriting member balances. The dashboard formats them with its standard
 whole-XP display rounding and reports missing backend support
 explicitly rather than estimating a median or fabricating zero.
 
+The summary also returns `shopSpentXp`: all guild shop order charges minus
+actual credited refunds, divided by 1000 after aggregation. Pending/processing
+orders are already charged; forfeited refunds are not credited and remain in
+the total. Previous membership generations, XP resets and departed members
+remain included, while other guilds are excluded. No orders returns 0.
+This reuses the existing read-only order-state aggregation without an extra
+query, schema migration or background task. Deploy the backend before the
+dashboard, which places **상점에 사용한 경험치** immediately after
+**전체 보유 경험치** and removes the **대기 주문** card.
+
 Aggregates read all committed `xp_game_rounds` directly, including legacy modes,
 old settings, previous membership generations and departed users in guild totals.
 Resetting XP or changing settings does not reset these records. Historical
