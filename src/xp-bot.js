@@ -824,6 +824,7 @@ export async function runXpRuntime(
     rest: { timeout: 4000, retries: 0, rejectOnRateLimit: () => true },
     intents: [
       GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildExpressions,
       GatewayIntentBits.GuildMessages,
       GatewayIntentBits.GuildVoiceStates,
       GatewayIntentBits.GuildMembers,
