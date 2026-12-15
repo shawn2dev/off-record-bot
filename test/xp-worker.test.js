@@ -42,6 +42,9 @@ describe('Private XP Worker gateway', () => {
     for (const [path, length, status] of [
       ['/api/embeds/templates', 131072, 200],
       ['/api/embeds/templates', 131073, 413],
+      ['/api/embeds/emojis', 360448, 200],
+      ['/api/embeds/emojis', 360449, 413],
+      ['/api/embeds/emojis/forged', 131073, 413],
       ['/api/embeds-forged/templates', 32769, 413],
       ['/api/gifts', 32769, 413],
     ]) {
@@ -54,7 +57,7 @@ describe('Private XP Worker gateway', () => {
       );
       expect(response.status).to.equal(status);
     }
-    expect(upstream.callCount).to.equal(1);
+    expect(upstream.callCount).to.equal(2);
   });
 
   it('raises the body cap only for exact hosting chunk PUT paths and preserves the existing cap elsewhere', async () => {

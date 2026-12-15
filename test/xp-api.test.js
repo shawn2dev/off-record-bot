@@ -2313,6 +2313,50 @@ describe('Authenticated HTTP API', () => {
     ).to.equal(413);
   });
 
+  it('admits a full-size emoji upload only on the permission-gated upload route', async () => {
+    const body = JSON.stringify({
+      key: 'emoji-size-test',
+      name: 'large_emoji',
+      image: `data:image/gif;base64,${Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(262138)]).toString('base64')}`,
+    });
+    expect(Buffer.byteLength(body)).to.be.greaterThan(131072);
+    const send = () =>
+      request(base, config, token, '/api/embeds/emojis', {
+        method: 'POST',
+        body,
+      });
+    expect((await send()).status).to.equal(403);
+    const adminRole = '333333333333333333';
+    store.updateSettings(
+      GUILD,
+      'access',
+      { adminRoles: { [adminRole]: ['embeds.manage'] } },
+      0,
+      owner,
+      Date.now(),
+    );
+    membership.roleIds = [adminRole];
+    token = (await login(running.api.auth, config)).accessToken;
+    running.api.embeds.discord.emojis = async () => [];
+    running.api.embeds.discord.createApplicationEmoji = async (name) => ({
+      id: '777777777777777777',
+      name,
+      animated: true,
+      source: 'application',
+    });
+    const response = await send();
+    expect(response.status).to.equal(200);
+    expect((await response.json()).source).to.equal('application');
+    expect(
+      (
+        await request(base, config, token, '/api/embeds/emojis', {
+          method: 'POST',
+          body: JSON.stringify({ image: 'x'.repeat(360448) }),
+        })
+      ).status,
+    ).to.equal(413);
+  });
+
   it('guards administrator actions and ignores forged actor fields', async () => {
     for (const path of [
       '/api/shop?manage=true',

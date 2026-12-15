@@ -327,17 +327,52 @@ export function createXpDiscord(client, guildId, store) {
       read(
         'emojis',
         async () => {
-          const emojis = await bounded(() => guild().emojis.fetch());
-          return [...emojis.values()]
-            .filter((emoji) => emoji.name && emoji.available !== false)
-            .map((emoji) => ({
-              id: emoji.id,
-              name: emoji.name,
-              animated: Boolean(emoji.animated),
-            }));
+          const [emojis, application] = await Promise.all([
+            bounded(() => guild().emojis.fetch()),
+            bounded((signal) =>
+              client.rest.get(Routes.applicationEmojis(client.application.id), {
+                signal,
+              }),
+            ),
+          ]);
+          return [
+            ...[...emojis.values()]
+              .filter((emoji) => emoji.name && emoji.available !== false)
+              .map((emoji) => ({ ...emoji, source: 'guild' })),
+            ...application.items.map((emoji) => ({
+              ...emoji,
+              source: 'application',
+            })),
+          ].map((emoji) => ({
+            id: emoji.id,
+            name: emoji.name,
+            animated: Boolean(emoji.animated),
+            source: emoji.source,
+          }));
         },
         cached,
       ),
+    async createApplicationEmoji(name, image) {
+      guild();
+      try {
+        const emoji = await bounded((signal) =>
+          client.rest.post(Routes.applicationEmojis(client.application.id), {
+            body: { name, image },
+            signal,
+          }),
+        );
+        if (!/^\d{17,20}$/.test(emoji.id) || typeof emoji.name !== 'string')
+          throw new Error('Invalid application emoji response.');
+        return {
+          id: emoji.id,
+          name: emoji.name,
+          animated: Boolean(emoji.animated),
+          source: 'application',
+        };
+      } finally {
+        invalidateReadCache();
+      }
+    },
     logChannel: checkLogChannel,
     async managedEmbedMessage(action, channelId, messageId, body, nonce) {
       if (!['create', 'edit', 'delete'].includes(action))

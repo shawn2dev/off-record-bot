@@ -1,4 +1,14 @@
 export const XP_ERRORS_KO = Object.freeze({
+  INVALID_EMOJI_UPLOAD:
+    '이모지 이름은 영문·숫자·밑줄 2~32자, 이미지는 256 KiB 이하 PNG·JPEG·GIF·WebP 파일이어야 합니다.',
+  EMOJI_NAME_CONFLICT:
+    '같은 이름의 봇 이모지가 이미 있습니다. 목록에서 사용하거나 다른 이름을 지정해 주세요.',
+  EMOJI_UPLOAD_PENDING:
+    '다른 이모지를 업로드 중입니다. 잠시 후 다시 시도해 주세요.',
+  EMOJI_UPLOAD_REJECTED:
+    'Discord에서 이모지 등록을 거절했습니다. 이미지 파일과 봇 이모지 개수 제한을 확인하고 잠시 후 다시 시도해 주세요.',
+  EMOJI_UPLOAD_UNCERTAIN:
+    '이모지 업로드 완료 여부를 확인하지 못했습니다. 중복 업로드를 막기 위해 먼저 목록을 새로고침해 확인해 주세요.',
   INVALID_EMBED:
     '임베드 입력이 올바르지 않습니다. 이름·URL·필수 항목과 Discord 글자 수 제한을 확인해 주세요.',
   EMBED_NOT_FOUND: '저장된 임베드 또는 게시물을 찾을 수 없습니다.',

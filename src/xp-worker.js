@@ -76,7 +76,12 @@ export default {
     if (length !== null && !/^\d+$/.test(length))
       return failure(request, env, 'INVALID_REQUEST', 400);
     const chunk = request.method === 'PUT' && hostingChunkPath(url.pathname);
-    const bodyLimit = url.pathname.startsWith('/api/embeds/') ? 131072 : 32768;
+    const bodyLimit =
+      url.pathname === '/api/embeds/emojis' && request.method === 'POST'
+        ? 360448
+        : url.pathname.startsWith('/api/embeds/')
+          ? 131072
+          : 32768;
     if (
       length !== null &&
       Number(length) > (chunk ? HOSTING_CHUNK_BYTES : bodyLimit)

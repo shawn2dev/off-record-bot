@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 import { XpError } from './xp-errors.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 
@@ -117,6 +118,42 @@ export function validateManagedEmbed(document) {
   return { content, embed, timestamp: document.timestamp };
 }
 const named = (value) => string(value, 80, true).trim().normalize('NFC');
+
+function validateEmojiUpload(input) {
+  if (
+    !object(input) ||
+    Object.keys(input).some((key) => !['key', 'name', 'image'].includes(key))
+  )
+    throw new XpError('INVALID_EMOJI_UPLOAD');
+  if (
+    typeof input.name !== 'string' ||
+    !/^[A-Za-z0-9_]{2,32}$/.test(input.name)
+  )
+    throw new XpError('INVALID_EMOJI_UPLOAD');
+  if (typeof input.image !== 'string' || input.image.length > 349560)
+    throw new XpError('INVALID_EMOJI_UPLOAD');
+  const match =
+    /^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(
+      input.image,
+    );
+  if (!match) throw new XpError('INVALID_EMOJI_UPLOAD');
+  const bytes = Buffer.from(match[2], 'base64');
+  const signatures = {
+    png: bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')),
+    jpeg: bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255,
+    gif: ['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString('ascii')),
+    webp:
+      bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      bytes.subarray(8, 12).toString('ascii') === 'WEBP',
+  };
+  if (
+    !bytes.length ||
+    bytes.length > 262144 ||
+    bytes.toString('base64') !== match[2] ||
+    !signatures[match[1]]
+  )
+    throw new XpError('INVALID_EMOJI_UPLOAD');
+}
 
 export function normalizeManagedEmbed(document, emojis) {
   const byId = new Map(emojis.map((emoji) => [emoji.id, emoji]));
@@ -294,7 +331,100 @@ export class XpManagedEmbeds {
       await this.discord.emojis({ cached: true }),
     );
   }
+  async uploadEmoji(guildId, actorId, input) {
+    validateEmojiUpload(input);
+    const receipt = this.requestReceipt(
+      guildId,
+      actorId,
+      'emoji-upload',
+      input,
+    );
+    if (receipt.result) {
+      if (receipt.result.pending) throw new XpError('EMOJI_UPLOAD_UNCERTAIN');
+      return receipt.result;
+    }
+    if (this.emojiUpload) throw new XpError('EMOJI_UPLOAD_PENDING');
+    this.emojiUpload = true;
+    try {
+      const emojis = await this.discord.emojis({ cached: true });
+      if (
+        emojis.some(
+          (emoji) =>
+            emoji.source === 'application' &&
+            emoji.name.toLowerCase() === input.name.toLowerCase(),
+        )
+      )
+        throw new XpError('EMOJI_NAME_CONFLICT');
+      this.db
+        .prepare('INSERT INTO xp_embed_requests VALUES (?,?,?,?,?,?)')
+        .run(
+          guildId,
+          actorId,
+          input.key,
+          receipt.fingerprint,
+          JSON.stringify({ pending: true }),
+          this.clock(),
+        );
+      let emoji;
+      try {
+        emoji = await this.discord.createApplicationEmoji(
+          input.name,
+          input.image,
+        );
+      } catch (error) {
+        const rejected = [400, 401, 403, 404, 413, 429].includes(error.status);
+        const code = rejected
+          ? 'EMOJI_UPLOAD_REJECTED'
+          : 'EMOJI_UPLOAD_UNCERTAIN';
+        if (rejected)
+          this.db
+            .prepare(
+              'DELETE FROM xp_embed_requests WHERE guild_id=? AND actor_id=? AND request_key=?',
+            )
+            .run(guildId, actorId, input.key);
+        recordXpDiagnostic(
+          this.store,
+          guildId,
+          {
+            actorId,
+            source: 'api',
+            component: 'embed',
+            componentAction: 'emoji-upload',
+            level: 'warning',
+            code,
+          },
+          error,
+        );
+        throw new XpError(code, { cause: error });
+      }
+      this.store.transaction(() => {
+        this.db
+          .prepare(
+            'UPDATE xp_embed_requests SET result_json=? WHERE guild_id=? AND actor_id=? AND request_key=?',
+          )
+          .run(JSON.stringify(emoji), guildId, actorId, input.key);
+        this.db
+          .prepare(
+            'INSERT INTO xp_audit (guild_id,actor_id,action,details_json,created_at) VALUES (?,?,?,?,?)',
+          )
+          .run(
+            guildId,
+            actorId,
+            'embed.emoji-upload',
+            JSON.stringify(emoji),
+            this.clock(),
+          );
+      }, actorId);
+      return emoji;
+    } finally {
+      this.emojiUpload = false;
+    }
+  }
   async route(guildId, actorId, method, requestUrl, body) {
+    if (requestUrl.pathname === '/api/embeds/emojis' && method === 'POST') {
+      if (requestUrl.search) throw new XpError('INVALID_EMOJI_UPLOAD');
+      return this.uploadEmoji(guildId, actorId, body);
+    }
     const match =
       /^\/api\/embeds\/(templates|posts)(?:\/([1-9]\d{0,15}))?(\/retry)?$/.exec(
         requestUrl.pathname,

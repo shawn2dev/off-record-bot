@@ -1057,16 +1057,30 @@ its bundled SIL OFL license.
 ### Managed embed emoji resolution
 
 The embed-permission-gated `/api/embeds/metadata` endpoint supplies role names,
-colors and available guild custom emojis. Emoji reads share a bounded one-minute
-cache and are invalidated on guild emoji changes; role authorization caching
+colors and available guild and application-owned emojis, with a `source` of
+`guild` or `application`. Emoji reads share a bounded one-minute
+cache and are invalidated on guild emoji changes and application upload attempts; role authorization caching
 retains its existing five-second lifetime. Neither typing nor preview rendering
 calls Discord. Template saves and queued message deliveries resolve `:name:`
-aliases and infer animated `<a:name:ID>` syntax from guild metadata. Stored
+aliases and infer animated `<a:name:ID>` syntax from that combined metadata. Stored
 templates retain their original text. Code, URLs and unknown aliases stay literal;
 ambiguous names and post-expansion Discord limits fail explicitly.
 Metadata failures before an initial send do not become uncertain sends, and no
 message is posted until resolution and validation succeed. Mentions remain disabled.
-Deploy the bot before the dashboard; no schema or dependency migration is needed.
+`POST /api/embeds/emojis` requires the same `embeds.manage` permission and accepts
+`{key,name,image}`. The image is a canonical base64 data URI for PNG, JPEG, GIF
+or WebP, capped at 256 KiB decoded; server validation checks file signatures,
+name syntax (ASCII letters/digits/underscores, 2–32 characters), unknown fields
+and application-name collisions before posting to Discord. Only this exact POST
+route has a 352 KiB JSON cap in both API and edge Worker; existing caps elsewhere
+are unchanged. Uploads are serialized, use the existing request-receipt table,
+and record only emoji metadata in the audit log. Neither raw image bytes nor the
+bot token are returned or persisted. An uncertain request retains a durable
+pending receipt rather than retrying the external side effect; definite Discord
+rejections are reported separately and may be retried. The browser refreshes
+its local picker immediately after a successful upload. No extra polling,
+image rendering, schema or dependency migration is needed.
+Deploy the bot and API Worker before the dashboard for the larger upload cap.
 
 ### Compatible game deployment
 

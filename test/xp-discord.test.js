@@ -188,6 +188,7 @@ function fixture(store) {
     user: { id: bot.id },
     isReady: () => true,
     guilds: { cache: new Map([[guildId, guild]]) },
+    application: { id: '777777777777777777' },
     rest: {
       async put(route, { signal }) {
         signal.throwIfAborted();
@@ -629,8 +630,16 @@ describe('Trusted Discord economy adapter', () => {
     expect(roles.callCount).to.equal(3);
   });
 
-  it('shares guild emoji metadata for one minute and invalidates it without returning stale or mutable snapshots', async () => {
+  it('shares server and application emoji metadata for one minute and invalidates it after uploads', async () => {
     const { discord, guild, client } = fixture();
+    client.rest.get = sinon.stub().resolves({
+      items: [{ id: userId, name: 'app_dance', animated: true }],
+    });
+    client.rest.post = sinon.stub().resolves({
+      id: userId,
+      name: 'uploaded',
+      animated: false,
+    });
     const clock = sinon.useFakeTimers({ now: 0, toFake: ['Date'] });
     guild.emojis = {
       fetch: sinon.stub().resolves(
@@ -657,8 +666,18 @@ describe('Trusted Discord economy adapter', () => {
       );
       expect(guild.emojis.fetch.calledOnce).to.equal(true);
       expect(values[0]).to.deep.equal([
-        { id: roleId, name: 'dance', animated: true },
+        { id: roleId, name: 'dance', animated: true, source: 'guild' },
+        {
+          id: userId,
+          name: 'app_dance',
+          animated: true,
+          source: 'application',
+        },
       ]);
+      expect(client.rest.get.calledOnce).to.equal(true);
+      expect(client.rest.get.firstCall.args[0]).to.equal(
+        '/applications/777777777777777777/emojis',
+      );
       values[0][0].name = 'modified';
       clock.setSystemTime(20000);
       expect((await discord.emojis({ cached: true }))[0].name).to.equal(
@@ -671,6 +690,32 @@ describe('Trusted Discord economy adapter', () => {
       discord.invalidateReadCache();
       await discord.emojis({ cached: true });
       expect(guild.emojis.fetch.callCount).to.equal(3);
+      expect(
+        await discord.createApplicationEmoji('uploaded', 'image-data'),
+      ).to.deep.equal({
+        id: userId,
+        name: 'uploaded',
+        animated: false,
+        source: 'application',
+      });
+      expect(client.rest.post.firstCall.args[0]).to.equal(
+        '/applications/777777777777777777/emojis',
+      );
+      expect(client.rest.post.firstCall.args[1].body).to.deep.equal({
+        name: 'uploaded',
+        image: 'image-data',
+      });
+      await discord.emojis({ cached: true });
+      expect(client.rest.get.callCount).to.equal(4);
+      client.rest.post.rejects(new Error('Discord unavailable'));
+      try {
+        await discord.createApplicationEmoji('failed', 'image-data');
+        expect.fail('Failed uploads must be reported.');
+      } catch (error) {
+        expect(error.message).to.equal('Discord unavailable');
+      }
+      await discord.emojis({ cached: true });
+      expect(client.rest.get.callCount).to.equal(5);
       client.isReady = () => false;
       try {
         await discord.emojis({ cached: true });

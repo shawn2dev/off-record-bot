@@ -521,9 +521,12 @@ export class XpApi {
         url.pathname.startsWith('/api/owner/hosting/');
       if (ownerHosting && session.user.id !== XP_OWNER_ID)
         throw new XpApiError('FORBIDDEN', 403);
-      const bodyLimit = url.pathname.startsWith('/api/embeds/')
-        ? 131072
-        : BODY_LIMIT;
+      const bodyLimit =
+        url.pathname === '/api/embeds/emojis' && request.method === 'POST'
+          ? 360448
+          : url.pathname.startsWith('/api/embeds/')
+            ? 131072
+            : BODY_LIMIT;
       let body =
         write && !ownerHosting
           ? await readJson(request, false, bodyLimit)
