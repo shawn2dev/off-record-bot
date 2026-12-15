@@ -2,12 +2,27 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join, posix, resolve } from 'node:path';
+import process from 'node:process';
+import { PROFILE_TIERS, profileTierEmblemSvg } from '../src/xp-profile-tier.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const source = resolve(process.argv[2] || join(root, '../off-record-bot-site'));
-const output = resolve(
-  process.argv[3] || join(root, 'storage/dashboard-assets'),
-);
+const args = process.argv
+  .slice(2)
+  .filter((arg) => arg !== '--generate-profile-emblems');
+const source = resolve(args[0] || join(root, '../off-record-bot-site'));
+const output = resolve(args[1] || join(root, 'storage/dashboard-assets'));
+const emblemFile = 'scripts/off-record-profile-emblems.js';
+const emblems = PROFILE_TIERS.map(({ id }, index) => {
+  const svg = profileTierEmblemSvg(index)
+    .replaceAll('\\', '\\\\')
+    .replaceAll("'", "\\'")
+    .replaceAll('\n', '\\n');
+  return `  ${id}: '${svg}',`;
+}).join('\n');
+const emblemModule = `// Generated from the canonical profile tier SVG. Do not edit by hand.\n// Regenerate: npm run dashboard:build -- --generate-profile-emblems\nexport default Object.freeze({\n${emblems}\n});\n`;
+if (process.argv.includes('--generate-profile-emblems')) {
+  await writeFile(join(source, emblemFile), emblemModule);
+}
 const files = [
   'dashboard.html',
   'scripts/off-record-auth.js',
@@ -16,6 +31,7 @@ const files = [
   'scripts/off-record-dashboard.js',
   'scripts/off-record-error.js',
   'scripts/off-record-locale.js',
+  emblemFile,
   'scripts/off-record-standalone.js',
   'widgets/off-record/off-record.css',
 ];
@@ -25,6 +41,10 @@ for (const file of files) {
   if (!(await stat(join(source, file))).isFile())
     throw new Error(`Missing dashboard source asset: ${file}`);
   const content = await readFile(join(source, file), 'utf8');
+  if (file === emblemFile && content !== emblemModule)
+    throw new Error(
+      'Profile emblems are stale. Run npm run dashboard:build -- --generate-profile-emblems.',
+    );
   contents.set(file, content);
   hash.update(file).update('\0').update(content).update('\0');
 }

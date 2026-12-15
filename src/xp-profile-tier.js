@@ -113,6 +113,21 @@ function emblem(tier) {
   return result + '</g>';
 }
 
+export function profileTierEmblemSvg(tier) {
+  if (!Number.isInteger(tier) || !PROFILE_TIERS[tier])
+    throw new RangeError('Unknown profile tier.');
+  const [radius, top, bottom] = [
+    [40, 34, 34],
+    [56, 46, 46],
+    [84, 80, 80],
+    [84, 66, 66],
+    [124, 69, 69],
+    [124, 103, 93],
+  ][tier];
+  const opacity = tier === 0 ? 0.42 : tier === 5 ? 0.95 : 0.8;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${744 - radius} ${103 - top} ${radius * 2} ${top + bottom}" aria-hidden="true"><g opacity="${opacity}">${emblem(tier)}</g></svg>`;
+}
+
 export function profileTierLight(tier, height, foreground = false) {
   if (tier < 4) return '';
   const layer = foreground ? 'foreground' : 'background';

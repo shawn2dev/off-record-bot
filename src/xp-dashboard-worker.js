@@ -7,6 +7,7 @@ const paths = new Set([
   '/scripts/off-record-dashboard.js',
   '/scripts/off-record-error.js',
   '/scripts/off-record-locale.js',
+  '/scripts/off-record-profile-emblems.js',
   '/scripts/off-record-standalone.js',
 ]);
 const policy = [

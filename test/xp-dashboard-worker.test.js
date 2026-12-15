@@ -80,6 +80,7 @@ describe('Privacy-preserving dashboard Worker', () => {
       '/scripts/off-record-dashboard.js',
       '/scripts/off-record-error.js',
       '/scripts/off-record-locale.js',
+      '/scripts/off-record-profile-emblems.js',
       '/scripts/off-record-standalone.js',
       '/widgets/off-record/off-record.css',
     ]) {
@@ -89,7 +90,7 @@ describe('Privacy-preserving dashboard Worker', () => {
       expect(response.status).to.equal(200);
       expect(fetch.lastCall.args[0].method).to.equal('HEAD');
     }
-    expect(fetch.callCount).to.equal(8);
+    expect(fetch.callCount).to.equal(9);
   });
 
   it('serves versioned app modules without forwarding version or callback parameters to asset storage', async () => {

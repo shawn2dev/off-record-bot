@@ -196,6 +196,12 @@ role selects God; dashboard ownership does not. Missing profile boundaries or
 dividers produce a logged warning and explicit theme error metadata, preserving
 dashboard access rather than silently inventing the member's tier.
 
+Dashboard sidebar icons are generated from the same profile emblem SVG geometry.
+Run `npm run dashboard:build -- --generate-profile-emblems` to regenerate the
+checked-in frontend icon module. Normal asset builds require exact equality with
+the canonical renderer and package it as the tenth allowlisted public asset.
+This is build-time work only; the bot API does not render or serve dashboard icons.
+
 Levels distinguish normal completion (`info`), expected input/permission/expired
 state notices (`notice`), operational interruptions (`warning`) and unexpected
 failures or failed response delivery (`error`). `level=problems` selects only

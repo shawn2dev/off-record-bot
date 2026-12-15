@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { PROFILE_TIERS, profileTierEmblemSvg } from '../src/xp-profile-tier.js';
 
 const script = fileURLToPath(
   new URL('../scripts/build-dashboard-assets.mjs', import.meta.url),
@@ -24,7 +25,8 @@ const fixture = {
     "import { APP_PATH } from './off-record-config.js';\nimport ApiError from './off-record-error.js';",
   'scripts/off-record-config.js':
     "export const APP_PATH = '/';\nexport const API_ORIGIN = 'https://api.example.test';",
-  'scripts/off-record-core.js': "import ko from './off-record-locale.js';",
+  'scripts/off-record-core.js':
+    "import ko from './off-record-locale.js';\nimport emblems from './off-record-profile-emblems.js';",
   'scripts/off-record-dashboard.js':
     "import { APP_PATH } from './off-record-config.js';\nimport './off-record-core.js';",
   'scripts/off-record-error.js':
@@ -56,6 +58,12 @@ describe('Dashboard asset versioning', () => {
       mkdirSync(dirname(join(source, file)), { recursive: true });
       writeFileSync(join(source, file), content);
     }
+    execFileSync(process.execPath, [
+      script,
+      source,
+      output,
+      '--generate-profile-emblems',
+    ]);
   });
   afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
@@ -89,8 +97,35 @@ describe('Dashboard asset versioning', () => {
         'widgets',
         'widgets/off-record',
         ...Object.keys(fixture),
+        'scripts/off-record-profile-emblems.js',
       ].sort(),
     );
+  });
+
+  it('packages the exact profile SVG for every tier and rejects manually changed generated emblems', async () => {
+    build();
+    const { default: emblems } = await import(
+      join(source, 'scripts/off-record-profile-emblems.js')
+    );
+    PROFILE_TIERS.forEach(({ id }, index) => {
+      expect(emblems[id]).to.equal(profileTierEmblemSvg(index));
+    });
+    [-1, 6, 1.5, 'length', null].forEach((tier) => {
+      expect(() => profileTierEmblemSvg(tier)).to.throw(RangeError);
+    });
+    const original = read('scripts/off-record-profile-emblems.js');
+    expect(
+      readFileSync(
+        join(source, 'scripts/off-record-profile-emblems.js'),
+        'utf8',
+      ),
+    ).to.equal(original);
+    writeFileSync(
+      join(source, 'scripts/off-record-profile-emblems.js'),
+      'export default {};',
+    );
+    expect(build).to.throw('Profile emblems are stale');
+    expect(read('scripts/off-record-profile-emblems.js')).to.equal(original);
   });
 
   it('is deterministic and invalidates every module URL when the configured app path changes', () => {
