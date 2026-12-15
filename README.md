@@ -177,8 +177,24 @@ across the guild's retained history. Each response includes `items`, filtered
 `archived` counts. Without `from`, the API defaults to the last 30 days.
 File-backed audit queries run in one read-only worker, with a two-second deadline
 and explicit busy/timeout errors; other bot/API work does not wait on the scan.
-Personal ledger
-pagination still caps at 50. Successful audit reads do not create audit entries.
+Successful audit reads do not create audit entries.
+
+Authenticated members can read `GET /api/ledger` with `limit=1..100` (default
+50), `before`, literal `q` (up to 200 characters), exact `kind` and inclusive
+`from`/`to` UTC ISO timestamps. Unknown/duplicate filters, invalid dates/ranges
+and attempts to select another user are rejected. Rows, filtered `total`, kind
+options and separate monthly summaries are always scoped to the authenticated
+member and current guild. Counts exclude the cursor and archived summaries.
+The existing member index supports paging; two additional member-scoped queries
+compute counts and kind options. Reads do not change balances or retention.
+
+`GET /api/me.profileTheme` reports the tier, representative hidden-role color
+and role name using the same lightweight identity rules as `/프로필`, without
+importing profile renderers. It reuses the cached role catalog on existing member
+reads, with no image rendering or extra polling. Only the profile administrator
+role selects God; dashboard ownership does not. Missing profile boundaries or
+dividers produce a logged warning and explicit theme error metadata, preserving
+dashboard access rather than silently inventing the member's tier.
 
 Levels distinguish normal completion (`info`), expected input/permission/expired
 state notices (`notice`), operational interruptions (`warning`) and unexpected

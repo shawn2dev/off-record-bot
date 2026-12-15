@@ -16,6 +16,10 @@ import { XpApiLimits, XpApiGate, xpRequestIp } from '../src/xp-api-limits.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
 import { XpError } from '../src/xp-errors.js';
 import { xpApiError } from '../src/xp-api-errors.js';
+import {
+  PROFILE_ROLES,
+  PROFILE_TIER_DIVIDERS,
+} from '../src/xp-profile-identity.js';
 
 const USER = '123456789012345678';
 const GUILD = '234567890123456789';
@@ -1107,12 +1111,15 @@ describe('Authenticated HTTP API', () => {
     }
   });
 
-  it('authorizes searchable 100-row audit pages without raising personal ledger limits or auditing reads', async () => {
+  it('authorizes searchable 100-row audit and personal ledger pages without raising order limits or auditing reads', async () => {
     expect(
       (await request(base, config, token, '/api/audit?limit=100')).status,
     ).to.equal(403);
     expect(
       (await request(base, config, token, '/api/ledger?limit=100')).status,
+    ).to.equal(200);
+    expect(
+      (await request(base, config, token, '/api/orders?limit=100')).status,
     ).to.equal(400);
     identity = XP_OWNER_ID;
     token = (await login(running.api.auth, config)).accessToken;
@@ -1190,6 +1197,128 @@ describe('Authenticated HTTP API', () => {
       count: 1,
       deltaXp: 13,
     });
+  });
+
+  it('returns the shared profile tier and representative color without treating dashboard ownership as God', async () => {
+    const hidden = '555555555555555555';
+    const roles = [
+      { id: PROFILE_ROLES.lower, position: 0 },
+      { id: PROFILE_ROLES.upper, position: 70 },
+      ...PROFILE_TIER_DIVIDERS.map((id, index) => ({
+        id,
+        position: (index + 1) * 10,
+      })),
+      { id: hidden, position: 35, color: 0xffb400, name: '대표 역할' },
+    ];
+    const options = [];
+    running.api.discord.roles = async (value) => {
+      options.push(value);
+      return roles;
+    };
+    const theme = async () => {
+      const response = await request(base, config, token, '/api/me');
+      expect(response.status).to.equal(200);
+      return (await response.json()).profileTheme;
+    };
+    expect(await theme()).to.deep.equal({
+      tier: 'common',
+      roleColor: null,
+      roleName: null,
+    });
+    membership.roleIds = [hidden];
+    expect(await theme()).to.deep.equal({
+      tier: 'epic',
+      roleColor: '#ffb400',
+      roleName: '대표 역할',
+    });
+    membership.roleIds.push(PROFILE_ROLES.admin);
+    expect((await theme()).tier).to.equal('god');
+    membership.roleIds = [];
+    identity = XP_OWNER_ID;
+    token = (await login(running.api.auth, config)).accessToken;
+    expect((await theme()).tier).to.equal('common');
+    expect(options.every((value) => value.cached === true)).to.equal(true);
+    roles.pop();
+    roles.splice(0, 1);
+    expect(await theme()).to.deep.equal({ error: 'PROFILE_ROLES_MISSING' });
+    expect(
+      store.database
+        .prepare(
+          "SELECT COUNT(*) AS n FROM xp_audit WHERE json_extract(details_json,'$.code')='PROFILE_ROLES_MISSING'",
+        )
+        .get().n,
+    ).to.equal(1);
+  });
+
+  it('filters and counts personal ledger pages without including other users, guilds or archived totals', async () => {
+    const now = Date.now();
+    const foreignGuild = '999999999999999999';
+    store.activate(foreignGuild, USER, now);
+    for (const [guild, user, count] of [
+      [GUILD, USER, 107],
+      [GUILD, XP_OWNER_ID, 3],
+      [foreignGuild, USER, 3],
+    ]) {
+      store.transaction(() => {
+        for (let index = 0; index < count; index += 1) {
+          store.applyXp(guild, user, 1000, {
+            kind: 'adjust',
+            key: `ledger-filter:${index}`,
+            timestamp: now + index,
+          });
+        }
+      });
+    }
+    const read = async (query) => {
+      const response = await request(
+        base,
+        config,
+        token,
+        `/api/ledger?${query}`,
+      );
+      expect(response.status).to.equal(200);
+      return response.json();
+    };
+    const first = await read('limit=100&kind=adjust&q=adjust');
+    expect(first.items).to.have.length(100);
+    expect(first.total).to.equal(107);
+    expect(first.kinds).to.deep.equal(['adjust']);
+    const next = await read(`limit=100&kind=adjust&before=${first.nextCursor}`);
+    expect(next.items).to.have.length(7);
+    expect(next.total).to.equal(107);
+    const ranged = await read(
+      `from=${new Date(now + 10).toISOString()}&to=${new Date(now + 20).toISOString()}`,
+    );
+    expect(ranged.total).to.equal(11);
+    expect(
+      ranged.items.every(
+        (item) => item.createdAt >= now + 10 && item.createdAt <= now + 20,
+      ),
+    ).to.equal(true);
+    expect((await read('q=%25_')).total).to.equal(0);
+    expect(first.items[0].details).to.include({
+      kind: 'adjust',
+      deltaMilli: 1000,
+    });
+  });
+
+  it('rejects invalid, duplicate and foreign-user ledger filters rather than returning unfiltered records', async () => {
+    for (const query of [
+      'limit=101',
+      'before=0',
+      'kind=x%27',
+      'q=x&q=y',
+      'q=%01',
+      'userId=123456789012345678',
+      'from=2026-02-30T00:00:00Z',
+      'from=invalid',
+      'from=2026-12-02T00:00:00Z&to=2026-12-01T00:00:00Z',
+    ]) {
+      expect(
+        (await request(base, config, token, `/api/ledger?${query}`)).status,
+        query,
+      ).to.equal(400);
+    }
   });
 
   it('protects casino settings and the restriction list independently from command administrator roles', async () => {
@@ -2254,7 +2383,7 @@ describe('Authenticated HTTP API', () => {
     expect(data.items).to.have.length(1);
     expect(data.nextCursor).to.be.a('number');
     expect(
-      (await request(base, config, token, '/api/ledger?limit=51')).status,
+      (await request(base, config, token, '/api/ledger?limit=101')).status,
     ).to.equal(400);
     expect(
       (await request(base, config, token, `/api/ledger?userId=${XP_OWNER_ID}`))

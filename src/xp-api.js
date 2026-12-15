@@ -5,6 +5,8 @@ import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { XpAuth } from './xp-auth.js';
 import { XpApiError, xpApiError } from './xp-api-errors.js';
+import { XpError } from './xp-errors.js';
+import { profileIdentity } from './xp-profile-identity.js';
 import { readXpAuditAsync, recordXpDiagnostic } from './xp-audit.js';
 import { HISTORY_RETENTION_MS } from './xp-history.js';
 import { XpApiGate, XpApiLimits, xpRequestIp } from './xp-api-limits.js';
@@ -85,10 +87,15 @@ function cursor(url) {
   return Number(raw);
 }
 
-function pageSize(url) {
+function pageSize(url, maximum = 50) {
   const raw = url.searchParams.get('limit');
   if (raw === null) return 50;
-  if (!/^\d{1,2}$/.test(raw) || Number(raw) < 1 || Number(raw) > 50) {
+  if (
+    !/^\d+$/.test(raw) ||
+    raw.length > String(maximum).length ||
+    Number(raw) < 1 ||
+    Number(raw) > maximum
+  ) {
     throw new XpApiError('INVALID_REQUEST');
   }
   return Number(raw);
@@ -768,6 +775,38 @@ export class XpApi {
       }
       if (path === '/api/me') {
         assertQuery(url, []);
+        let profileTheme;
+        const roles = await this.discord.roles({ cached: true });
+        try {
+          const identity = profileIdentity(member, roles);
+          const color = identity.representative?.color;
+          profileTheme = {
+            tier: identity.tier,
+            roleColor: color ? `#${color.toString(16).padStart(6, '0')}` : null,
+            roleName: identity.representative?.name ?? null,
+          };
+        } catch (error) {
+          if (
+            !(error instanceof XpError) ||
+            !['PROFILE_ROLES_MISSING', 'PROFILE_TIERS_MISSING'].includes(
+              error.code,
+            )
+          )
+            throw error;
+          recordXpDiagnostic(
+            this.store,
+            guildId,
+            {
+              source: 'api',
+              level: 'warning',
+              actorId: actor.userId,
+              route: path,
+              phase: 'profile.theme',
+            },
+            error,
+          );
+          profileTheme = { error: error.code };
+        }
         return {
           guildId,
           dataEpoch: xpDataEpoch(this.store.database, guildId)?.epoch ?? null,
@@ -782,6 +821,7 @@ export class XpApi {
             (permission) => permission !== 'raffle.execute',
           ),
           profile: this.store.profile(guildId, actor.userId),
+          profileTheme,
           attendance: this.store.attendanceProfile(
             guildId,
             actor.userId,
@@ -965,29 +1005,74 @@ export class XpApi {
         return readXpAuditAsync(this.store, guildId, auditUrl);
       }
       if (path === '/api/ledger') {
-        assertQuery(url, ['before', 'limit']);
+        assertQuery(url, ['before', 'limit', 'q', 'kind', 'from', 'to']);
         const before = cursor(url);
-        const limit = pageSize(url);
+        const limit = pageSize(url, 100);
+        const filters = ['guild_id = ?', 'user_id = ?'];
+        const params = [guildId, actor.userId];
+        const kind = url.searchParams.get('kind');
+        if (kind !== null) {
+          if (!/^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$/.test(kind))
+            throw new XpApiError('INVALID_REQUEST');
+          filters.push('kind = ?');
+          params.push(kind);
+        }
+        const dates = {};
+        for (const key of ['from', 'to']) {
+          const raw = url.searchParams.get(key);
+          if (raw === null) continue;
+          if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(raw))
+            throw new XpApiError('INVALID_REQUEST');
+          dates[key] = Date.parse(raw);
+          if (
+            !Number.isFinite(dates[key]) ||
+            new Date(dates[key]).toISOString() !==
+              raw.replace(/Z$/, raw.includes('.') ? 'Z' : '.000Z')
+          )
+            throw new XpApiError('INVALID_REQUEST');
+          filters.push(`created_at ${key === 'from' ? '>=' : '<='} ?`);
+          params.push(dates[key]);
+        }
+        if (dates.from > dates.to) throw new XpApiError('INVALID_REQUEST');
+        const q = url.searchParams.get('q')?.trim() ?? '';
+        if (
+          q.length > 200 ||
+          [...q].some((character) => character.charCodeAt(0) < 32)
+        )
+          throw new XpApiError('INVALID_REQUEST');
+        if (q) {
+          filters.push(
+            '(instr(lower(CAST(id AS TEXT)),lower(?)) OR instr(lower(kind),lower(?)) OR instr(CAST(delta_milli/1000.0 AS TEXT),?) OR instr(lower(request_json),lower(?)))',
+          );
+          params.push(q, q, q, q);
+        }
+        const where = filters.join(' AND ');
         const range = before === null ? '' : 'AND id < ?';
         const rows = this.store.database
           .prepare(
             `
           SELECT id, kind, delta_milli AS deltaMilli, balance_after AS balanceAfter,
             balance_after AS balanceAfterMilli,
-            reset_version AS resetVersion, created_at AS createdAt FROM xp_ledger
-          WHERE guild_id = ? AND user_id = ? ${range}
+            reset_version AS resetVersion, request_json AS details, created_at AS createdAt FROM xp_ledger
+          WHERE ${where} ${range}
           ORDER BY id DESC LIMIT ?
         `,
           )
-          .all(
-            guildId,
-            actor.userId,
-            ...(before === null ? [] : [before]),
-            limit + 1,
-          );
-        const items = rows.slice(0, limit);
+          .all(...params, ...(before === null ? [] : [before]), limit + 1);
+        const items = rows
+          .slice(0, limit)
+          .map((row) => ({ ...row, details: JSON.parse(row.details) }));
         return {
           items,
+          total: this.store.database
+            .prepare(`SELECT COUNT(*) AS n FROM xp_ledger WHERE ${where}`)
+            .get(...params).n,
+          kinds: this.store.database
+            .prepare(
+              'SELECT DISTINCT kind FROM xp_ledger WHERE guild_id=? AND user_id=? ORDER BY kind',
+            )
+            .all(guildId, actor.userId)
+            .map((row) => row.kind),
           nextCursor: rows.length > limit ? items.at(-1).id : null,
           summaries: this.store.database
             .prepare(
