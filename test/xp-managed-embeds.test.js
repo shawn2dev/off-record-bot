@@ -251,6 +251,22 @@ describe('Managed dashboard embeds', () => {
     expect((await request('GET', 'templates')).items).to.have.length(0);
   });
 
+  it('replays saved emoji templates even when metadata is unavailable and rejects conflicting request keys first', async () => {
+    const input = document();
+    input.content = ':party:';
+    const body = { key: randomUUID(), name: '공지', document: input };
+    const saved = await request('POST', 'templates', body);
+    discord.emojis = async () => {
+      throw new Error('metadata unavailable');
+    };
+    expect(await request('POST', 'templates', body)).to.deep.equal(saved);
+    await rejected(
+      request('POST', 'templates', { ...body, name: '다른 공지' }),
+      'EMBED_CONFLICT',
+    );
+    expect((await request('GET', 'templates')).items).to.have.length(1);
+  });
+
   it('reports metadata failure before a first send without marking the message uncertain', async () => {
     const input = document();
     input.content = ':party:';

@@ -218,7 +218,7 @@ export class XpManagedEmbeds {
     );
     return { items, nextCursor: rows.length > 50 ? items.at(-1).id : null };
   }
-  change(guildId, actorId, action, input, perform) {
+  requestReceipt(guildId, actorId, action, input) {
     if (
       typeof input.key !== 'string' ||
       !/^[A-Za-z0-9:_-]{1,120}$/.test(input.key)
@@ -227,17 +227,22 @@ export class XpManagedEmbeds {
     const fingerprint = createHash('sha256')
       .update(JSON.stringify([action, input]))
       .digest('hex');
+    const receipt = this.db
+      .prepare(
+        'SELECT * FROM xp_embed_requests WHERE guild_id=? AND actor_id=? AND request_key=?',
+      )
+      .get(guildId, actorId, input.key);
+    if (receipt && receipt.fingerprint !== fingerprint)
+      throw new XpError('EMBED_CONFLICT');
+    return {
+      fingerprint,
+      result: receipt ? JSON.parse(receipt.result_json) : null,
+    };
+  }
+  change(guildId, actorId, action, input, perform) {
     return this.store.transaction(() => {
-      const receipt = this.db
-        .prepare(
-          'SELECT * FROM xp_embed_requests WHERE guild_id=? AND actor_id=? AND request_key=?',
-        )
-        .get(guildId, actorId, input.key);
-      if (receipt) {
-        if (receipt.fingerprint !== fingerprint)
-          throw new XpError('EMBED_CONFLICT');
-        return JSON.parse(receipt.result_json);
-      }
+      const receipt = this.requestReceipt(guildId, actorId, action, input);
+      if (receipt.result) return receipt.result;
       const result = perform();
       this.db
         .prepare('INSERT INTO xp_embed_requests VALUES (?,?,?,?,?,?)')
@@ -245,7 +250,7 @@ export class XpManagedEmbeds {
           guildId,
           actorId,
           input.key,
-          fingerprint,
+          receipt.fingerprint,
           JSON.stringify(result),
           this.clock(),
         );
@@ -340,57 +345,52 @@ export class XpManagedEmbeds {
       );
       if ((method === 'POST' && id) || (method !== 'POST' && !id))
         throw new XpError('INVALID_EMBED');
+      const action = `${method}.template.${id ?? ''}`;
+      const receipt = this.requestReceipt(guildId, actorId, action, body);
+      if (receipt.result) return receipt.result;
       const document =
         method === 'DELETE' ? null : validateManagedEmbed(body.document);
       if (document) await this.resolveDocument(document);
-      return this.change(
-        guildId,
-        actorId,
-        `${method}.template.${id ?? ''}`,
-        body,
-        () => {
-          const old = id ? this.get(guildId, kind, id) : null;
-          if (old) this.checkVersion(old, body.version);
-          if (method === 'DELETE') {
-            if (
-              this.db
-                .prepare(
-                  'SELECT 1 FROM xp_embed_posts WHERE guild_id=? AND template_id=? LIMIT 1',
-                )
-                .get(guildId, id)
-            )
-              throw new XpError('EMBED_IN_USE');
+      return this.change(guildId, actorId, action, body, () => {
+        const old = id ? this.get(guildId, kind, id) : null;
+        if (old) this.checkVersion(old, body.version);
+        if (method === 'DELETE') {
+          if (
             this.db
               .prepare(
-                'DELETE FROM xp_embed_templates WHERE guild_id=? AND id=?',
+                'SELECT 1 FROM xp_embed_posts WHERE guild_id=? AND template_id=? LIMIT 1',
               )
-              .run(guildId, id);
-            return { id, deleted: true };
-          }
-          const name = named(body.name);
-          this.checkName(guildId, kind, name, id);
-          const timestamp = this.clock();
-          if (!old) {
-            const created = this.db
-              .prepare(
-                'INSERT INTO xp_embed_templates (guild_id,name,document_json,version,updated_at) VALUES (?,?,?,1,?)',
-              )
-              .run(guildId, name, JSON.stringify(document), timestamp);
-            return { id: String(created.lastInsertRowid), version: 1 };
-          }
+              .get(guildId, id)
+          )
+            throw new XpError('EMBED_IN_USE');
           this.db
+            .prepare('DELETE FROM xp_embed_templates WHERE guild_id=? AND id=?')
+            .run(guildId, id);
+          return { id, deleted: true };
+        }
+        const name = named(body.name);
+        this.checkName(guildId, kind, name, id);
+        const timestamp = this.clock();
+        if (!old) {
+          const created = this.db
             .prepare(
-              'UPDATE xp_embed_templates SET name=?,document_json=?,version=version+1,updated_at=? WHERE guild_id=? AND id=?',
+              'INSERT INTO xp_embed_templates (guild_id,name,document_json,version,updated_at) VALUES (?,?,?,1,?)',
             )
-            .run(name, JSON.stringify(document), timestamp, guildId, id);
-          this.db
-            .prepare(
-              "UPDATE xp_embed_posts SET version=version+1,state=CASE WHEN message_id IS NULL AND state='failed' THEN 'failed' ELSE 'pending' END,attempts=0,next_attempt_at=?,error_code=CASE WHEN message_id IS NULL AND state='failed' THEN error_code ELSE NULL END WHERE guild_id=? AND template_id=? AND deleting=0",
-            )
-            .run(timestamp, guildId, id);
-          return { id, version: old.version + 1 };
-        },
-      );
+            .run(guildId, name, JSON.stringify(document), timestamp);
+          return { id: String(created.lastInsertRowid), version: 1 };
+        }
+        this.db
+          .prepare(
+            'UPDATE xp_embed_templates SET name=?,document_json=?,version=version+1,updated_at=? WHERE guild_id=? AND id=?',
+          )
+          .run(name, JSON.stringify(document), timestamp, guildId, id);
+        this.db
+          .prepare(
+            "UPDATE xp_embed_posts SET version=version+1,state=CASE WHEN message_id IS NULL AND state='failed' THEN 'failed' ELSE 'pending' END,attempts=0,next_attempt_at=?,error_code=CASE WHEN message_id IS NULL AND state='failed' THEN error_code ELSE NULL END WHERE guild_id=? AND template_id=? AND deleting=0",
+          )
+          .run(timestamp, guildId, id);
+        return { id, version: old.version + 1 };
+      });
     }
     if (kind === 'posts' && ['POST', 'PUT', 'DELETE'].includes(method)) {
       keys(
