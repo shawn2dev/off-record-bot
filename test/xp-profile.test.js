@@ -14,6 +14,8 @@ import {
 import { gameRecordsReply } from '../src/xp-economy-ui.js';
 import { XP_KO } from '../src/xp-locale-ko.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
+import { XpError } from '../src/xp-errors.js';
+import { MessageFlags } from 'discord.js';
 import {
   XpProfile,
   PROFILE_ROLES,
@@ -330,7 +332,11 @@ describe('Unified recording profile', () => {
         parseProfileButton(
           reply.components[0].components[page === 1 ? 1 : 0].custom_id,
         ),
-      ).to.deep.equal({ action: 'gifts', userId, page: page === 1 ? 2 : 1 });
+      ).to.deep.equal({
+        action: 'gifts-page',
+        userId,
+        page: page === 1 ? 2 : 1,
+      });
     }
     expect(store.giftRecords(guildId, userId, 999).page).to.equal(2);
     expect(
@@ -1084,6 +1090,142 @@ describe('Unified recording profile', () => {
       }
     } finally {
       await economy.close();
+    }
+  });
+
+  it('updates the same gift details message on next and previous, including legacy buttons and an emptied history', async () => {
+    const insert = store.database.prepare(
+      'INSERT INTO xp_gift_totals VALUES (?,?,?,100)',
+    );
+    for (let index = 0; index < 12; index += 1)
+      insert.run(guildId, userId, String(BigInt(otherId) + BigInt(index)));
+    const economy = {
+      trusted: async (id) => expect(id).to.equal(otherId),
+    };
+    const tracker = { guildId, active: true, checkpoint() {} };
+    let updates = 0;
+    for (const legacy of [false, true]) {
+      const message = {
+        id: '555555555555555555',
+        ...profileGiftsReply(store, guildId, userId),
+      };
+      for (const page of [2, 1]) {
+        const button = {
+          guildId,
+          user: { id: otherId },
+          message,
+          customId: `xp:profile:${legacy ? 'gifts' : 'gifts-page'}:${userId}:${page}`,
+          isButton: () => true,
+          isChatInputCommand: () => false,
+          deferUpdate: async () => {
+            button.deferred = true;
+            updates += 1;
+          },
+          deferReply: async () =>
+            expect.fail('Pagination must not create a reply.'),
+          followUp: async () =>
+            expect.fail('Pagination must not send a new message.'),
+          editReply: async (response) => {
+            Object.assign(message, response);
+            return message;
+          },
+        };
+        await handleXpInteraction(button, store, tracker, () => false, economy);
+        expect(message.id).to.equal('555555555555555555');
+        expect(message.embeds).to.deep.equal(
+          profileGiftsReply(store, guildId, userId, page).embeds,
+        );
+        expect(
+          message.components[0].components[page === 1 ? 0 : 1].disabled,
+        ).to.equal(true);
+      }
+    }
+    store.database
+      .prepare('DELETE FROM xp_gift_totals WHERE guild_id=? AND sender_id=?')
+      .run(guildId, userId);
+    let response;
+    await handleXpInteraction(
+      {
+        guildId,
+        user: { id: otherId },
+        customId: `xp:profile:gifts-page:${userId}:2`,
+        isButton: () => true,
+        isChatInputCommand: () => false,
+        deferUpdate: async () => {
+          updates += 1;
+        },
+        deferReply: async () =>
+          expect.fail('Empty history must update the original message.'),
+        editReply: async (value) => {
+          response = value;
+        },
+      },
+      store,
+      tracker,
+      () => false,
+      economy,
+    );
+    expect(updates).to.equal(5);
+    expect(response.components).to.deep.equal([]);
+    expect(response.embeds[0].description).to.include(XP_KO.profileGiftsEmpty);
+    expect(response.embeds[0].fields.at(-1).value).to.equal('총 경험치 0xp');
+  });
+
+  it('keeps the shared gift embed unchanged when pagination fails or tracking is unavailable', async () => {
+    for (const scenario of [
+      {
+        page: 0,
+        active: true,
+        expected: XP_KO.errors.INVALID_PROFILE_COMPONENT,
+      },
+      { page: 2, active: false, expected: XP_KO.trackingUnavailable },
+      {
+        page: 2,
+        active: true,
+        denied: true,
+        expected: XP_KO.errors.INVALID_MEMBER,
+      },
+    ]) {
+      const original = profileGiftsReply(store, guildId, userId);
+      const message = structuredClone(original);
+      const replies = [];
+      const button = {
+        guildId,
+        user: { id: otherId },
+        message,
+        customId: `xp:profile:gifts-page:${userId}:${scenario.page}`,
+        isButton: () => true,
+        isChatInputCommand: () => false,
+        deferUpdate: async () => {
+          button.deferred = true;
+        },
+        deferReply: async () =>
+          expect.fail('Pagination must acknowledge an update.'),
+        editReply: async () =>
+          expect.fail('Failures must not overwrite the shared embed.'),
+        followUp: async (response) => {
+          replies.push(response);
+          return { ephemeral: true };
+        },
+      };
+      await handleXpInteraction(
+        button,
+        store,
+        { guildId, active: scenario.active, checkpoint() {} },
+        () => false,
+        {
+          trusted: async () => {
+            if (scenario.denied) throw new XpError('INVALID_MEMBER');
+          },
+        },
+      );
+      expect(message).to.deep.equal(original);
+      expect(replies).to.deep.equal([
+        {
+          content: scenario.expected,
+          flags: MessageFlags.Ephemeral,
+        },
+      ]);
     }
   });
 

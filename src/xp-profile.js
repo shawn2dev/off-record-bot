@@ -22,9 +22,10 @@ export {
 } from './xp-profile-identity.js';
 
 export function parseProfileButton(customId) {
-  const gifts = /^xp:profile:gifts:(\d{17,20}):([1-9]\d{0,8})$/.exec(customId);
+  const gifts =
+    /^xp:profile:(gifts|gifts-page):(\d{17,20}):([1-9]\d{0,8})$/.exec(customId);
   if (gifts)
-    return { action: 'gifts', userId: gifts[1], page: Number(gifts[2]) };
+    return { action: gifts[1], userId: gifts[2], page: Number(gifts[3]) };
   const match =
     /^xp:profile:(games|period-games|ranking|stats):(\d{17,20}):(30|[12]\d|[1-9])$/.exec(
       customId,
@@ -84,7 +85,7 @@ export function profileGiftsReply(store, guildId, userId, page = 1) {
           ].map(([offset, label]) =>
             new ButtonBuilder()
               .setCustomId(
-                `xp:profile:gifts:${userId}:${Math.max(1, Math.min(records.pages, records.page + offset))}`,
+                `xp:profile:gifts-page:${userId}:${Math.max(1, Math.min(records.pages, records.page + offset))}`,
               )
               .setLabel(label)
               .setStyle(ButtonStyle.Secondary)

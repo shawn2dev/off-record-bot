@@ -457,6 +457,13 @@ async function executeXpInteraction(
     /^xp:ranking:(xp|total|streak)$/.test(interaction.customId);
   const isProfileButton =
     interaction.isButton?.() && interaction.customId?.startsWith('xp:profile:');
+  const updateGiftPage =
+    isProfileButton &&
+    (interaction.customId.startsWith('xp:profile:gifts-page:') ||
+      (interaction.customId.startsWith('xp:profile:gifts:') &&
+        interaction.message?.embeds?.some(
+          (embed) => embed.title === XP_KO.profileGiftsTitle,
+        )));
   const isEconomyComponent =
     interaction.customId?.startsWith('xe:') &&
     (interaction.isButton?.() || interaction.isStringSelectMenu?.());
@@ -475,13 +482,24 @@ async function executeXpInteraction(
     return;
   interaction.xpFinalResponse = false;
   let reconcileReply = false;
-  const finalReply = async (response) => {
+  const finalReply = async (response, { error = false } = {}) => {
     interaction.xpFinalResponse = true;
-    const message = await editFinalXpReply(interaction, response, {
-      reconcile: reconcileReply,
-      onRetry: (error, attempt) =>
-        diagnostic({ code: 'REPLY_RETRY', level: 'notice', attempt }, error),
-    });
+    const message =
+      updateGiftPage && error
+        ? await interaction.followUp({
+            ...(typeof response === 'string'
+              ? { content: response }
+              : response),
+            flags: MessageFlags.Ephemeral,
+          })
+        : await editFinalXpReply(interaction, response, {
+            reconcile: reconcileReply,
+            onRetry: (error, attempt) =>
+              diagnostic(
+                { code: 'REPLY_RETRY', level: 'notice', attempt },
+                error,
+              ),
+          });
     captureXpLogMessage(message);
     return message;
   };
@@ -547,7 +565,7 @@ async function executeXpInteraction(
     setXpLogSourceVisibility(Boolean(ephemeral));
     const acknowledgeHere = !interaction.deferred && !interaction.replied;
     if (acknowledgeHere) {
-      if (updateShop) await interaction.deferUpdate();
+      if (updateShop || updateGiftPage) await interaction.deferUpdate();
       else
         await interaction.deferReply(
           ephemeral ? { flags: MessageFlags.Ephemeral } : undefined,
@@ -569,7 +587,7 @@ async function executeXpInteraction(
       outcome = 'TRACKING_UNAVAILABLE';
       outcomeLevel = 'warning';
       phase = 'unavailable-reply';
-      await finalReply(XP_KO.trackingUnavailable);
+      await finalReply(XP_KO.trackingUnavailable, { error: true });
       return;
     }
     assertXpDiscordEpoch(store.database, tracker.guildId, interaction);
@@ -662,7 +680,10 @@ async function executeXpInteraction(
             days,
           ),
         );
-      } else if (selected.action === 'gifts') {
+      } else if (
+        selected.action === 'gifts' ||
+        selected.action === 'gifts-page'
+      ) {
         await finalReply(
           profileGiftsReply(
             store,
@@ -743,9 +764,9 @@ async function executeXpInteraction(
       };
       await (
         interaction.deferred
-          ? finalReply(response)
+          ? finalReply(response, { error: true })
           : interaction.reply(
-              isShopInteraction
+              isShopInteraction || updateGiftPage
                 ? { ...response, flags: MessageFlags.Ephemeral }
                 : response,
             )

@@ -1393,7 +1393,10 @@ explicitly selected game period,
 mentions and XP before fee deduction), followed by a divider and **총 경험치**
 across all pages.
 Recipients sort by descending sent XP, then user ID; ten recipients appear per
-page, with previous/next buttons sending new public messages. Mentions do not
+page, with previous/next buttons updating that same detail message, not creating
+another message or changing the profile card. Already-posted legacy gift detail
+buttons also update in place. Pagination failures are shown privately to the
+clicking member without overwriting the shared embed. Mentions do not
 notify anyone. Discord controls inline-column layout, especially on mobile;
 embeds cannot guarantee CSS `space-between`.
 New cards do not include a **서버 통계** button; `/통계` remains available.
