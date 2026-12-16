@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+} from 'discord.js';
 import { PNG } from 'pngjs';
 import { XpError } from './xp-errors.js';
 import { XP_KO } from './xp-locale-ko.js';
@@ -17,6 +22,9 @@ export {
 } from './xp-profile-identity.js';
 
 export function parseProfileButton(customId) {
+  const gifts = /^xp:profile:gifts:(\d{17,20}):([1-9]\d{0,8})$/.exec(customId);
+  if (gifts)
+    return { action: 'gifts', userId: gifts[1], page: Number(gifts[2]) };
   const match =
     /^xp:profile:(games|period-games|ranking|stats):(\d{17,20}):(30|[12]\d|[1-9])$/.exec(
       customId,
@@ -26,14 +34,74 @@ export function parseProfileButton(customId) {
 }
 
 export function profileLevelTip(store, guildId, userId, timestamp) {
-  const tips = store.levelTips(guildId, userId, timestamp);
-  return XP_KO.levelTipsText({
-    ...tips,
-    kinds: tips.kinds.slice(0, 1),
-  }).replace(
-    /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200d|\uFE0F|\s)+/u,
-    '',
-  );
+  return XP_KO.levelTipsText(store.levelTips(guildId, userId, timestamp));
+}
+
+export function profileGiftsReply(store, guildId, userId, page = 1) {
+  const records = store.giftRecords(guildId, userId, page);
+  const embed = new EmbedBuilder()
+    .setColor(0x49dccf)
+    .setTitle(XP_KO.profileGiftsTitle)
+    .setDescription(
+      `${XP_KO.profileGiftsOwner(userId)}${records.recipients.length ? '' : `\n\n${XP_KO.profileGiftsEmpty}`}`,
+    );
+  if (records.recipients.length)
+    embed.addFields(
+      {
+        name: XP_KO.profileGiftsRecipient,
+        value: records.recipients
+          .map((recipient) => `<@${recipient.userId}>`)
+          .join('\n'),
+        inline: true,
+      },
+      {
+        name: XP_KO.profileGiftsXp,
+        value: records.recipients
+          .map((recipient) => `${XP_KO.numberValue(recipient.amountXp)}xp`)
+          .join('\n'),
+        inline: true,
+      },
+    );
+  embed
+    .addFields({
+      name: '────────────────────',
+      value: XP_KO.profileGiftsTotal(records.totalXp),
+    })
+    .setFooter({
+      text: [
+        XP_KO.profileGiftsPage(records.page, records.pages),
+        XP_KO.profileGiftsFooter,
+      ].join(' · '),
+    });
+  const components = [];
+  if (records.pages > 1)
+    components.push(
+      new ActionRowBuilder()
+        .addComponents(
+          ...[
+            [-1, XP_KO.profileGiftsPrevious],
+            [1, XP_KO.profileGiftsNext],
+          ].map(([offset, label]) =>
+            new ButtonBuilder()
+              .setCustomId(
+                `xp:profile:gifts:${userId}:${Math.max(1, Math.min(records.pages, records.page + offset))}`,
+              )
+              .setLabel(label)
+              .setStyle(ButtonStyle.Secondary)
+              .setDisabled(
+                offset < 0
+                  ? records.page === 1
+                  : records.page === records.pages,
+              ),
+          ),
+        )
+        .toJSON(),
+    );
+  return {
+    embeds: [embed.toJSON()],
+    components,
+    allowedMentions: { parse: [] },
+  };
 }
 
 function buttons(userId, days, gamesDays) {
@@ -44,12 +112,12 @@ function buttons(userId, days, gamesDays) {
           [
             gamesDays === null ? 'games' : 'period-games',
             XP_KO.profileGamesButton,
+            days,
           ],
-          ['ranking', XP_KO.profileRankingButton],
-          ['stats', XP_KO.profileStatsButton],
-        ].map(([action, label]) =>
+          ['gifts', XP_KO.profileGiftsButton, 1],
+        ].map(([action, label, value]) =>
           new ButtonBuilder()
-            .setCustomId(`xp:profile:${action}:${userId}:${days}`)
+            .setCustomId(`xp:profile:${action}:${userId}:${value}`)
             .setLabel(label)
             .setStyle(ButtonStyle.Secondary),
         ),
@@ -299,6 +367,7 @@ export class XpProfile {
       gamesDays,
       renderedAt: timestamp,
       profile: this.store.profile(guildId, userId),
+      giftedXp: this.store.giftRecords(guildId, userId).totalXp,
       level: this.store.levelTarget(
         guildId,
         userId,

@@ -454,10 +454,18 @@ describe('Approved offline experience migration', () => {
   });
 
   it('resets current and departed personal records while preserving all other guild and configuration data', () => {
+    for (const guild of [guildId, otherGuild])
+      db.prepare('INSERT INTO xp_gift_totals VALUES (?,?,?,100)').run(
+        guild,
+        users[0],
+        users[1],
+      );
     const plan = planExperienceReset(db, inputs);
     const result = resetExperience(db, inputs, plan, options);
     expect(result.resetMembers).to.equal(4);
     expect(result.xpTransferred).to.equal(false);
+    expect(store.giftRecords(guildId, users[0]).totalXp).to.equal(0);
+    expect(store.giftRecords(otherGuild, users[0]).totalXp).to.equal(100);
     expect(verifyExperienceReset(db, inputs, plan)).to.deep.equal(result);
     expect(
       db

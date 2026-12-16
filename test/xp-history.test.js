@@ -357,6 +357,39 @@ describe('Compacted history and bounded retention', () => {
     assert.equal(result.archived[0].count, 1);
   });
 
+  it('preserves recipient gift totals through audit compaction and database reopening', async () => {
+    fund(user, 1000000, now, 'gift-funds');
+    await economy.execute('gift.send', user, {
+      userId: other,
+      amount: 100,
+      key: `t:${now}:gift-total`,
+    });
+    now += 181 * day;
+    db()
+      .prepare(
+        "INSERT INTO xp_audit (guild_id,actor_id,action,details_json,created_at) VALUES (?,?,'settings','{}',?)",
+      )
+      .run(guild, user, now);
+    tick();
+    assert.equal(
+      db()
+        .prepare("SELECT COUNT(*) AS n FROM xp_audit WHERE action='gift'")
+        .get().n,
+      0,
+    );
+    const reopened = new XpStore(file);
+    try {
+      assert.deepEqual(reopened.giftRecords(guild, user), {
+        totalXp: 100,
+        page: 1,
+        pages: 1,
+        recipients: [{ userId: other, amountXp: 100 }],
+      });
+    } finally {
+      reopened.close();
+    }
+  });
+
   it('bounds each sweep and continues without losing totals', () => {
     store.transaction(() => {
       for (let index = 0; index < 1200; index++) round(now - 90 * day, 1, 1000);

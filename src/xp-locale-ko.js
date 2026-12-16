@@ -63,6 +63,7 @@ export const XP_KO = Object.freeze({
     remainingXp: '목표까지 필요한 경험치',
     completed: '목표 달성',
     rank: '서버 순위',
+    giftedXp: '선물한 경험치',
     lifetime: '전체 활동',
     messages: '메시지 수',
     voice: '누적 음성 시간',
@@ -95,8 +96,19 @@ export const XP_KO = Object.freeze({
       `${numberValue(hours)}시간 ${numberValue(minutes)}분`,
   }),
   profileGamesButton: '상세 게임 전적',
-  profileRankingButton: '서버 순위',
-  profileStatsButton: '서버 통계',
+  profileGiftsButton: '선물 상세 기록',
+  profileGiftsTitle: '선물 상세 기록',
+  profileGiftsOwner: (userId) => `<@${userId}>님의 선물 기록`,
+  profileGiftsRecipient: '받은 사람',
+  profileGiftsXp: '선물한 경험치',
+  profileGiftsEmpty: '아직 선물한 경험치가 없어요.',
+  profileGiftsTotal: (value) => `총 경험치 ${wholeXpNumber(value)}xp`,
+  profileGiftsFooter:
+    '수수료 차감 전 기준 · 도입 전 기록은 남아 있는 선물 로그 기준',
+  profileGiftsPage: (page, pages) =>
+    `${numberValue(page)} / ${numberValue(pages)} 페이지`,
+  profileGiftsPrevious: '이전',
+  profileGiftsNext: '다음',
   casinoBanCommand: '카지노금지',
   casinoBanDescription:
     '카지노 이용을 금지하거나 남은기간·조기 해제를 확인합니다.',
@@ -214,7 +226,7 @@ export const XP_KO = Object.freeze({
     voiceText:
       '🎧 음성 채널에 자리 하나 잡아볼까요? 혼자 있어도, 잠수방에 있어도 경험치가 쌓여요! 단, 본인 음소거·헤드셋 음소거 중에는 획득량이 {감소율}% 줄어들어요.',
     chatText:
-      '💬 키보드에도 출근 도장을 찍어주세요! 채팅으로 경험치를 모아요.\n도배는 경험치 대신 관리자를 소환해요!',
+      '💬 키보드에도 출근 도장을 찍어주세요! 채팅으로 경험치를 모을 수 있어요. 단, 도배는 경험치 파밍이 아니라 관리자 소환술입니다.',
     steadyText:
       '🌱 채팅도 음챗도 꾸준히, 아주 좋은 페이스예요! 매일 출석도 잊지 마세요. 다음 레벨이 기다리고 있어요!',
   }),

@@ -1637,6 +1637,28 @@ export class XpStore {
     };
   }
 
+  giftRecords(guildId, userId, page = 1) {
+    if (!Number.isSafeInteger(page) || page < 1 || page > 999999999)
+      throw new XpError('INVALID_PROFILE_COMPONENT');
+    const { totalXp, count } = this.database
+      .prepare(
+        `SELECT COALESCE(SUM(amount_xp),0) AS totalXp, COUNT(*) AS count
+         FROM xp_gift_totals WHERE guild_id=? AND sender_id=?`,
+      )
+      .get(guildId, userId);
+    const pages = Math.max(1, Math.ceil(count / 10));
+    page = Math.min(page, pages);
+    const recipients = this.database
+      .prepare(
+        `SELECT recipient_id AS userId, amount_xp AS amountXp
+         FROM xp_gift_totals WHERE guild_id=? AND sender_id=?
+         ORDER BY amount_xp DESC, recipient_id LIMIT 10 OFFSET ?`,
+      )
+      .all(guildId, userId, (page - 1) * 10)
+      .map((recipient) => ({ ...recipient }));
+    return { totalXp, page, pages, recipients };
+  }
+
   profile(guildId, userId) {
     const member = this.database
       .prepare('SELECT * FROM xp_members WHERE guild_id = ? AND user_id = ?')

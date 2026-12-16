@@ -1334,7 +1334,7 @@ their existing response visibility.
 `/프로필` replaces `/랭크`, `/레벨` and `/게임전적`; re-register guild commands
 after deployment. It displays a public **Recording...** PNG with the subtitle
 **오늘의 일탈, 경험치로 기록 중**, the selected member's server nickname, avatar, gender,
-owned hidden roles, level progress, current XP and rank, lifetime activity,
+owned hidden roles, level progress, current XP, rank and total gifted XP, lifetime activity,
 period activity with separate message/voice ranks, and game totals.
 Optional `대상` defaults to the invoking member and accepts other current human
 guild members without administrator permissions. Identity, avatar, level tips,
@@ -1375,18 +1375,40 @@ activity is shown in whole hours and minutes.
 The gender badge shows only **여자**, **남자** or **미확인**, at 22px with 15px
 padding on all four sides measured from the bundled font's visible glyph bounds.
 Its width follows the label; male uses muted blue, female muted pink and unknown
-neutral gray. The rank panel
-is labeled **서버 순위** without a separate XP explanation. The card uses
-uppercase **XP**, including **사용한 XP** instead of the former funds label.
+neutral gray. Section headings have no numeric prefixes. The panel below level
+progress keeps **선물한 경험치** on the left and **서버 순위** on the right in the
+same panel. Each half displays its label on the left and its value on the right,
+on one line, shrinking long values to fit without increasing the card height.
+Gifted XP uses the same 18px base font size and baseline as its label.
+Gift totals sum all sent XP before fee deduction, independently of
+the activity/game period. The card uses uppercase **XP**, including **사용한 XP**
+instead of the former funds label, except for gift totals' lowercase **xp**.
 The footer shows
 the request checkpoint's date and 24-hour time as **YYYY-MM-DD HH:mm KST**.
 
-The three buttons send **new public messages**, never update the card:
+The two buttons send **new public messages**, never update the card:
 **상세 게임 전적** shows the card owner's current lifetime records or the
 explicitly selected game period,
-**서버 순위** preserves `/순위`, and **서버 통계** preserves `/통계` using the
-card's selected period. Other current members can use these read-only buttons.
+**선물 상세 기록** groups sent XP by recipient in a two-column embed (clickable
+mentions and XP before fee deduction), followed by a divider and **총 경험치**
+across all pages.
+Recipients sort by descending sent XP, then user ID; ten recipients appear per
+page, with previous/next buttons sending new public messages. Mentions do not
+notify anyone. Discord controls inline-column layout, especially on mobile;
+embeds cannot guarantee CSS `space-between`.
+New cards do not include a **서버 통계** button; `/통계` remains available.
+Other current members can use these read-only buttons.
 Guild, current membership and component inputs are checked on every click.
+Existing cards' **서버 순위** and **서버 통계** buttons continue to work.
+
+Schema 19 backfills recipient totals from retained structured gift audit records.
+Already deleted recipient history cannot be reconstructed; the detail footer
+states this pre-introduction limitation. New gifts update one indexed total per
+sender/recipient pair in the same transaction as both ledger legs, audit and
+receipt, so retries and failed gifts never inflate totals. History compaction
+does not delete these aggregates; the explicit full experience reset does.
+Profile reads add two local queries over one sender's aggregates, without Discord
+API calls; each new gift adds one indexed SQLite upsert, not an extra history scan.
 
 Calculations use the guild's configured level formula and stored milli-XP, not
 the default formula or rounded profile XP. The gauge starts at the current
@@ -1444,11 +1466,10 @@ The card preserves its portrait aspect ratio. Discord controls the chat preview
 dimensions; increasing PNG resolution or setting embed fields cannot force a
 larger portrait preview. Clicking the attached image opens the full-size card.
 
-The profile's XP panel shows one small-text personalized tip for the current
+The profile's XP panel shows the dashboard-configured personalized tips for the current
 Korean calendar day (UTC+9), not the last 24 hours or the selected profile period.
-Leading emoji icons are removed. The default chat tip places its shortened
-anti-spam warning on a complete separate line without changing customized
-templates. Only the first matching tip appears in this
+Emoji, wording and explicit line breaks are preserved from the editable templates;
+only width-based wrapping is added for the image. Every matching tip appears in this
 fixed order: casino when at least 10 settled game
 participations are recorded today; voice when connected time is at most one hour;
 chat when at most 50 messages are recorded. Exactly 10 games, one hour and 50

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha';
 import { PNG } from 'pngjs';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
+import { migrateXpDatabase } from '../src/xp-migrations.js';
 import { createXpDiscord } from '../src/xp-discord.js';
 import {
   handleXpInteraction,
@@ -12,6 +13,7 @@ import {
 } from '../src/xp-bot.js';
 import { gameRecordsReply } from '../src/xp-economy-ui.js';
 import { XP_KO } from '../src/xp-locale-ko.js';
+import { XP_OWNER_ID } from '../src/xp-settings.js';
 import {
   XpProfile,
   PROFILE_ROLES,
@@ -19,6 +21,7 @@ import {
   profileIdentity,
   parseProfileButton,
   profileLevelTip,
+  profileGiftsReply,
 } from '../src/xp-profile.js';
 import {
   profileSvg,
@@ -79,12 +82,13 @@ describe('Unified recording profile', () => {
     days: 7,
     renderedAt: now,
     profile: store.profile(guildId, userId),
+    giftedXp: store.giftRecords(guildId, userId).totalXp,
     level: store.levelTarget(guildId, userId),
     activity: store.activityRanks(guildId, userId, 7, now),
     games: store.gameRecords(guildId, userId).total,
   });
 
-  it('shows KST date and time through midnight and year boundaries with simplified gender and rank labels', () => {
+  it('shows KST date and time through midnight and year boundaries with gift totals and unnumbered sections', () => {
     for (const [timestamp, expected] of [
       [now, '2026-12-13 12:00 KST'],
       [Date.parse('2026-12-13T14:59:59Z'), '2026-12-13 23:59 KST'],
@@ -92,7 +96,13 @@ describe('Unified recording profile', () => {
     ]) {
       const svg = profileSvg({ ...snapshot(), renderedAt: timestamp });
       expect(svg).to.include(expected).and.to.include('>표시 시점 기준<');
-      expect(svg).to.include('>미확인<').and.to.include('>서버 순위<');
+      expect(svg)
+        .to.include('>미확인<')
+        .and.to.include('>서버 순위<')
+        .and.to.include('>1위<')
+        .and.to.include('>선물한 경험치<')
+        .and.to.include('>0xp<');
+      expect(svg).not.to.match(/>0[1-4]<\/text>/);
       expect(svg).not.to.include('성별');
       expect(svg).not.to.include('경험치 서버 순위');
       expect(svg).not.to.include('현재 보유 경험치 기준');
@@ -102,6 +112,35 @@ describe('Unified recording profile', () => {
       expect(() =>
         profileSvg({ ...snapshot(), renderedAt: timestamp }),
       ).to.throw(RangeError);
+  });
+
+  it('places gifted XP on the left and server rank on the right, with each label and value side by side', () => {
+    const data = snapshot();
+    data.giftedXp = 26500;
+    data.profile.rank = 12;
+    const nodes = [
+      ...profileSvg(data).matchAll(
+        /<text x="(\d+)" y="(\d+)"([^>]*)>([^<]*)<\/text>/g,
+      ),
+    ];
+    const [giftLabel, giftValue, rankLabel, rankValue] = [
+      '선물한 경험치',
+      '26,500xp',
+      '서버 순위',
+      '12위',
+    ].map((value) => nodes.find((node) => node[4] === value));
+    expect(
+      [giftLabel, giftValue, rankLabel, rankValue].map((node) =>
+        Number(node[1]),
+      ),
+    ).to.deep.equal([80, 428, 472, 820]);
+    expect(giftLabel[2]).to.equal(rankLabel[2]);
+    expect(giftValue[2]).to.equal(giftLabel[2]);
+    expect(Number(rankValue[2]) - Number(rankLabel[2])).to.equal(5);
+    expect(giftLabel[3]).to.include('font-size="18"');
+    expect(giftValue[3]).to.include('font-size="18"');
+    expect(giftValue[3]).to.include('text-anchor="end"');
+    expect(rankValue[3]).to.include('text-anchor="end"');
   });
 
   it('reuses the image within a display minute and refreshes its timestamp at the next minute', async () => {
@@ -119,13 +158,15 @@ describe('Unified recording profile', () => {
     expect(images[1]).to.include('2026-12-13 12:01 KST');
   });
 
-  it('keeps the shortened chat warning on a complete separate line', () => {
+  it('preserves configured tip emoji and explicit line breaks without inserting a rewritten warning', () => {
     const svg = profileSvg({
       ...snapshot(),
-      tip: XP_KO.levelTipMessages.chatText.replace(/^💬\s*/, ''),
+      tip: '💬 설정한 첫 줄\n다음 줄은 그대로 표시해요.',
     });
-    expect(svg).to.include('>도배는 경험치 대신 관리자를 소환해요!<');
-    expect(svg).not.to.include('관리자 소환술입니다');
+    expect(svg)
+      .to.include('>💬 설정한 첫 줄<')
+      .and.to.include('>다음 줄은 그대로 표시해요.<');
+    expect(svg).not.to.include('도배는 경험치 대신');
   });
 
   it('registers only the unified command with bounded optional level and period options', () => {
@@ -180,6 +221,9 @@ describe('Unified recording profile', () => {
         'INSERT INTO xp_daily(guild_id,user_id,day,xp_milli,messages,voice_ms) VALUES(?,?,?,0,432,7200000)',
       )
       .run(guildId, otherId, '2026-12-13');
+    store.database
+      .prepare('INSERT INTO xp_gift_totals VALUES (?,?,?,123456)')
+      .run(guildId, otherId, userId);
     let svg;
     service.render = async (value) => {
       svg = value;
@@ -196,12 +240,123 @@ describe('Unified recording profile', () => {
       .and.include('9,876')
       .and.include('34시간 50분')
       .and.include('432')
+      .and.include('123,456xp')
       .and.include('꾸준히');
     expect(svg)
       .to.include(tinyPng.toString('base64'))
       .and.not.to.include(member.displayName);
     for (const button of reply.components[0].components)
       expect(parseProfileButton(button.custom_id).userId).to.equal(otherId);
+    expect(
+      reply.components[0].components.map(({ label }) => label),
+    ).to.deep.equal(['상세 게임 전적', '선물 상세 기록']);
+  });
+
+  it('backfills retained gift history by sender and recipient once without changing balances or audit', () => {
+    const insert = store.database.prepare(
+      "INSERT INTO xp_audit (guild_id,actor_id,action,details_json,created_at) VALUES (?,?,'gift',?,?)",
+    );
+    for (const [guild, sender, recipient, amountXp] of [
+      [guildId, userId, otherId, 100],
+      [guildId, userId, otherId, 250],
+      [guildId, userId, hiddenId, 75],
+      [guildId, otherId, userId, 999],
+      ['999999999999999999', userId, otherId, 9999],
+    ])
+      insert.run(
+        guild,
+        sender,
+        JSON.stringify({ userId: recipient, amountXp }),
+        now,
+      );
+    const balances = store.database.prepare('SELECT * FROM xp_members').all();
+    const audit = store.database.prepare('SELECT * FROM xp_audit').all();
+    store.database.exec('DROP TABLE xp_gift_totals; PRAGMA user_version=18;');
+    migrateXpDatabase(store.database);
+    expect(store.giftRecords(guildId, userId)).to.deep.equal({
+      totalXp: 425,
+      page: 1,
+      pages: 1,
+      recipients: [
+        { userId: otherId, amountXp: 350 },
+        { userId: hiddenId, amountXp: 75 },
+      ],
+    });
+    migrateXpDatabase(store.database);
+    expect(store.giftRecords(guildId, userId).totalXp).to.equal(425);
+    expect(
+      store.database.prepare('SELECT * FROM xp_members').all(),
+    ).to.deep.equal(balances);
+    expect(
+      store.database.prepare('SELECT * FROM xp_audit').all(),
+    ).to.deep.equal(audit);
+  });
+
+  it('paginates recipient mentions and XP in matching columns with a grand total across every page', () => {
+    const insert = store.database.prepare(
+      'INSERT INTO xp_gift_totals VALUES (?,?,?,?)',
+    );
+    const ids = Array.from({ length: 12 }, (_, index) =>
+      String(BigInt(otherId) + BigInt(index)),
+    );
+    for (const id of ids) insert.run(guildId, userId, id, 100);
+    insert.run(guildId, otherId, userId, 999);
+    insert.run('999999999999999999', userId, otherId, 9999);
+    const before = store.database
+      .prepare('SELECT total_changes() AS n')
+      .get().n;
+    for (const [page, expected] of [
+      [1, ids.slice(0, 10)],
+      [2, ids.slice(10)],
+    ]) {
+      const reply = profileGiftsReply(store, guildId, userId, page);
+      const embed = reply.embeds[0];
+      expect(embed.fields[0]).to.include({
+        value: expected.map((id) => `<@${id}>`).join('\n'),
+        inline: true,
+      });
+      expect(embed.fields[1]).to.include({
+        value: expected.map(() => '100xp').join('\n'),
+        inline: true,
+      });
+      expect(embed.fields[2].value).to.equal('총 경험치 1,200xp');
+      expect(embed.fields[2].name).to.match(/^─+$/);
+      expect(reply.allowedMentions).to.deep.equal({ parse: [] });
+      expect(JSON.stringify(reply)).not.to.include('액수');
+      expect(
+        reply.components[0].components[page === 1 ? 0 : 1].disabled,
+      ).to.equal(true);
+      expect(
+        parseProfileButton(
+          reply.components[0].components[page === 1 ? 1 : 0].custom_id,
+        ),
+      ).to.deep.equal({ action: 'gifts', userId, page: page === 1 ? 2 : 1 });
+    }
+    expect(store.giftRecords(guildId, userId, 999).page).to.equal(2);
+    expect(
+      store.database.prepare('SELECT total_changes() AS n').get().n,
+    ).to.equal(before);
+    expect(
+      profileGiftsReply(store, guildId, hiddenId).embeds[0].fields[0].value,
+    ).to.equal('총 경험치 0xp');
+    expect(
+      profileGiftsReply(store, guildId, hiddenId).embeds[0].description,
+    ).to.include('아직 선물한 경험치가 없어요.');
+  });
+
+  it('refreshes the profile image when sent gift totals change', async () => {
+    const images = [];
+    service.render = async (svg) => {
+      images.push(svg);
+      return tinyPng;
+    };
+    await service.reply(interaction(), now);
+    store.database
+      .prepare('INSERT INTO xp_gift_totals VALUES (?,?,?,9876543210)')
+      .run(guildId, userId, otherId);
+    await service.reply(interaction(), now);
+    expect(images).to.have.length(2);
+    expect(images[1]).to.include('>9,876,543,210xp<');
   });
 
   it('keeps lifetime games by default but applies explicitly selected 1, 7 and 30-day windows without summary or empty-period fallback', async () => {
@@ -559,7 +714,7 @@ describe('Unified recording profile', () => {
     expect(replies[0].files[0]).not.to.have.property('description');
     expect(
       replies[0].components[0].components.map((entry) => entry.label),
-    ).to.deep.equal(['상세 게임 전적', '서버 순위', '서버 통계']);
+    ).to.deep.equal(['상세 게임 전적', '선물 상세 기록']);
     expect(
       store.database.prepare('SELECT total_changes() AS n').get().n,
     ).to.equal(changes);
@@ -879,7 +1034,7 @@ describe('Unified recording profile', () => {
       },
     });
     try {
-      for (const action of ['games', 'ranking', 'stats']) {
+      for (const action of ['games', 'gifts', 'ranking', 'stats']) {
         let response;
         const button = {
           guildId,
@@ -907,22 +1062,24 @@ describe('Unified recording profile', () => {
         const expected =
           action === 'games'
             ? gameRecordsReply(store.gameRecords(guildId, userId), userId)
-            : action === 'ranking'
-              ? xpRankingReply(store, guildId, otherId, 'xp', now)
-              : xpReply(
-                  store,
-                  {
-                    guildId,
-                    user: button.user,
-                    commandName: '통계',
-                    options: {
-                      getInteger: () => 30,
-                      getUser: () => null,
-                      getBoolean: () => false,
+            : action === 'gifts'
+              ? profileGiftsReply(store, guildId, userId, 30)
+              : action === 'ranking'
+                ? xpRankingReply(store, guildId, otherId, 'xp', now)
+                : xpReply(
+                    store,
+                    {
+                      guildId,
+                      user: button.user,
+                      commandName: '통계',
+                      options: {
+                        getInteger: () => 30,
+                        getUser: () => null,
+                        getBoolean: () => false,
+                      },
                     },
-                  },
-                  now,
-                );
+                    now,
+                  );
         expect(response).to.deep.equal(expected);
       }
     } finally {
@@ -1002,6 +1159,9 @@ describe('Unified recording profile', () => {
       `xp:profile:games:${userId}:31`,
       `xp:profile:games:invalid:7`,
       `xp:profile:delete:${userId}:7`,
+      `xp:profile:gifts:${userId}:0`,
+      `xp:profile:gifts:${userId}:1.5`,
+      `xp:profile:gifts:${userId}:1000000000`,
     ])
       expect(() => parseProfileButton(customId))
         .to.throw()
@@ -1051,11 +1211,12 @@ describe('Unified recording profile', () => {
     expect(requested).to.equal(0);
   });
 
-  it('shows only the first applicable casino, voice or chat tip, stripping its icon and preserving configured reduction', () => {
+  it('follows all dashboard tip templates and criteria, preserving emoji, newlines and configured reduction', () => {
     const tips = () => profileLevelTip(store, guildId, userId, now);
     expect(tips())
       .to.include('음성 채널')
-      .and.not.to.match(/\p{Extended_Pictographic}/u);
+      .and.to.include('🎧')
+      .and.to.include('💬');
     const insert = store.database.prepare(
       `INSERT INTO xp_game_rounds(guild_id,user_id,game,amount_xp,payout_milli,outcome,settings_version,snapshot_json,generation,created_at)
        VALUES(?,?,'slots',100,0,'legacy',0,'{}',1,?)`,
@@ -1064,8 +1225,8 @@ describe('Unified recording profile', () => {
       insert.run(guildId, userId, now);
     expect(tips())
       .to.include('카지노 출석률')
-      .and.not.to.include('음성 채널')
-      .and.not.to.include('키보드');
+      .and.to.include('음성 채널')
+      .and.to.include('키보드');
     store.database
       .prepare('UPDATE xp_game_rounds SET created_at=?')
       .run(now - 86400000);
@@ -1078,24 +1239,22 @@ describe('Unified recording profile', () => {
     expect(tips()).to.include('키보드').and.not.to.include('음성 채널');
     store.database.prepare('UPDATE xp_daily SET messages=51').run();
     expect(tips()).to.include('꾸준히');
-    const custom = profileLevelTip(
-      {
-        levelTips: () => ({
-          kinds: ['voice', 'chat'],
-          voiceMuteReductionPercent: 75,
-          settings: {
-            casinoText: '',
-            voiceText: '🎧 음소거 감소 {감소율}%',
-            chatText: '채팅 팁',
-            steadyText: '',
-          },
-        }),
-      },
+    store.database.prepare('UPDATE xp_daily SET messages=0,voice_ms=0').run();
+    store.updateSettings(
       guildId,
-      userId,
+      'activity',
+      {
+        voiceMuteReductionPercent: 75,
+        levelTips: {
+          voiceText: '🎧 첫 줄\n음소거 감소 {감소율}%',
+          chatText: '💬 채팅 팁',
+        },
+      },
+      0,
+      { userId: XP_OWNER_ID, roleIds: [] },
       now,
     );
-    expect(custom).to.equal('음소거 감소 75%');
+    expect(tips()).to.equal('🎧 첫 줄\n음소거 감소 75%\n💬 채팅 팁');
   });
 
   it('combines archived lifetime games with current rounds while activity remains lifetime and period ranks exclude archived days', async () => {

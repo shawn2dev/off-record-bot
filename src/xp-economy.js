@@ -1355,6 +1355,14 @@ export class XpEconomy {
         receivedXp,
         settingsVersion: settings.version,
       });
+      this.db
+        .prepare(
+          `INSERT INTO xp_gift_totals (guild_id,sender_id,recipient_id,amount_xp)
+           VALUES (?,?,?,?)
+           ON CONFLICT(guild_id,sender_id,recipient_id) DO UPDATE SET
+             amount_xp=xp_gift_totals.amount_xp+excluded.amount_xp`,
+        )
+        .run(this.guildId, actor.userId, target.userId, amount);
       return {
         userId: target.userId,
         amountXp: amount,

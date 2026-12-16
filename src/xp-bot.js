@@ -43,7 +43,11 @@ import { WHEEL_ANIMATION_MS } from './xp-wheel-image.js';
 import { XpError } from './xp-errors.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { XpEconomy } from './xp-economy.js';
-import { XpProfile, parseProfileButton } from './xp-profile.js';
+import {
+  XpProfile,
+  parseProfileButton,
+  profileGiftsReply,
+} from './xp-profile.js';
 import {
   createXpDiscord,
   createXpGuildAdmin,
@@ -656,6 +660,15 @@ async function executeXpInteraction(
             }),
             selected.userId,
             days,
+          ),
+        );
+      } else if (selected.action === 'gifts') {
+        await finalReply(
+          profileGiftsReply(
+            store,
+            interaction.guildId,
+            selected.userId,
+            selected.page,
           ),
         );
       } else if (selected.action === 'ranking') {

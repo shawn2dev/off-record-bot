@@ -256,15 +256,14 @@ export function profileSvg(data, icon = null, avatar = null) {
     );
   });
   y += roleHeight + 22;
-  const section = (code, label) => {
+  const section = (label) => {
     const value =
-      text(58, y + 20, code, 13, palette.text, 700) +
-      text(89, y + 20, label, 20, ink, 700) +
-      `<path d="M${89 + Math.min(450, [...label].length * 21)} ${y + 15}H842" stroke="${palette.line}"/>`;
+      text(58, y + 20, label, 20, ink, 700) +
+      `<path d="M${58 + Math.min(450, [...label].length * 21)} ${y + 15}H842" stroke="${palette.line}"/>`;
     y += 38;
     return value;
   };
-  svg += section('01', copy.level);
+  svg += section(copy.level);
   svg += rect(58, y, 784, 214 + tipHeight, palette.panel, palette.line, radius);
   svg +=
     text(80, y + 53, `Lv.`, 23, palette.text, 700) +
@@ -338,12 +337,31 @@ export function profileSvg(data, icon = null, avatar = null) {
   });
   y += 232 + tipHeight;
   svg += rect(58, y, 784, 78, palette.panel, palette.line, radius);
+  svg += `<path d="M450 ${y + 14}v50" stroke="${palette.line}"/>`;
+  const serverRank = rank(data.profile.rank);
+  const giftedXp = `${number(data.giftedXp)}${XP_KO.xpUnit}`;
   svg +=
-    text(80, y + 48, copy.rank, 18, ink) +
-    endText(820, y + 53, rank(data.profile.rank), 35, palette.text, 700);
+    text(80, y + 48, copy.giftedXp, 18, ink) +
+    endText(
+      428,
+      y + 48,
+      giftedXp,
+      numericSize(giftedXp, 18, 200),
+      palette.text,
+      700,
+    ) +
+    text(472, y + 48, copy.rank, 18, ink) +
+    endText(
+      820,
+      y + 53,
+      serverRank,
+      numericSize(serverRank, 35, 230),
+      palette.text,
+      700,
+    );
   y += 105;
   const activity = (title, messages, voiceMs, ranks = null) => {
-    let result = section(ranks ? '03' : '02', title);
+    let result = section(title);
     const tileHeight = ranks ? 137 : 109;
     for (const [x, label, value, voice, ownRank] of [
       [58, copy.messages, number(messages), false, ranks?.messageRank],
@@ -382,7 +400,6 @@ export function profileSvg(data, icon = null, avatar = null) {
     data.activity,
   );
   svg += section(
-    '04',
     data.gamesDays == null
       ? copy.games
       : XP_KO.gameRecordsPeriodLabel(data.gamesDays),

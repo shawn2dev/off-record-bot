@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 18;
+const SCHEMA_VERSION = 19;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -666,6 +666,26 @@ export function migrateXpDatabase(database, onBalanceRounded) {
           PRIMARY KEY(guild_id,actor_id,request_key)
         );
         CREATE INDEX IF NOT EXISTS xp_embed_requests_time ON xp_embed_requests(created_at);
+      `);
+    }
+    if (version < 19) {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_gift_totals (
+          guild_id TEXT NOT NULL, sender_id TEXT NOT NULL,
+          recipient_id TEXT NOT NULL,
+          amount_xp INTEGER NOT NULL CHECK(amount_xp > 0),
+          PRIMARY KEY(guild_id,sender_id,recipient_id)
+        );
+        INSERT INTO xp_gift_totals
+          (guild_id,sender_id,recipient_id,amount_xp)
+        SELECT guild_id,actor_id,json_extract(details_json,'$.userId'),
+          SUM(json_extract(details_json,'$.amountXp'))
+        FROM xp_audit WHERE action='gift'
+          AND json_type(details_json,'$.userId')='text'
+          AND json_type(details_json,'$.amountXp')='integer'
+          AND json_extract(details_json,'$.amountXp')>0
+        GROUP BY guild_id,actor_id,json_extract(details_json,'$.userId')
+        ON CONFLICT(guild_id,sender_id,recipient_id) DO NOTHING;
       `);
     }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);

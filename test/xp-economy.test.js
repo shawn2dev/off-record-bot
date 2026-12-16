@@ -34,6 +34,7 @@ import {
   shopReply,
 } from '../src/xp-economy-ui.js';
 import { XP_KO } from '../src/xp-locale-ko.js';
+import { profileGiftsReply } from '../src/xp-profile.js';
 import { handleXpInteraction } from '../src/xp-bot.js';
 import { readXpDashboardUrl } from '../src/xp-api-config.js';
 import { DEFAULT_BLOCKED_ROLE_PERMISSIONS } from '../src/xp-role-policy.js';
@@ -836,6 +837,14 @@ describe('XP economy transactions and durable recovery', () => {
     expect(await economy.execute('gift.send', alice, input)).to.deep.equal(
       result,
     );
+    expect(store.giftRecords(guildId, alice)).to.include({ totalXp: 100 });
+    expect(store.giftRecords(guildId, alice).recipients).to.deep.equal([
+      { userId: bob, amountXp: 100 },
+    ]);
+    const details = profileGiftsReply(store, guildId, alice).embeds[0];
+    expect(details.fields[1].value).to.equal('100xp');
+    expect(details.fields[2].value).to.equal('총 경험치 100xp');
+    expect(details.footer.text).to.include('수수료 차감 전 기준');
   });
 
   it('rounds whole-XP fees per transaction and keeps activity separate', async () => {
@@ -869,6 +878,9 @@ describe('XP economy transactions and durable recovery', () => {
     });
     expect(store.profile(guildId, alice).xp).to.equal(9884);
     expect(store.profile(guildId, bob).xp).to.equal(98);
+    expect(store.giftRecords(guildId, alice).recipients).to.deep.equal([
+      { userId: bob, amountXp: 116 },
+    ]);
   });
 
   it('persistently fingerprints gift and adjustment requests and rejects mismatched retries', async () => {
@@ -1486,6 +1498,36 @@ describe('XP economy transactions and durable recovery', () => {
       store.database
         .prepare(
           "SELECT COUNT(*) AS n FROM xp_requests WHERE action = 'gift.send'",
+        )
+        .get().n,
+    ).to.equal(0);
+    expect(store.giftRecords(guildId, alice).totalXp).to.equal(0);
+  });
+
+  it('rolls back gift balances, audit and receipts if the recipient aggregate cannot be saved', async () => {
+    await credit(alice, 1000);
+    store.database.exec(
+      "CREATE TRIGGER reject_gift_total BEFORE INSERT ON xp_gift_totals BEGIN SELECT RAISE(ABORT, 'gift total failure'); END;",
+    );
+    await rejects(
+      economy.execute('gift.send', alice, {
+        userId: bob,
+        amount: 100,
+        key: 'atomic-gift-total',
+      }),
+      'gift total failure',
+    );
+    expect(store.profile(guildId, alice).xp).to.equal(1000);
+    expect(store.profile(guildId, bob).xp).to.equal(0);
+    expect(
+      store.database
+        .prepare("SELECT COUNT(*) AS n FROM xp_audit WHERE action='gift'")
+        .get().n,
+    ).to.equal(0);
+    expect(
+      store.database
+        .prepare(
+          "SELECT COUNT(*) AS n FROM xp_requests WHERE action='gift.send'",
         )
         .get().n,
     ).to.equal(0);
