@@ -338,8 +338,8 @@ describe('Forum reaction rewards', () => {
       ],
     );
     for (const { body } of notices) {
-      assert.deepEqual(body.allowed_mentions, { parse: [] });
-      assert.equal(body.flags, MessageFlags.SuppressNotifications);
+      assert.deepEqual(body.allowed_mentions, { parse: [], users: [userId] });
+      assert.equal(body.flags, undefined);
     }
   });
 
@@ -373,10 +373,12 @@ describe('Forum reaction rewards', () => {
         [id, '포스트 파일 삭제로 인해, 지급되었던 보상 400xp 회수하였습니다.'],
       ],
     );
-    for (const { body } of notices) {
-      assert.deepEqual(body.allowed_mentions, { parse: [] });
-      assert.equal(body.flags, MessageFlags.SuppressNotifications);
+    for (const { body } of notices.slice(0, 2)) {
+      assert.deepEqual(body.allowed_mentions, { parse: [], users: [userId] });
+      assert.equal(body.flags, undefined);
     }
+    assert.deepEqual(notices.at(-1).body.allowed_mentions, { parse: [] });
+    assert.equal(notices.at(-1).body.flags, MessageFlags.SuppressNotifications);
     assert.equal(balance(), 0);
   });
 

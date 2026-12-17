@@ -489,8 +489,7 @@ export class XpForumRewards {
               tier.xp,
               tier.roleId ? [tier.roleId] : [],
             ),
-            allowed_mentions: { parse: [] },
-            flags: MessageFlags.SuppressNotifications,
+            allowed_mentions: { parse: [], users: [userId] },
           },
         );
       }

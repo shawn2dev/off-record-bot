@@ -2,7 +2,6 @@ import { expect } from 'chai';
 import { describe, it } from 'mocha';
 import {
   ChannelType,
-  MessageFlags,
   PermissionFlagsBits,
   PermissionsBitField,
 } from 'discord.js';
@@ -218,7 +217,7 @@ function fixture(store) {
 }
 
 describe('Trusted Discord economy adapter', () => {
-  it('preserves silent role and user tags and notification suppression in forum notices sent to Discord', async () => {
+  it('preserves author-only mention notifications and silent role tags in forum notices sent to Discord', async () => {
     const { discord, client } = fixture();
     let sent;
     client.rest.post = async (route, { body }) => {
@@ -228,8 +227,7 @@ describe('Trusted Discord economy adapter', () => {
     };
     const body = {
       content: `<@${userId}>, 반응 15개 보상 1000xp와 <@&${roleId}> 지급해드렸습니다!`,
-      allowed_mentions: { parse: [] },
-      flags: MessageFlags.SuppressNotifications,
+      allowed_mentions: { parse: [], users: [userId] },
     };
     await discord.forumNotice(roleId, body, 'silent-notice');
     expect(sent).to.deep.equal({

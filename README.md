@@ -1237,10 +1237,13 @@ Post notices use the durable log queue (kind `forumNotice`) even without a
 configured log channel. Each new tier displays the author mention and lists its
 required reaction count and reward. A revoke notice lists the total experience
 actually recovered and any roles no longer earned, omitting roles that stay
-earned from other posts. Reward roles use actual role tags. Award/revoke notices
-disable all user/role mention notifications with `allowed_mentions.parse=[]`
-and suppress push/desktop notifications with `SUPPRESS_NOTIFICATIONS`; channel
-unread indicators can still appear. Admin shortfall mentions in grant/revoke
+earned from other posts. Reward roles use actual role tags. Award notices allow
+only the author's user mention with `allowed_mentions.parse=[]` and
+`allowed_mentions.users=[authorId]`; role holders receive no role mention
+notification. Actual author notifications depend on their Discord settings.
+Revoke notices disable all user/role mention notifications and suppress
+push/desktop notifications with `SUPPRESS_NOTIFICATIONS`; channel unread
+indicators can still appear. Admin shortfall mentions in grant/revoke
 logs keep their existing behavior. Existing posted notices are not rewritten.
 Notices require the bot's
 Send Messages in Threads permission and cannot appear in deleted or locked
