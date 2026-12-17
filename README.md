@@ -1234,10 +1234,15 @@ unrevoked post still earns them; each forum chooses whether to keep every tier
 role or only the highest. Reward roles cannot be reused by level roles, shop
 products or administrator roles. Grant/revoke logs use the `forum` log channel.
 Post notices use the durable log queue (kind `forumNotice`) even without a
-configured log channel. Each new tier mentions the author and lists its
+configured log channel. Each new tier displays the author mention and lists its
 required reaction count and reward. A revoke notice lists the total experience
 actually recovered and any roles no longer earned, omitting roles that stay
-earned from other posts. Role names are plain text. Notices require the bot's
+earned from other posts. Reward roles use actual role tags. Award/revoke notices
+disable all user/role mention notifications with `allowed_mentions.parse=[]`
+and suppress push/desktop notifications with `SUPPRESS_NOTIFICATIONS`; channel
+unread indicators can still appear. Admin shortfall mentions in grant/revoke
+logs keep their existing behavior. Existing posted notices are not rewritten.
+Notices require the bot's
 Send Messages in Threads permission and cannot appear in deleted or locked
 posts.
 Processing pauses (without revoking) whenever the application lacks the

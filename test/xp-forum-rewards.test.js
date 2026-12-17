@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { MessageFlags } from 'discord.js';
 import { afterEach, beforeEach, describe, it } from 'mocha';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
@@ -326,14 +327,20 @@ describe('Forum reaction rewards', () => {
     assert.deepEqual(
       notices.map(({ channelId, body }) => [channelId, body.content]),
       [
-        [id, `<@${userId}>, 반응 2개 보상 100xp와 골드 지급해드렸습니다!`],
-        [id, `<@${userId}>, 반응 4개 보상 300xp와 다이아 지급해드렸습니다!`],
+        [
+          id,
+          `<@${userId}>, 반응 2개 보상 100xp와 <@&${roleA}> 지급해드렸습니다!`,
+        ],
+        [
+          id,
+          `<@${userId}>, 반응 4개 보상 300xp와 <@&${roleB}> 지급해드렸습니다!`,
+        ],
       ],
     );
-    assert.deepEqual(notices[0].body.allowed_mentions, {
-      parse: [],
-      users: [userId],
-    });
+    for (const { body } of notices) {
+      assert.deepEqual(body.allowed_mentions, { parse: [] });
+      assert.equal(body.flags, MessageFlags.SuppressNotifications);
+    }
   });
 
   it('notifies the post of XP-only grants and the total XP recovered without role text', async () => {
@@ -366,10 +373,14 @@ describe('Forum reaction rewards', () => {
         [id, '포스트 파일 삭제로 인해, 지급되었던 보상 400xp 회수하였습니다.'],
       ],
     );
+    for (const { body } of notices) {
+      assert.deepEqual(body.allowed_mentions, { parse: [] });
+      assert.equal(body.flags, MessageFlags.SuppressNotifications);
+    }
     assert.equal(balance(), 0);
   });
 
-  it('keeps only the highest tier role and names only that role when revoking it', async () => {
+  it('keeps only the highest tier role and silently tags only that role when revoking it', async () => {
     await enable('highest');
     const id = post(reactors(4));
     await process(id);
@@ -382,8 +393,10 @@ describe('Forum reaction rewards', () => {
     assert.deepEqual(members.get(userId).roleIds, []);
     assert.equal(
       notices.at(-1).body.content,
-      '포스트 파일 삭제로 인해, 지급되었던 보상 400xp와 다이아 회수하였습니다.',
+      `포스트 파일 삭제로 인해, 지급되었던 보상 400xp와 <@&${roleB}> 회수하였습니다.`,
     );
+    assert.deepEqual(notices.at(-1).body.allowed_mentions, { parse: [] });
+    assert.equal(notices.at(-1).body.flags, MessageFlags.SuppressNotifications);
   });
 
   it('awards video-only posts once, keeps rewards while either media type remains and revokes after the last video is removed', async () => {
@@ -426,7 +439,7 @@ describe('Forum reaction rewards', () => {
     assert.equal(economy.forum.tracked(id).revoke_reason, 'MEDIA_REMOVED');
     assert.equal(
       notices.at(-1).body.content,
-      '포스트 파일 삭제로 인해, 지급되었던 보상 400xp와 골드, 다이아 회수하였습니다.',
+      `포스트 파일 삭제로 인해, 지급되었던 보상 400xp와 <@&${roleA}>, <@&${roleB}> 회수하였습니다.`,
     );
 
     posts.get(id).attachments = [video];

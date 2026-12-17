@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { describe, it } from 'mocha';
 import {
   ChannelType,
+  MessageFlags,
   PermissionFlagsBits,
   PermissionsBitField,
 } from 'discord.js';
@@ -217,6 +218,27 @@ function fixture(store) {
 }
 
 describe('Trusted Discord economy adapter', () => {
+  it('preserves silent role and user tags and notification suppression in forum notices sent to Discord', async () => {
+    const { discord, client } = fixture();
+    let sent;
+    client.rest.post = async (route, { body }) => {
+      expect(route).to.equal(`/channels/${roleId}/messages`);
+      sent = body;
+      return { id: '888888888888888888' };
+    };
+    const body = {
+      content: `<@${userId}>, 반응 15개 보상 1000xp와 <@&${roleId}> 지급해드렸습니다!`,
+      allowed_mentions: { parse: [] },
+      flags: MessageFlags.SuppressNotifications,
+    };
+    await discord.forumNotice(roleId, body, 'silent-notice');
+    expect(sent).to.deep.equal({
+      ...body,
+      nonce: 'silent-notice',
+      enforce_nonce: true,
+    });
+  });
+
   it('normalizes video-only forum posts for reward eligibility and detects when the video is removed', async () => {
     const { discord, client } = fixture();
     const postId = '888888888888888888';

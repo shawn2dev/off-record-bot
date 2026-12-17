@@ -407,18 +407,17 @@ export const XP_KO = Object.freeze({
     FORUM_MEDIA_REMOVED: '포스트 원문의 사진과 동영상이 모두 삭제되었습니다.',
     FORUM_POST_DELETED: '포스트가 삭제되었습니다.',
   }),
-  forumNoticeUnknownRole: '보상 역할',
-  forumNoticeRewards: (xp, roleNames) =>
+  forumNoticeRewards: (xp, roleIds) =>
     [
       ...(xp > 0 ? [`${wholeXpNumber(xp)}xp`] : []),
-      ...(roleNames.length
-        ? [roleNames.map((name) => escapeMarkdown(name)).join(', ')]
+      ...(roleIds.length
+        ? [roleIds.map((id) => roleMention(id)).join(', ')]
         : []),
     ].join('와 '),
-  forumRewardNotice: (userId, count, xp, roleNames) =>
-    `${userMention(userId)}, 반응 ${numberValue(count)}개 보상 ${XP_KO.forumNoticeRewards(xp, roleNames)} 지급해드렸습니다!`,
-  forumRevokeNotice: (reason, xp, roleNames) =>
-    `${['IMAGES_REMOVED', 'MEDIA_REMOVED'].includes(reason) ? '포스트 파일 삭제로' : '포스트 삭제로'} 인해, 지급되었던 보상 ${XP_KO.forumNoticeRewards(xp, roleNames)} 회수하였습니다.`,
+  forumRewardNotice: (userId, count, xp, roleIds) =>
+    `${userMention(userId)}, 반응 ${numberValue(count)}개 보상 ${XP_KO.forumNoticeRewards(xp, roleIds)} 지급해드렸습니다!`,
+  forumRevokeNotice: (reason, xp, roleIds) =>
+    `${['IMAGES_REMOVED', 'MEDIA_REMOVED'].includes(reason) ? '포스트 파일 삭제로' : '포스트 삭제로'} 인해, 지급되었던 보상 ${XP_KO.forumNoticeRewards(xp, roleIds)} 회수하였습니다.`,
   amountOption: '경험치',
   amountDescription:
     '사용하거나 지급·조정할 경험치입니다. 양의 정수를 입력하세요.',
