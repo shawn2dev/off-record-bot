@@ -1223,10 +1223,10 @@ Unlike this pause, disabling nicknames in dashboard settings restores names.
 #### Forum reaction rewards (schema v14)
 
 Dashboard **활동 보상 > 포럼 반응** selects forum/media channels and ascending
-reaction tiers, each granting experience and/or a role. Only image posts created
+reaction tiers, each granting experience and/or a role. Only image or video posts created
 after the forum (or the feature) was enabled qualify. The highest single-emoji
 reaction count excludes the author and bots. Each tier is granted once per post
-and never revoked when reactions decrease. Deleting the post or all of its images
+and never revoked when reactions decrease. Deleting the post or all of its images and videos
 revokes that post's rewards permanently, recovering experience only down to 0;
 the shortfall is logged and mentions the configured admin roles. Roles follow
 `xp_forum_rewards` through the durable level-role job and stay while another
@@ -1246,6 +1246,10 @@ Reaction changes are batched per post and checked about 5 minutes after the
 first change; posts that already earned every tier ignore reaction changes.
 Edits and deletions are checked within seconds, and rewarded posts are
 rechecked every 6 hours to catch missed deletions.
+Image/video attachments (including MOV, MP4 and WebM) and image, GIF or video
+embeds qualify without downloading media. Rewards stay while at least one image
+or video remains. Previously unrewarded video posts created after activation
+can qualify on their next reaction or edit event; no historical scan is run.
 
 #### Auto replies
 

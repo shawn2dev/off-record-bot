@@ -7,7 +7,7 @@ import {
 import { XpError } from './xp-errors.js';
 import { createHash } from 'node:crypto';
 import { XP_OWNER_ID } from './xp-settings.js';
-import { forumPostHasImage } from './xp-forum-rewards.js';
+import { forumPostHasMedia } from './xp-forum-rewards.js';
 
 function mentionRoles(body) {
   const roles = (body.allowed_mentions?.roles ?? []).filter((id) =>
@@ -495,7 +495,7 @@ export function createXpDiscord(client, guildId, store) {
           parentId: thread.parent_id ?? null,
           authorId: message.author.id,
           authorBot: Boolean(message.author.bot),
-          hasImage: forumPostHasImage(message),
+          hasMedia: forumPostHasMedia(message),
           reactions: (message.reactions ?? []).map((reaction) => ({
             emoji: reaction.emoji.id
               ? `${reaction.emoji.animated ? 'a:' : ''}${reaction.emoji.name ?? '_'}:${reaction.emoji.id}`

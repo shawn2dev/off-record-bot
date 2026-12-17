@@ -4,7 +4,7 @@ import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
 import {
-  forumPostHasImage,
+  forumPostHasMedia,
   validateForumRewardSettings,
 } from '../src/xp-forum-rewards.js';
 
@@ -123,7 +123,10 @@ describe('Forum reaction rewards', () => {
         forumPost: async (id) => {
           fetches += 1;
           return posts.has(id)
-            ? structuredClone(posts.get(id))
+            ? {
+                ...structuredClone(posts.get(id)),
+                hasMedia: forumPostHasMedia(posts.get(id)),
+              }
             : { deleted: true };
         },
         reactionUsers: async (id, emoji, { type, after }) => {
@@ -166,7 +169,14 @@ describe('Forum reaction rewards', () => {
       id: String(800000000000000000n + BigInt(index)),
       bot: false,
     })).concat(extra);
-  const post = (reactions, { hasImage = true, created = now + 1 } = {}) => {
+  const post = (
+    reactions,
+    {
+      attachments = [{ content_type: 'image/png' }],
+      embeds = [],
+      created = now + 1,
+    } = {},
+  ) => {
     const id = snowflakeAt(created);
     posts.set(id, {
       id,
@@ -174,7 +184,8 @@ describe('Forum reaction rewards', () => {
       parentId: forumId,
       authorId: userId,
       authorBot: false,
-      hasImage,
+      attachments,
+      embeds,
       reactions: [
         { emoji: '%F0%9F%91%8D', count: reactions.length, burst: false },
       ],
@@ -201,23 +212,36 @@ describe('Forum reaction rewards', () => {
       )
       .all();
 
-  it('detects image attachments and image embeds only', () => {
+  it('detects image and video attachments and embeds but not audio or link previews', () => {
+    for (const attachment of [
+      { content_type: 'image/png' },
+      { filename: 'photo.JPG' },
+      { content_type: 'video/quicktime', filename: 'recording.mov' },
+      { content_type: 'video/mp4' },
+      { filename: 'recording.MOV' },
+      { filename: 'recording.MP4' },
+      { filename: 'recording.webm' },
+    ])
+      assert.equal(
+        forumPostHasMedia({ attachments: [attachment] }),
+        true,
+        JSON.stringify(attachment),
+      );
+    for (const type of ['image', 'gifv', 'video'])
+      assert.equal(forumPostHasMedia({ embeds: [{ type }] }), true, type);
     assert.equal(
-      forumPostHasImage({ attachments: [{ content_type: 'image/png' }] }),
-      true,
-    );
-    assert.equal(
-      forumPostHasImage({ attachments: [{ filename: 'photo.JPG' }] }),
-      true,
-    );
-    assert.equal(forumPostHasImage({ embeds: [{ type: 'gifv' }] }), true);
-    assert.equal(
-      forumPostHasImage({
-        attachments: [{ filename: 'a.txt', content_type: 'text/plain' }],
-        embeds: [{ type: 'link' }],
+      forumPostHasMedia({
+        attachments: [
+          { filename: 'a.txt', content_type: 'text/plain' },
+          { filename: 'a.mp3', content_type: 'audio/mpeg' },
+        ],
+        embeds: [
+          { type: 'link', thumbnail: { url: 'https://example.com/a.png' } },
+        ],
       }),
       false,
     );
+    assert.equal(forumPostHasMedia({}), false);
   });
 
   it('rejects unordered tiers, duplicate roles and roles shared with other features', async () => {
@@ -330,7 +354,7 @@ describe('Forum reaction rewards', () => {
     const id = post(reactors(5));
     await process(id);
     await drainRoles();
-    posts.get(id).hasImage = false;
+    posts.get(id).attachments = [];
     await edited(id);
     await drainRoles();
 
@@ -352,13 +376,65 @@ describe('Forum reaction rewards', () => {
     await drainRoles();
     assert.deepEqual(members.get(userId).roleIds, [roleB]);
 
-    posts.get(id).hasImage = false;
+    posts.get(id).attachments = [];
     await edited(id);
     await drainRoles();
     assert.deepEqual(members.get(userId).roleIds, []);
     assert.equal(
       notices.at(-1).body.content,
       '포스트 파일 삭제로 인해, 지급되었던 보상 400xp와 다이아 회수하였습니다.',
+    );
+  });
+
+  it('awards video-only posts once, keeps rewards while either media type remains and revokes after the last video is removed', async () => {
+    await enable();
+    const video = {
+      content_type: 'video/quicktime',
+      filename: 'recording.mov',
+    };
+    const image = { content_type: 'image/png', filename: 'photo.png' };
+    const id = post(reactors(4), { attachments: [video] });
+    await process(id);
+    await process(id);
+    await drainRoles();
+    assert.equal(balance(), 400);
+    assert.deepEqual(members.get(userId).roleIds.sort(), [roleA, roleB]);
+
+    for (const attachments of [
+      [image, video],
+      [image],
+      [image, video],
+      [video],
+    ]) {
+      posts.get(id).attachments = attachments;
+      await edited(id);
+      assert.equal(
+        balance(),
+        400,
+        'remaining images or videos preserve rewards',
+      );
+      assert.equal(economy.forum.tracked(id).state, 'active');
+    }
+
+    posts.get(id).attachments = [
+      { content_type: 'text/plain', filename: 'a.txt' },
+    ];
+    await edited(id);
+    await drainRoles();
+    assert.equal(balance(), 0);
+    assert.deepEqual(members.get(userId).roleIds, []);
+    assert.equal(economy.forum.tracked(id).revoke_reason, 'MEDIA_REMOVED');
+    assert.equal(
+      notices.at(-1).body.content,
+      '포스트 파일 삭제로 인해, 지급되었던 보상 400xp와 골드, 다이아 회수하였습니다.',
+    );
+
+    posts.get(id).attachments = [video];
+    await edited(id);
+    assert.equal(
+      balance(),
+      0,
+      'restoring videos must not re-award revoked tiers',
     );
   });
 
@@ -384,7 +460,7 @@ describe('Forum reaction rewards', () => {
       reason: 'test',
       key: 'spend',
     });
-    posts.get(first).hasImage = false;
+    posts.get(first).attachments = [];
     await edited(first);
     await drainRoles();
     assert.equal(balance(), 0);
@@ -406,7 +482,7 @@ describe('Forum reaction rewards', () => {
     );
     assert.deepEqual(notices.at(-1).body.allowed_mentions, { parse: [] });
 
-    posts.get(first).hasImage = true;
+    posts.get(first).attachments = [{ content_type: 'image/png' }];
     await edited(first);
     assert.equal(balance(), 0);
 
@@ -438,7 +514,7 @@ describe('Forum reaction rewards', () => {
     await process(id);
     assert.equal(balance(), 100);
     access = false;
-    posts.get(id).hasImage = false;
+    posts.get(id).attachments = [];
     await edited(id);
     assert.equal(balance(), 100, 'stale cached access must not revoke');
     economy.forum.access = null;
@@ -467,7 +543,7 @@ describe('Forum reaction rewards', () => {
     await process(id);
     assert.equal(fetches, 1, 'finished posts ignore reaction signals');
 
-    posts.get(id).hasImage = false;
+    posts.get(id).attachments = [];
     economy.forum.signal(id, forumId);
     economy.forum.signal(id, forumId, { content: true });
     now += 5000;

@@ -217,6 +217,38 @@ function fixture(store) {
 }
 
 describe('Trusted Discord economy adapter', () => {
+  it('normalizes video-only forum posts for reward eligibility and detects when the video is removed', async () => {
+    const { discord, client } = fixture();
+    const postId = '888888888888888888';
+    const message = {
+      author: { id: userId, bot: false },
+      attachments: [
+        { content_type: 'video/quicktime', filename: 'recording.mov' },
+      ],
+      embeds: [],
+      reactions: [],
+    };
+    client.rest.get = async (route) => {
+      if (route === `/channels/${postId}`)
+        return { guild_id: guildId, parent_id: roleId };
+      expect(route).to.equal(`/channels/${postId}/messages/${postId}`);
+      return message;
+    };
+    expect(await discord.forumPost(postId)).to.deep.equal({
+      id: postId,
+      deleted: false,
+      parentId: roleId,
+      authorId: userId,
+      authorBot: false,
+      hasMedia: true,
+      reactions: [],
+    });
+    message.attachments = [];
+    expect((await discord.forumPost(postId)).hasMedia).to.equal(false);
+    message.embeds = [{ type: 'video' }];
+    expect((await discord.forumPost(postId)).hasMedia).to.equal(true);
+  });
+
   it('creates and edits managed embeds without mentions and checks channel guild permissions', async () => {
     const { discord, client } = fixture();
     const calls = [];

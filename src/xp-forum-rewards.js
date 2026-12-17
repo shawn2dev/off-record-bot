@@ -19,21 +19,22 @@ const ACCESS_CACHE_MS = 600000;
 const MAX_REACTION_PAGES = 20;
 const snowflake = (value) =>
   typeof value === 'string' && /^\d{17,20}$/.test(value);
-const imageName = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|bmp|tiff?)$/i;
+const mediaName =
+  /\.(?:png|jpe?g|gif|webp|avif|heic|heif|bmp|tiff?|mp4|mov|webm|m4v|mkv|avi|wmv|flv|mpeg|mpg|3gp|3g2|ogv)$/i;
 
 export function snowflakeTime(id) {
   return Number((BigInt(id) >> 22n) + DISCORD_EPOCH);
 }
 
-export function forumPostHasImage(message) {
+export function forumPostHasMedia(message) {
   return (
     (message.attachments ?? []).some(
       (file) =>
-        String(file.content_type ?? '').startsWith('image/') ||
-        imageName.test(String(file.filename ?? '')),
+        /^(?:image|video)\//i.test(String(file.content_type ?? '')) ||
+        mediaName.test(String(file.filename ?? '')),
     ) ||
     (message.embeds ?? []).some((embed) =>
-      ['image', 'gifv'].includes(embed.type),
+      ['image', 'gifv', 'video'].includes(embed.type),
     )
   );
 }
@@ -367,12 +368,12 @@ export class XpForumRewards {
     const forumId = tracked?.forum_id ?? post.parentId;
     const forum = config.forums.find((item) => item.channelId === forumId);
     if (!forum || post.authorBot) return this.checked(tracked);
-    if (!post.hasImage) {
+    if (!post.hasMedia) {
       // Without Message Content access Discord hides attachments; never revoke on that basis.
       if (tracked && (await this.contentAccess(true)))
         this.revoke(
           this.tracked(postId),
-          'IMAGES_REMOVED',
+          'MEDIA_REMOVED',
           await this.roleNames(postId, this.activeRoleIds(postId)),
         );
       return;
