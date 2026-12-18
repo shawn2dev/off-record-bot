@@ -198,7 +198,7 @@ export function quizReply(session) {
         [
           question.prompt,
           ...(wrongAttempts
-            ? [`> ${XP_KO.quiz.retry(questionAttempts - wrongAttempts)}`]
+            ? [XP_KO.quiz.retry(questionAttempts - wrongAttempts)]
             : []),
         ].join('\n\n'),
       )

@@ -47,7 +47,7 @@ export const XP_KO = Object.freeze({
     hintCountdown: (seconds) => `${seconds}초 뒤 자동으로 삭제됩니다.`,
     endingDefault: '퀴즈를 모두 완료했습니다!',
     retry: (count) =>
-      `틀렸습니다 다시 시도해보세요 (남은 재도전 횟수 ${count})`,
+      `> 틀렸습니다. 다시 시도해보세요!\n> -# (남은 재도전 ${count})`,
     failed: '저런, 실패했습니다. 다시 시도해보세요! ㅠㅠ',
   }),
   numberValue,

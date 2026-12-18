@@ -408,7 +408,7 @@ describe('Persistent public quizzes', () => {
       const body = quizReply(session);
       assert.equal(
         body.embeds[0].description,
-        `문제 1\n\n> 틀렸습니다 다시 시도해보세요 (남은 재도전 횟수 ${2 - attempt})`,
+        `문제 1\n\n> 틀렸습니다. 다시 시도해보세요!\n> -# (남은 재도전 ${2 - attempt})`,
       );
       assert.equal(body.embeds[0].image.url, value.questions[0].imageUrl);
       assert.equal(body.components[0].components[0].disabled, true);
@@ -1315,7 +1315,7 @@ describe('Persistent public quizzes', () => {
     await handleXpInteraction(submit, store, tracker, () => false, economy);
     assert.ok(
       response.embeds[0].description.includes(
-        '> 틀렸습니다 다시 시도해보세요 (남은 재도전 횟수 2)',
+        '> 틀렸습니다. 다시 시도해보세요!\n> -# (남은 재도전 2)',
       ),
     );
     let staleReply;
