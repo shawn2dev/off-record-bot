@@ -91,7 +91,7 @@ export class XpGuildControl {
       this.store.database
         .prepare('INSERT OR IGNORE INTO xp_guild_cleanup (guild_id) VALUES (?)')
         .run(input.guildId);
-      await this.admin.commands(input.guildId, this.commands);
+      await this.admin.commands(input.guildId, this.commands(input.guildId));
       paused = true;
       await this.pause(drain);
       const result = this.store.transaction(() => {

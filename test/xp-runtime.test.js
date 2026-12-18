@@ -28,7 +28,20 @@ class FakeClient extends EventEmitter {
     super();
     this.application = { id: APP };
     this.commands = [];
-    this.rest = { put: async (path, body) => this.commands.push([path, body]) };
+    this.quizCommandCalls = [];
+    this.rest = {
+      put: async (path, body) => this.commands.push([path, body]),
+      get: async (path) => {
+        this.quizCommandCalls.push(['get', path]);
+        return [{ id: '444444444444444444', name: '퀴즈', type: 1 }];
+      },
+      post: async (path, body) => {
+        this.quizCommandCalls.push(['post', path, body]);
+      },
+      delete: async (path) => {
+        this.quizCommandCalls.push(['delete', path]);
+      },
+    };
     this.ready = false;
     this.guilds = {
       cache: new Map(
@@ -72,6 +85,65 @@ class FakeClient extends EventEmitter {
 }
 
 describe('Guild-bound runtime replacement', () => {
+  for (const enabled of [true, false]) {
+    it(`reconciles an ${enabled ? 'enabled' : 'disabled'} persisted quiz command on fresh runtime startup`, async () => {
+      const store = new XpStore(':memory:');
+      store.updateSettings(
+        OLD,
+        'quiz',
+        {
+          enabled,
+          questions: [{ prompt: '문제', answer: '답', hint: '' }],
+        },
+        0,
+        { userId: XP_OWNER_ID, roleIds: [] },
+        Date.now(),
+      );
+      const client = new FakeClient();
+      let options;
+      const completed = runXpRuntime(
+        {
+          token: 'test-token',
+          guildId: OLD,
+          applicationId: APP,
+          databasePath: ':memory:',
+          nicknamePaused: true,
+        },
+        store,
+        {
+          environment: env,
+          makeClient: () => client,
+          makeApi: async (value) => {
+            options = value;
+            return { close: async () => {} };
+          },
+        },
+      );
+      try {
+        for (let count = 0; count < 10 && !options?.isAvailable(); count++)
+          await setImmediate();
+        expect(options.isAvailable()).to.equal(true);
+        await options.economy.tick();
+        const route = `/applications/${APP}/guilds/${OLD}/commands`;
+        expect(client.quizCommandCalls.map(([method]) => method)).to.deep.equal(
+          enabled ? ['post'] : ['get', 'delete'],
+        );
+        expect(client.quizCommandCalls[0][1]).to.equal(route);
+        if (enabled)
+          expect(client.quizCommandCalls[0][2].body.name).to.equal('퀴즈');
+        else
+          expect(client.quizCommandCalls[1][1]).to.equal(
+            `${route}/444444444444444444`,
+          );
+        await options.economy.tick();
+        expect(client.quizCommandCalls).to.have.length(enabled ? 1 : 2);
+      } finally {
+        options?.onGuildChanged();
+        await completed;
+      }
+    });
+  }
+
   it('never replaces the DB when draining the runtime fails and reports the interrupted request on restart', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'offrecord-runtime-drain-'));
     const path = join(directory, 'xp.sqlite');

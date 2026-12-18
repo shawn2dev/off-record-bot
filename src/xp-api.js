@@ -38,6 +38,7 @@ const settingsSections = [
   'nickname',
   'levelroles',
   'forumrewards',
+  'quiz',
   'games',
   'raffle',
   'casinoban',

@@ -21,6 +21,7 @@ import {
 import { XpRaffles } from './xp-raffles.js';
 import { assertSafeShopRole, isUnsafeShopRole } from './xp-role-policy.js';
 import { XpForumRewards, forumRewardRoleIds } from './xp-forum-rewards.js';
+import { XpQuiz, quizRewardRoleIds } from './xp-quiz.js';
 import { XpLogs } from './xp-logs.js';
 import { XpPvp } from './xp-pvp.js';
 import { XpBotControl } from './xp-bot-control.js';
@@ -195,6 +196,7 @@ export class XpEconomy {
       isAvailable: () => !this.closed && this.isAvailable(),
     });
     this.forum = new XpForumRewards(this);
+    this.quiz = new XpQuiz(this);
   }
 
   assertAvailable() {
@@ -648,7 +650,7 @@ export class XpEconomy {
       ? undefined
       : await this.discord.roles();
     const currentActor = await this.trusted(actor.userId);
-    return this.store.updateSettings(
+    const result = this.store.updateSettings(
       this.guildId,
       input.section,
       input.patch,
@@ -656,6 +658,8 @@ export class XpEconomy {
       { ...currentActor, roles },
       this.clock(),
     );
+    if (input.section === 'quiz') this.quiz.requestCommandSync();
+    return result;
   }
 
   async shop(actor, input, menu = false) {
@@ -908,6 +912,8 @@ export class XpEconomy {
         fail('LEVEL_ROLE_CONFLICT');
       if (forumRewardRoleIds(this.store, this.guildId).includes(product.roleId))
         fail('FORUM_ROLE_CONFLICT');
+      if (quizRewardRoleIds(this.store, this.guildId).includes(product.roleId))
+        fail('QUIZ_ROLE_CONFLICT');
       this.assertCategory(product.categoryId);
       const previous = id
         ? this.db
@@ -2197,6 +2203,7 @@ export class XpEconomy {
   }
 
   async runTick() {
+    await this.quiz.tick();
     await this.casino.tick();
     if (!this.closed && this.isAvailable()) void this.forum.tick();
     await this.pvp.tick();

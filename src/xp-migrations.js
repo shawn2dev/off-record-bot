@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 19;
+const SCHEMA_VERSION = 20;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -686,6 +686,31 @@ export function migrateXpDatabase(database, onBalanceRounded) {
           AND json_extract(details_json,'$.amountXp')>0
         GROUP BY guild_id,actor_id,json_extract(details_json,'$.userId')
         ON CONFLICT(guild_id,sender_id,recipient_id) DO NOTHING;
+      `);
+    }
+    if (version < 20) {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_quiz_sessions (
+          id TEXT PRIMARY KEY,guild_id TEXT NOT NULL,user_id TEXT NOT NULL,
+          request_id TEXT NOT NULL,generation INTEGER NOT NULL,settings_version INTEGER NOT NULL,
+          snapshot_json TEXT NOT NULL,position INTEGER NOT NULL DEFAULT 0,correct INTEGER NOT NULL DEFAULT 0,
+          hinted_json TEXT NOT NULL DEFAULT '[]',state TEXT NOT NULL DEFAULT 'active'
+            CHECK(state IN ('active','completed','cancelled')),
+          reward_state TEXT,message_id TEXT,expires_at INTEGER NOT NULL,created_at INTEGER NOT NULL,
+          UNIQUE(guild_id,request_id)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS xp_quiz_active ON xp_quiz_sessions(guild_id,user_id) WHERE state='active';
+        CREATE INDEX IF NOT EXISTS xp_quiz_expiry ON xp_quiz_sessions(guild_id,expires_at);
+        CREATE TABLE IF NOT EXISTS xp_quiz_rewards (
+          guild_id TEXT NOT NULL,user_id TEXT NOT NULL,xp INTEGER NOT NULL CHECK(xp>=0),
+          role_ids_json TEXT NOT NULL,awarded_at INTEGER NOT NULL,PRIMARY KEY(guild_id,user_id)
+        );
+        CREATE TABLE IF NOT EXISTS xp_quiz_hints (
+          id TEXT PRIMARY KEY,guild_id TEXT NOT NULL,application_id TEXT NOT NULL,
+          token_cipher TEXT NOT NULL,message_id TEXT,content TEXT NOT NULL,expires_at INTEGER NOT NULL,
+          token_expires_at INTEGER NOT NULL,next_attempt_at INTEGER NOT NULL,created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS xp_quiz_hints_due ON xp_quiz_hints(guild_id,next_attempt_at);
       `);
     }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);

@@ -12,6 +12,7 @@ import { XpGuildControl, activeXpGuild } from '../src/xp-guild-control.js';
 import { migrateXpDatabase } from '../src/xp-migrations.js';
 import { verifyXpLedger } from '../src/xp-api-maintenance.js';
 import { raffleMessage } from '../src/xp-raffles.js';
+import { xpCommands } from '../src/xp-bot.js';
 
 const OLD = '111111111111111118';
 const NEXT = '111111111111111120';
@@ -49,7 +50,7 @@ describe('Owner-only persisted guild selection', () => {
       store,
       economy,
       admin,
-      commands: [{ name: '출석' }],
+      commands: () => [{ name: '출석' }],
       clock: () => now,
       pause: async (drain) => {
         paused = true;
@@ -141,6 +142,41 @@ describe('Owner-only persisted guild selection', () => {
     expect(calls).to.deep.equal([]);
     expect(control.current().guildId).to.equal(OLD);
   });
+
+  for (const enabled of [true, false]) {
+    it(`prepares the destination guild's ${enabled ? 'enabled' : 'disabled'} quiz command independently of the source settings`, async () => {
+      for (const [guildId, quizEnabled] of [
+        [OLD, !enabled],
+        [NEXT, enabled],
+      ]) {
+        store.updateSettings(
+          guildId,
+          'quiz',
+          {
+            enabled: quizEnabled,
+            questions: [{ prompt: '문제', answer: '답', hint: '' }],
+          },
+          0,
+          { userId: OWNER, roleIds: [] },
+          now,
+        );
+      }
+      control.commands = (guildId) =>
+        xpCommands({
+          quizEnabled: store.settings(guildId, 'quiz').value.enabled,
+        });
+      await change();
+      const prepared = calls.find(
+        ([kind, guildId]) => kind === 'commands' && guildId === NEXT,
+      );
+      expect(prepared[2].some((command) => command.name === '퀴즈')).to.equal(
+        enabled,
+      );
+      expect(prepared[2].some((command) => command.name === '출석')).to.equal(
+        true,
+      );
+    });
+  }
 
   it('drains old work, refunds all active raffles once, revokes every auth artifact and preserves guild-specific data', async () => {
     await credit(USER, 10000);
@@ -436,7 +472,7 @@ describe('Owner-only persisted guild selection', () => {
     migrateXpDatabase(store.database);
     expect(
       store.database.prepare('PRAGMA user_version').get().user_version,
-    ).to.equal(19);
+    ).to.equal(20);
     expect(
       store.database
         .prepare('SELECT * FROM xp_members ORDER BY guild_id,user_id')

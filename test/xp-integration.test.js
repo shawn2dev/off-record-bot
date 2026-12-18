@@ -207,7 +207,7 @@ describe('Dashboard and bot shared-service integration', () => {
     const control = new XpGuildControl({
       store,
       economy,
-      commands: [{ name: '출석' }],
+      commands: () => [{ name: '출석' }],
       clock: () => now,
       admin: {
         name: () => '현재 서버',

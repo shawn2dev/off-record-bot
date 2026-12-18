@@ -1,4 +1,18 @@
 export const XP_ERRORS_KO = Object.freeze({
+  QUIZ_DISABLED: '퀴즈가 비활성화되어 있거나 등록된 문제가 없습니다.',
+  QUIZ_UNAVAILABLE:
+    '퀴즈 힌트를 준비하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+  QUIZ_STALE:
+    '종료되었거나 이전 문제의 화면입니다. 최신 화면을 사용하거나 /퀴즈로 다시 시작해 주세요.',
+  QUIZ_CHANGED: '퀴즈 설정이 변경되었습니다. /퀴즈로 다시 시작해 주세요.',
+  QUIZ_BUSY: '이전 퀴즈 요청을 처리 중입니다. 잠시 후 다시 눌러 주세요.',
+  QUIZ_ANSWER: '정답을 1~100자로 입력해 주세요.',
+  QUIZ_HINT_USED: '이 문제의 힌트는 이미 사용했습니다.',
+  QUIZ_HINT_LIMIT: '이번 퀴즈에서 사용할 수 있는 힌트를 모두 사용했습니다.',
+  QUIZ_NO_HINT: '이 문제에는 등록된 힌트가 없습니다.',
+  QUIZ_HINT_EXPIRED: '힌트 삭제 가능 시간이 만료되었습니다.',
+  QUIZ_ROLE_CONFLICT:
+    '퀴즈 보상 역할은 레벨·포럼 보상, 상점 상품 또는 관리자 역할과 함께 사용할 수 없습니다.',
   INVALID_EMOJI_UPLOAD:
     '이모지 이름은 영문·숫자·밑줄 2~32자, 이미지는 256 KiB 이하 PNG·JPEG·GIF·WebP 파일이어야 합니다.',
   EMOJI_NAME_CONFLICT:

@@ -21,6 +21,7 @@ export const XP_DIAGNOSTIC_SOURCES = Object.freeze([
   'raffle',
   'log',
   'forum',
+  'quiz',
   'runtime',
 ]);
 const levels = ['info', 'notice', 'warning', 'error'];
@@ -80,6 +81,7 @@ const apiSegments = new Set([
   'nickname',
   'levelroles',
   'forumrewards',
+  'quiz',
   'forums',
   'casinobans',
   'games',

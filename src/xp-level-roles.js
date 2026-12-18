@@ -1,6 +1,7 @@
 import { XpError } from './xp-errors.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { assertSafeShopRole } from './xp-role-policy.js';
+import { quizRewardRoleIds } from './xp-quiz.js';
 import {
   forumRoleDesired,
   isForumRewardRole,
@@ -43,6 +44,7 @@ export function enqueueLevelRoles(
       ...roleIds,
       ...(config.enabled ? config.rules.map((rule) => rule.roleId) : []),
       ...memberForumRoleIds(store, guildId, userId),
+      ...quizRewardRoleIds(store, guildId, userId),
       ...pendingLevelRoleIds(store, guildId, userId),
     ]),
   ];
@@ -168,6 +170,7 @@ export async function runLevelRoleJob(economy, job) {
     const roles = await discord.roles();
     const settings = store.settings(guildId, 'levelroles');
     const forumVersion = store.settings(guildId, 'forumrewards').version;
+    const quizRoles = new Set(quizRewardRoleIds(store, guildId, job.user_id));
     const guard = () => {
       economy.assertAvailable();
       economy.assertGeneration(member, job);
@@ -194,6 +197,7 @@ export async function runLevelRoleJob(economy, job) {
         settings.value.rules.find((item) => item.roleId === roleId);
       const forumRole = isForumRewardRole(store, guildId, roleId);
       const desired = () => {
+        if (quizRoles.has(roleId)) return true;
         if (forumRole)
           return forumRoleDesired(store, guildId, job.user_id, roleId);
         const level = store.profile(guildId, job.user_id).level;

@@ -1,5 +1,6 @@
 import {
   ChannelType,
+  ApplicationCommandType,
   MessageFlags,
   PermissionFlagsBits,
   Routes,
@@ -8,6 +9,7 @@ import { XpError } from './xp-errors.js';
 import { createHash } from 'node:crypto';
 import { XP_OWNER_ID } from './xp-settings.js';
 import { forumPostHasMedia } from './xp-forum-rewards.js';
+import { sealQuizToken, openQuizToken, quizCommand } from './xp-quiz.js';
 
 function mentionRoles(body) {
   const roles = (body.allowed_mentions?.roles ?? []).filter((id) =>
@@ -434,6 +436,53 @@ export function createXpDiscord(client, guildId, store) {
           body: { ...body, nonce, enforce_nonce: true },
           signal,
         }),
+      );
+    },
+    sealQuizToken: (token) => sealQuizToken(token, client.token),
+    async syncQuizCommand(enabled) {
+      guild();
+      const applicationId = client.application?.id;
+      if (!applicationId) throw new XpError('DISCORD_UNAVAILABLE');
+      const definition = quizCommand();
+      const route = Routes.applicationGuildCommands(applicationId, guildId);
+      if (enabled) {
+        await bounded((signal) =>
+          client.rest.post(route, { body: definition, signal }),
+        );
+        return;
+      }
+      const commands = await bounded((signal) =>
+        client.rest.get(route, { signal }),
+      );
+      const command = commands.find(
+        (item) =>
+          item.type === ApplicationCommandType.ChatInput &&
+          item.name === definition.name,
+      );
+      if (command) {
+        guild();
+        await bounded((signal) =>
+          client.rest.delete(
+            Routes.applicationGuildCommand(applicationId, guildId, command.id),
+            { signal },
+          ),
+        );
+      }
+    },
+    async quizHintMessage(action, hint, response) {
+      const token = openQuizToken(hint.token_cipher, client.token);
+      const route = Routes.webhookMessage(
+        hint.application_id,
+        token,
+        hint.message_id,
+      );
+      if (action === 'delete')
+        return bounded((signal) =>
+          client.rest.delete(route, { auth: false, signal }),
+        );
+      const body = { embeds: response.embeds, allowed_mentions: { parse: [] } };
+      return bounded((signal) =>
+        client.rest.patch(route, { auth: false, body, signal }),
       );
     },
     async forums() {

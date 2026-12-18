@@ -11,6 +11,46 @@ user-approval commands have been removed from this repository. Local source
 removal does not delete independently deployed applications, remote secrets/KV
 data, historic Discord attachments or existing private local credential files.
 
+## Private quizzes
+
+`/퀴즈` creates a private, ordered quiz with answer modals. Configure its enable
+switch, up to 20 question/answer/optional-hint entries, shared hint allowance,
+hint lifetime, XP and up to five reward roles under dashboard command settings.
+Delegate `quiz.manage` to allow configuration. Quizzes are disabled by default.
+Disabled quizzes are absent from the guild slash-command list; enabling restores
+only `/퀴즈`, without bulk-replacing other commands. Configuration saves and
+runtime startup request synchronization through the existing worker. Failures
+are diagnosed and retried after at least 30 seconds (respecting longer provider
+rate limits); newer changes do not wait for an obsolete retry. No steady-state
+Discord command polling is performed. Guild switches and manual registration use
+the destination guild's saved setting. Discord clients may briefly cache an old
+list, so the disabled-command execution guard remains in place.
+Submissions advance the same message; Discord does not support automatically
+opening the next modal from a modal submission. Attempts expire after 30 minutes.
+Starting again or changing settings invalidates the previous attempt.
+
+Answers use Unicode NFKC, case-insensitive comparison and collapsed whitespace.
+Hints are private, available once per question, and consume the attempt-wide
+allowance permanently. Their numeric countdown updates at most once per second
+and deletion is retried after Discord failures. Interaction tokens are encrypted
+with a key derived from the bot token; pending cleanup survives normal restarts.
+Deletion cannot be guaranteed after prolonged downtime, an uncertain initial
+send without a returned message ID, token expiry (14-minute safety limit), or a
+bot-token rotation. Countdowns and deletion may be delayed by API rate limits.
+
+An all-correct attempt earns the configured XP and roles once per guild/member,
+not once per attempt or configuration revision. XP, the immutable reward claim,
+and durable role delivery are committed atomically. Leaving/rejoining does not
+permit another reward. Historical earned roles remain reserved and cannot also
+be shop, level, forum or administrator roles. No-reward quizzes do not consume
+the future reward entitlement. Correct answers and hints are excluded from
+settings audit records; never put secrets in quiz content.
+
+Schema 20 adds quiz sessions, one-time reward claims and hint-cleanup records
+without changing existing balances. A deliberate full experience reset clears
+these personal records; ordinary member lifecycle events do not clear claims.
+Deploy the backend and dashboard and re-register guild slash commands before use.
+
 ## Managed embeds
 
 The dashboard's server-management embed page has builder and post-management

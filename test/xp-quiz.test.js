@@ -1,0 +1,763 @@
+import assert from 'node:assert/strict';
+import { beforeEach, afterEach, describe, it } from 'mocha';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { MessageFlags } from 'discord.js';
+import { XpStore } from '../src/xp-store.js';
+import { XpEconomy } from '../src/xp-economy.js';
+import {
+  XP_OWNER_ID,
+  defaultXpSettings,
+  validateXpSettings,
+} from '../src/xp-settings.js';
+import {
+  XpQuiz,
+  openQuizToken,
+  sealQuizToken,
+  quizReply,
+} from '../src/xp-quiz.js';
+import { handleXpInteraction, xpCommands } from '../src/xp-bot.js';
+import { createXpDiscord } from '../src/xp-discord.js';
+import { enqueueLevelRoles } from '../src/xp-level-roles.js';
+import { XpApi } from '../src/xp-api.js';
+
+const guildId = '111111111111111111';
+const userId = '222222222222222222';
+const roleId = '333333333333333333';
+const messageId = '444444444444444444';
+const secret = 'private-test-bot-key';
+
+describe('Persistent private quizzes', () => {
+  let directory, store, economy, now, memberRoles, hints, commandRequests;
+  const roles = [
+    {
+      id: roleId,
+      name: '보상',
+      manageable: true,
+      dangerous: false,
+      managed: false,
+    },
+  ];
+  const config = (count = 5) => ({
+    enabled: true,
+    hintLimit: 3,
+    hintDurationSeconds: 10,
+    rewardXp: 100,
+    rewardRoleIds: [roleId],
+    questions: Array.from({ length: count }, (_, index) => ({
+      prompt: `문제 ${index + 1}`,
+      answer: `답 ${index + 1}`,
+      hint: `힌트 ${index + 1}`,
+    })),
+  });
+  const configure = (patch) =>
+    store.updateSettings(
+      guildId,
+      'quiz',
+      patch,
+      store.settings(guildId, 'quiz').version,
+      { userId: XP_OWNER_ID, roleIds: [], roles },
+      now,
+    );
+  const createEconomy = () =>
+    new XpEconomy(store, {
+      guildId,
+      clock: () => now,
+      discord: {
+        syncQuizCommand: async (enabled) => {
+          commandRequests.push(enabled);
+        },
+        member: async (id) => ({
+          userId: id,
+          bot: false,
+          joinedAt: 1,
+          roleIds: memberRoles,
+        }),
+        roles: async () => roles,
+        addRole: async (id, role, expected) => {
+          expected.guard();
+          memberRoles = [...memberRoles, role];
+        },
+        removeRole: async () =>
+          assert.fail(
+            'Earned quiz roles must not be revoked by settings edits.',
+          ),
+        sealQuizToken: (token) => sealQuizToken(token, secret),
+        quizHintMessage: async (action, row, body) => {
+          hints.push({ action, row, body });
+        },
+      },
+    });
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), 'off-record-quiz-'));
+    now = 1800000000000;
+    store = new XpStore(join(directory, 'quiz.sqlite'));
+    memberRoles = [];
+    hints = [];
+    commandRequests = [];
+    store.activate(guildId, userId, now, 1);
+    economy = createEconomy();
+  });
+  afterEach(async () => {
+    await economy.close();
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const finish = (session, wrong = false) => {
+    let result;
+    const snapshot = JSON.parse(session.snapshot_json);
+    for (let index = 0; index < snapshot.questions.length; index += 1)
+      result = economy.quiz.submit(
+        session.id,
+        userId,
+        index,
+        wrong && index === 0 ? '틀린 답' : snapshot.questions[index].answer,
+      );
+    return result;
+  };
+  const hint = (session, position, requestId) =>
+    economy.quiz.useHint(session.id, userId, position, {
+      id: requestId,
+      applicationId: '555555555555555555',
+      token: 'private-test-interaction-token',
+    });
+
+  it('validates controls and hides correct answers from quiz messages and configuration audit records', () => {
+    const value = config();
+    configure(value);
+    for (const patch of [
+      { hintLimit: -1 },
+      { hintDurationSeconds: 121 },
+      { rewardXp: 0.1 },
+      { questions: [] },
+      { rewardRoleIds: [roleId, roleId] },
+    ])
+      assert.throws(() => validateXpSettings('quiz', patch, value), {
+        code: 'INVALID_SETTINGS',
+      });
+    const session = economy.quiz.start(userId, 'start');
+    const payload = JSON.stringify(quizReply(session));
+    assert.ok(payload.includes('문제 1'));
+    assert.ok(!payload.includes('답 1'));
+    assert.ok(!payload.includes('힌트 1'));
+    const audit = store.database
+      .prepare(
+        "SELECT details_json FROM xp_audit WHERE action='settings' ORDER BY id DESC LIMIT 1",
+      )
+      .get().details_json;
+    assert.ok(!audit.includes('답 1'));
+    assert.ok(!audit.includes('문제 1'));
+    assert.ok(!audit.includes('힌트 1'));
+    assert.ok(!xpCommands().some((command) => command.name === '퀴즈'));
+    assert.ok(
+      xpCommands({ quizEnabled: true }).some(
+        (command) => command.name === '퀴즈',
+      ),
+    );
+    assert.deepEqual(
+      xpCommands({ quizEnabled: true }).filter(
+        (command) => command.name !== '퀴즈',
+      ),
+      xpCommands(),
+    );
+  });
+
+  it('updates command visibility after dashboard settings commits without polling Discord or rewriting unchanged commands', async () => {
+    store.activate(guildId, XP_OWNER_ID, now, 1);
+    const save = (patch) =>
+      economy.execute('settings.update', XP_OWNER_ID, {
+        section: 'quiz',
+        patch,
+        version: store.settings(guildId, 'quiz').version,
+      });
+    economy.quiz.requestCommandSync();
+    await economy.quiz.tick();
+    assert.deepEqual(commandRequests, [false]);
+    await save(config(1));
+    await economy.quiz.tick();
+    assert.deepEqual(commandRequests, [false, true]);
+    await save({ hintLimit: 2 });
+    await economy.quiz.tick();
+    await economy.quiz.tick();
+    assert.deepEqual(commandRequests, [false, true]);
+    await save({ enabled: false });
+    await economy.quiz.tick();
+    assert.deepEqual(commandRequests, [false, true, false]);
+    assert.throws(() => economy.quiz.start(userId, 'cached-command'), {
+      code: 'QUIZ_DISABLED',
+    });
+  });
+
+  it('retries command synchronization after the provider delay and reconciles persisted settings on runtime restart', async () => {
+    let attempts = 0;
+    economy.discord.syncQuizCommand = async (enabled) => {
+      commandRequests.push(enabled);
+      if (++attempts === 1)
+        throw Object.assign(new Error('Discord rate limit'), {
+          retryAfter: 45000,
+        });
+    };
+    economy.quiz.requestCommandSync();
+    await economy.quiz.tick();
+    assert.throws(() => economy.quiz.start(userId, 'still-disabled'), {
+      code: 'QUIZ_DISABLED',
+    });
+    now += 44999;
+    await economy.quiz.tick();
+    assert.equal(attempts, 1);
+    now += 1;
+    await economy.quiz.tick();
+    assert.equal(attempts, 2);
+    await economy.quiz.tick();
+    assert.equal(attempts, 2);
+    configure(config(1));
+    economy.quiz = new XpQuiz(economy);
+    economy.quiz.requestCommandSync();
+    await economy.quiz.tick();
+    assert.deepEqual(commandRequests, [false, false, true]);
+  });
+
+  it('applies the newest visibility setting during an in-flight request without blocking hint cleanup', async () => {
+    configure(config(1));
+    const session = economy.quiz.start(userId, 'visibility-and-hint');
+    const expiring = hint(session, 0, 'visibility-hint');
+    store.database
+      .prepare('UPDATE xp_quiz_hints SET message_id=? WHERE id=?')
+      .run(messageId, expiring.id);
+    now = expiring.expires_at;
+    let release, entered;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const waiting = new Promise((resolve) => {
+      entered = resolve;
+    });
+    economy.discord.syncQuizCommand = async (enabled) => {
+      commandRequests.push(enabled);
+      if (commandRequests.length === 1) {
+        entered();
+        await gate;
+      }
+    };
+    economy.quiz.requestCommandSync();
+    const pending = economy.quiz.tick();
+    await waiting;
+    const deletedWhilePending = hints.some(({ action }) => action === 'delete');
+    configure({ enabled: false });
+    economy.quiz.requestCommandSync();
+    release();
+    await pending;
+    assert.equal(deletedWhilePending, true);
+    await economy.quiz.tick();
+    assert.deepEqual(commandRequests, [true, false]);
+  });
+
+  it('registers or removes only the quiz slash command while preserving other commands and context menus', async () => {
+    const applicationId = '555555555555555555';
+    const quizId = '666666666666666666';
+    const commands = [
+      { id: messageId, name: '출석', type: 1 },
+      { id: '777777777777777777', name: '퀴즈', type: 2 },
+      { id: quizId, name: '퀴즈', type: 1 },
+    ];
+    const requests = [];
+    const adapter = createXpDiscord(
+      {
+        application: { id: applicationId },
+        isReady: () => true,
+        guilds: { cache: new Map([[guildId, { available: true }]]) },
+        rest: {
+          post: async (path, body) => {
+            requests.push(['post', path, body]);
+          },
+          get: async (path) => {
+            requests.push(['get', path]);
+            return commands;
+          },
+          delete: async (path) => {
+            requests.push(['delete', path]);
+          },
+        },
+      },
+      guildId,
+      store,
+    );
+    await adapter.syncQuizCommand(true);
+    await adapter.syncQuizCommand(false);
+    commands.pop();
+    await adapter.syncQuizCommand(false);
+    assert.deepEqual(
+      requests.map(([method]) => method),
+      ['post', 'get', 'delete', 'get'],
+    );
+    const route = `/applications/${applicationId}/guilds/${guildId}/commands`;
+    assert.equal(requests[0][1], route);
+    assert.deepEqual(
+      requests[0][2].body,
+      xpCommands({ quizEnabled: true }).find(
+        (command) => command.name === '퀴즈',
+      ),
+    );
+    assert.equal(requests[2][1], `${route}/${quizId}`);
+  });
+
+  it('awards all-correct XP and durable roles once across attempts, configuration changes and process restarts', async () => {
+    configure(config(1));
+    let session = economy.quiz.start(userId, 'first');
+    const result = economy.quiz.submit(session.id, userId, 0, '  답   １  ');
+    assert.equal(result.correct, 1);
+    assert.equal(result.reward_state, 'awarded');
+    assert.equal(store.member(guildId, userId).xp_milli, 100000);
+    assert.throws(() => economy.quiz.submit(session.id, userId, 0, '답 1'), {
+      code: 'QUIZ_STALE',
+    });
+    await economy.tick();
+    await economy.tick();
+    assert.deepEqual(memberRoles, [roleId]);
+    configure({ rewardXp: 200 });
+    await economy.close();
+    store.close();
+    store = new XpStore(join(directory, 'quiz.sqlite'));
+    economy = createEconomy();
+    session = economy.quiz.start(userId, 'second');
+    assert.equal(finish(session).reward_state, 'already');
+    assert.equal(store.member(guildId, userId).xp_milli, 100000);
+    assert.equal(
+      store.database
+        .prepare("SELECT COUNT(*) AS n FROM xp_ledger WHERE kind='quiz_reward'")
+        .get().n,
+      1,
+    );
+  });
+
+  it('does not award partial scores and rejects old pages, foreign users and sessions invalidated by edits', () => {
+    configure(config(2));
+    let session = economy.quiz.start(userId, 'first');
+    assert.equal(finish(session, true).reward_state, 'not-earned');
+    assert.equal(store.member(guildId, userId).xp_milli, 0);
+    session = economy.quiz.start(userId, 'next');
+    assert.throws(() => economy.quiz.get(session.id, XP_OWNER_ID, 0), {
+      code: 'QUIZ_STALE',
+    });
+    economy.quiz.submit(session.id, userId, 0, '답 1');
+    assert.throws(() => economy.quiz.submit(session.id, userId, 0, '답 1'), {
+      code: 'QUIZ_STALE',
+    });
+    configure({ hintLimit: 2 });
+    assert.throws(() => economy.quiz.get(session.id, userId), {
+      code: 'QUIZ_CHANGED',
+    });
+    configure({ enabled: false });
+    assert.throws(() => economy.quiz.start(userId, 'disabled'), {
+      code: 'QUIZ_DISABLED',
+    });
+  });
+
+  it('shares three hint uses across five questions, prevents double use, encrypts tokens and deletes at the exact deadline', async () => {
+    configure(config());
+    const session = economy.quiz.start(userId, 'hints');
+    let first;
+    for (let index = 0; index < 3; index += 1) {
+      const current = hint(session, index, `hint-${index}`);
+      first ??= current;
+      assert.notEqual(current.token_cipher, 'private-test-interaction-token');
+      assert.equal(
+        openQuizToken(current.token_cipher, secret),
+        'private-test-interaction-token',
+      );
+      store.database
+        .prepare('UPDATE xp_quiz_hints SET message_id=? WHERE id=?')
+        .run(messageId, current.id);
+      assert.throws(() => hint(session, index, `again-${index}`), {
+        code: 'QUIZ_HINT_USED',
+      });
+      economy.quiz.submit(session.id, userId, index, `답 ${index + 1}`);
+    }
+    assert.throws(() => hint(session, 3, 'fourth'), {
+      code: 'QUIZ_HINT_LIMIT',
+    });
+    const current = economy.quiz.get(session.id, userId, 3);
+    assert.equal(quizReply(current).components[0].components[0].disabled, true);
+    now += 1000;
+    await economy.quiz.tick();
+    assert.equal(hints.length, 3);
+    assert.equal(
+      hints[0].body.embeds[0].footer.text,
+      '9초 뒤 자동으로 삭제됩니다.',
+    );
+    economy.quiz = new XpQuiz(economy);
+    now = first.expires_at;
+    await economy.quiz.tick();
+    assert.equal(hints.filter((item) => item.action === 'delete').length, 3);
+    assert.equal(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_quiz_hints').get().n,
+      0,
+    );
+    assert.equal(
+      JSON.parse(economy.quiz.get(session.id, userId).hinted_json).length,
+      3,
+    );
+  });
+
+  it('keeps the active page and hint quota unchanged if the final reward transaction fails', () => {
+    configure(config(1));
+    const session = economy.quiz.start(userId, 'failed');
+    store.database.exec(
+      "CREATE TRIGGER reject_quiz BEFORE INSERT ON xp_ledger WHEN NEW.kind='quiz_reward' BEGIN SELECT RAISE(ABORT,'no credit'); END;",
+    );
+    assert.throws(() => finish(session), /no credit/);
+    assert.equal(economy.quiz.get(session.id, userId).position, 0);
+    assert.equal(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_quiz_rewards').get()
+        .n,
+      0,
+    );
+  });
+
+  it('reserves quiz roles in both directions, including after removing them from the current configuration', () => {
+    configure(config(1));
+    const actor = { userId: XP_OWNER_ID, roleIds: [], roles };
+    const levelSettings = {
+      enabled: true,
+      rules: [{ roleId, fromLevel: 1, removeLevel: null }],
+    };
+    assert.throws(
+      () =>
+        store.updateSettings(
+          guildId,
+          'levelroles',
+          levelSettings,
+          0,
+          actor,
+          now,
+        ),
+      { code: 'QUIZ_ROLE_CONFLICT' },
+    );
+    assert.throws(
+      () =>
+        store.updateSettings(
+          guildId,
+          'forumrewards',
+          { adminRoleIds: [roleId] },
+          0,
+          actor,
+          now,
+        ),
+      { code: 'QUIZ_ROLE_CONFLICT' },
+    );
+    finish(economy.quiz.start(userId, 'claim'));
+    configure({ rewardRoleIds: [] });
+    assert.throws(
+      () =>
+        store.updateSettings(
+          guildId,
+          'access',
+          { adminRoles: { [roleId]: ['audit.view'] } },
+          0,
+          actor,
+          now,
+        ),
+      { code: 'QUIZ_ROLE_CONFLICT' },
+    );
+    assert.throws(
+      () =>
+        store.updateSettings(
+          guildId,
+          'levelroles',
+          levelSettings,
+          0,
+          actor,
+          now,
+        ),
+      { code: 'QUIZ_ROLE_CONFLICT' },
+    );
+  });
+
+  it('retains the reward claim through member leave/rejoin and sustains historical earned roles', async () => {
+    configure(config(1));
+    finish(economy.quiz.start(userId, 'initial'));
+    configure({ rewardRoleIds: [] });
+    enqueueLevelRoles(store, guildId, userId, now);
+    await economy.tick();
+    assert.deepEqual(memberRoles, [roleId]);
+    store.leave(guildId, userId, ++now);
+    store.activate(guildId, userId, ++now, 2);
+    assert.equal(
+      finish(economy.quiz.start(userId, 'rejoined')).reward_state,
+      'already',
+    );
+    assert.equal(store.member(guildId, userId).xp_milli, 0);
+    assert.equal(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_quiz_rewards').get()
+        .n,
+      1,
+    );
+  });
+
+  it('keeps no-reward attempts eligible for a later configured reward', () => {
+    configure({ ...config(1), rewardXp: 0, rewardRoleIds: [] });
+    assert.equal(
+      finish(economy.quiz.start(userId, 'practice')).reward_state,
+      'none',
+    );
+    configure({ rewardXp: 50 });
+    assert.equal(
+      finish(economy.quiz.start(userId, 'rewarded')).reward_state,
+      'awarded',
+    );
+    assert.equal(store.member(guildId, userId).xp_milli, 50000);
+  });
+
+  it('does not expose answer keys through settings endpoints to ordinary members or audit-only administrators', async () => {
+    configure(config(1));
+    const api = { config: { guildId }, store, economy };
+    const read = (path, id, permissions) =>
+      XpApi.prototype.route.call(
+        api,
+        'GET',
+        new URL(path, 'https://api.test'),
+        null,
+        { actor: { userId: id, roleIds: [] }, permissions },
+      );
+    assert.equal(
+      (await read('/api/settings', XP_OWNER_ID, [])).sections.quiz.value
+        .questions[0].answer,
+      '답 1',
+    );
+    for (const permissions of [[], ['audit.view', 'admin.view']]) {
+      assert.equal(
+        (await read('/api/settings', userId, permissions)).sections.quiz,
+        undefined,
+      );
+      await assert.rejects(read('/api/settings/quiz', userId, permissions), {
+        code: 'FORBIDDEN',
+      });
+    }
+  });
+
+  it('retries failed hint deletion without restoring uses and accepts an already-deleted message', async () => {
+    configure(config(1));
+    const session = economy.quiz.start(userId, 'retry-hint');
+    const row = hint(session, 0, 'retry-click');
+    store.database
+      .prepare('UPDATE xp_quiz_hints SET message_id=? WHERE id=?')
+      .run(messageId, row.id);
+    economy.discord.quizHintMessage = async () => {
+      throw Object.assign(new Error('Retry deletion'), { code: 50013 });
+    };
+    now = row.expires_at;
+    await economy.quiz.tick();
+    assert.equal(
+      store.database.prepare('SELECT next_attempt_at FROM xp_quiz_hints').get()
+        .next_attempt_at,
+      now + 5000,
+    );
+    economy.discord.quizHintMessage = async () => {
+      throw Object.assign(new Error('Already deleted'), { code: 10008 });
+    };
+    now += 5000;
+    await economy.quiz.tick();
+    assert.equal(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_quiz_hints').get().n,
+      0,
+    );
+    assert.deepEqual(
+      JSON.parse(economy.quiz.get(session.id, userId).hinted_json),
+      [0],
+    );
+  });
+
+  it('sends a private follow-up hint while updating its source through the component interaction webhook', async () => {
+    configure(config(1));
+    const session = economy.quiz.start(userId, 'hint-command');
+    let update, delivery;
+    const interaction = {
+      id: 'hint-click',
+      guildId,
+      user: { id: userId },
+      applicationId: '555555555555555555',
+      token: 'private-test-interaction-token',
+      customId: `xq:hint:${session.id}:0`,
+      message: {
+        id: messageId,
+        edit: () => assert.fail('Ephemeral messages cannot use channel edits.'),
+      },
+      isButton: () => true,
+      isChatInputCommand: () => false,
+      isModalSubmit: () => false,
+      deferUpdate: async () => {
+        interaction.deferred = true;
+      },
+      followUp: async (body) => {
+        delivery = body;
+        return { id: '666666666666666666' };
+      },
+      editReply: async (body) => {
+        update = body;
+      },
+    };
+    await economy.quiz.handle(interaction, { active: true }, () => false);
+    assert.equal(delivery.flags, MessageFlags.Ephemeral);
+    assert.equal(delivery.embeds[0].description, '힌트 1');
+    assert.equal(update.components[0].components[0].disabled, true);
+    const row = store.database.prepare('SELECT * FROM xp_quiz_hints').get();
+    assert.equal(row.message_id, '666666666666666666');
+    now += 1000;
+    await economy.quiz.tick();
+    assert.equal(hints[0].row.message_id, row.message_id);
+  });
+
+  it('edits and deletes only the tracked hint webhook message without a bot Authorization header', async () => {
+    const requests = [];
+    const adapter = createXpDiscord(
+      {
+        token: secret,
+        rest: {
+          patch: async (route, options) => requests.push({ route, ...options }),
+          delete: async (route, options) =>
+            requests.push({ route, ...options }),
+        },
+      },
+      guildId,
+      store,
+    );
+    const row = {
+      token_cipher: adapter.sealQuizToken('private-test-interaction-token'),
+      application_id: '555555555555555555',
+      message_id: messageId,
+    };
+    await adapter.quizHintMessage('edit', row, {
+      embeds: [{ description: '힌트' }],
+    });
+    await adapter.quizHintMessage('delete', row);
+    assert.equal(requests.length, 2);
+    for (const request of requests) {
+      assert.equal(
+        request.route,
+        `/webhooks/${row.application_id}/private-test-interaction-token/messages/${messageId}`,
+      );
+      assert.equal(request.auth, false);
+    }
+    assert.deepEqual(requests[0].body.allowed_mentions, { parse: [] });
+    assert.ok(!JSON.stringify(row).includes('private-test-interaction-token'));
+  });
+
+  it('opens a modal without deferring it and advances the same private quiz message after submission', async () => {
+    configure(config(2));
+    const tracker = { guildId, active: true };
+    let response, modal;
+    const message = { id: messageId };
+    const base = {
+      guildId,
+      user: { id: userId },
+      applicationId: '555555555555555555',
+      isButton: () => false,
+      isModalSubmit: () => false,
+      editReply: async (value) => {
+        response = value;
+        return message;
+      },
+      reply: async (value) => assert.fail(JSON.stringify(value)),
+      followUp: async (value) => assert.fail(JSON.stringify(value)),
+    };
+    const start = {
+      ...base,
+      id: 'command',
+      commandName: '퀴즈',
+      isChatInputCommand: () => true,
+      deferReply: async (value) => {
+        assert.equal(value.flags, MessageFlags.Ephemeral);
+        start.deferred = true;
+      },
+    };
+    await handleXpInteraction(start, store, tracker, () => false, economy);
+    const customId = response.components[0].components[1].custom_id;
+    const button = {
+      ...base,
+      message,
+      isChatInputCommand: () => false,
+      isButton: () => true,
+      customId,
+      deferReply: async () => assert.fail('Opening a modal cannot defer.'),
+      deferUpdate: async () => assert.fail('Opening a modal cannot defer.'),
+      showModal: async (value) => {
+        modal = value;
+      },
+    };
+    await handleXpInteraction(button, store, tracker, () => false, economy);
+    assert.equal(modal.components[0].content, '문제 1');
+    const submit = {
+      ...base,
+      message,
+      isChatInputCommand: () => false,
+      isModalSubmit: () => true,
+      customId: modal.custom_id,
+      fields: { getTextInputValue: () => '답 1' },
+      deferUpdate: async () => {
+        submit.deferred = true;
+      },
+    };
+    await handleXpInteraction(submit, store, tracker, () => false, economy);
+    assert.equal(response.embeds[0].title, '퀴즈 2 / 2');
+    assert.equal(
+      response.components[0].components[1].custom_id.split(':').at(-1),
+      '1',
+    );
+    assert.equal(defaultXpSettings('quiz').enabled, false);
+  });
+
+  it('rejects overlapping interactions from one member instead of publishing competing quiz pages', async () => {
+    configure(config(1));
+    let unlock, entered;
+    const gate = new Promise((resolve) => {
+      unlock = resolve;
+    });
+    const waiting = new Promise((resolve) => {
+      entered = resolve;
+    });
+    economy.trusted = async () => {
+      entered();
+      await gate;
+    };
+    const responses = new Map();
+    const make = (id) => {
+      const interaction = {
+        id,
+        guildId,
+        user: { id: userId },
+        commandName: '퀴즈',
+        isChatInputCommand: () => true,
+        isButton: () => false,
+        isModalSubmit: () => false,
+        deferReply: async () => {
+          interaction.deferred = true;
+        },
+        editReply: async (body) => {
+          responses.set(id, body);
+          return { id: messageId };
+        },
+      };
+      return interaction;
+    };
+    const first = economy.quiz.handle(
+      make('first-click'),
+      { active: true },
+      () => false,
+    );
+    await waiting;
+    const second = economy.quiz.handle(
+      make('second-click'),
+      { active: true },
+      () => false,
+    );
+    unlock();
+    await Promise.all([first, second]);
+    assert.match(responses.get('second-click').content, /이전 퀴즈 요청/);
+    assert.equal(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_quiz_sessions').get()
+        .n,
+      1,
+    );
+  });
+});

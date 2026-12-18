@@ -42,6 +42,7 @@ import {
 import { WHEEL_ANIMATION_MS } from './xp-wheel-image.js';
 import { XpError } from './xp-errors.js';
 import { recordXpDiagnostic } from './xp-audit.js';
+import { isQuizInteraction, quizCommand } from './xp-quiz.js';
 import { XpEconomy } from './xp-economy.js';
 import {
   XpProfile,
@@ -159,7 +160,7 @@ export function readXpConfig(environment = process.env) {
   };
 }
 
-export function xpCommands() {
+export function xpCommands({ quizEnabled = false } = {}) {
   const profile = new SlashCommandBuilder()
     .setName(XP_KO.profileCommand)
     .setDescription(XP_KO.profileDescription);
@@ -213,6 +214,7 @@ export function xpCommands() {
       command.toJSON(),
     ),
     ...economyCommands(),
+    ...(quizEnabled ? [quizCommand()] : []),
   ];
 }
 
@@ -450,6 +452,17 @@ async function executeXpInteraction(
   profile = null,
 ) {
   const startedAt = Date.now();
+  if (isQuizInteraction(interaction)) {
+    setXpLogSourceVisibility(true);
+    if (!economy) {
+      await interaction.reply({
+        content: XP_KO.errors.QUIZ_UNAVAILABLE,
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    return economy.quiz.handle(interaction, tracker, isStopping);
+  }
   const traceId = interaction.id ?? randomUUID();
   const isCommand = interaction.isChatInputCommand();
   const isRankingButton =
@@ -811,7 +824,11 @@ export async function run() {
       const rest = new REST({ version: '10' }).setToken(initial.token);
       await rest.put(
         Routes.applicationGuildCommands(initial.applicationId, guildId),
-        { body: xpCommands() },
+        {
+          body: xpCommands({
+            quizEnabled: store.settings(guildId, 'quiz').value.enabled,
+          }),
+        },
       );
     } finally {
       store.close();
@@ -914,13 +931,17 @@ export async function runXpRuntime(
     isAvailable: economyAvailable,
     nicknamePaused: config.nicknamePaused,
   });
+  economy.quiz.requestCommandSync();
   if (config.nicknamePaused)
     console.warn('XP nickname processing is paused by XP_NICKNAME_PAUSED.');
   const guildControl = new XpGuildControl({
     store,
     economy,
     admin: createXpGuildAdmin(client, config.applicationId, store),
-    commands: xpCommands(),
+    commands: (guildId) =>
+      xpCommands({
+        quizEnabled: store.settings(guildId, 'quiz').value.enabled,
+      }),
     pause: async (drain) => {
       if (hosting?.busy) throw new XpError('HOST_BUSY');
       switching = true;

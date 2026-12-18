@@ -41,6 +41,7 @@ import {
   XP_SETTINGS,
 } from './xp.js';
 import { cancelMemberPvp } from './xp-pvp.js';
+import { quizRewardRoleIds, quizSettingsAudit } from './xp-quiz.js';
 import { archiveXpHistory, HISTORY_BATCH_INTERVAL_MS } from './xp-history.js';
 
 // Rapid level changes (e.g. consecutive games) collapse into one nickname/role update.
@@ -316,7 +317,34 @@ export class XpStore {
       )
         throw new XpError('CASINO_BAN_ROLE_CONFLICT');
       const forumRoles = forumRewardRoleIds(this, guildId);
+      const quizRoles = quizRewardRoleIds(this, guildId);
+      if (section === 'quiz') {
+        for (const roleId of value.rewardRoleIds) {
+          if (
+            forumRoles.includes(roleId) ||
+            this.settings(guildId, 'forumrewards').value.adminRoleIds.includes(
+              roleId,
+            ) ||
+            this.settings(guildId, 'levelroles').value.rules.some(
+              (rule) => rule.roleId === roleId,
+            ) ||
+            this.database
+              .prepare(
+                'SELECT 1 FROM xp_products WHERE guild_id=? AND role_id=?',
+              )
+              .get(guildId, roleId)
+          )
+            throw new XpError('QUIZ_ROLE_CONFLICT');
+          assertSafeShopRole(
+            actor.roles?.find((role) => role.id === roleId),
+            guildId,
+            this,
+          );
+        }
+      }
       if (section === 'forumrewards') {
+        if (value.adminRoleIds.some((roleId) => quizRoles.includes(roleId)))
+          throw new XpError('QUIZ_ROLE_CONFLICT');
         value = stampForumRewardSettings(value, current.value, timestamp);
         const levelRoles = this.settings(guildId, 'levelroles').value.rules.map(
           (rule) => rule.roleId,
@@ -332,6 +360,8 @@ export class XpStore {
         for (const forum of value.forums)
           for (const tier of forum.tiers) {
             if (!tier.roleId) continue;
+            if (quizRoles.includes(tier.roleId))
+              throw new XpError('QUIZ_ROLE_CONFLICT');
             if (
               levelRoles.includes(tier.roleId) ||
               adminRoles.includes(tier.roleId) ||
@@ -357,6 +387,8 @@ export class XpStore {
       }
       if (section === 'levelroles') {
         for (const rule of value.rules) {
+          if (quizRoles.includes(rule.roleId))
+            throw new XpError('QUIZ_ROLE_CONFLICT');
           if (forumRoles.includes(rule.roleId))
             throw new XpError('FORUM_ROLE_CONFLICT');
           if (
@@ -396,6 +428,8 @@ export class XpStore {
             ? Object.keys(value.adminRoles)
             : value.adminRoleIds;
         for (const roleId of roleIds) {
+          if (quizRoles.includes(roleId))
+            throw new XpError('QUIZ_ROLE_CONFLICT');
           if (forumRoles.includes(roleId))
             throw new XpError('FORUM_ROLE_CONFLICT');
           if (
@@ -509,8 +543,11 @@ export class XpStore {
           actor.userId,
           JSON.stringify({
             section,
-            before: current.value,
-            after: value,
+            before:
+              section === 'quiz'
+                ? quizSettingsAudit(current.value)
+                : current.value,
+            after: section === 'quiz' ? quizSettingsAudit(value) : value,
             version,
           }),
           timestamp,
@@ -772,6 +809,7 @@ export class XpStore {
         'raffle',
         'forum_reward',
         'forum_revoke',
+        'quiz_reward',
       ].includes(kind) ||
       ([
         'reset',
