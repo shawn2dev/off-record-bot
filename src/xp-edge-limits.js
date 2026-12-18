@@ -15,6 +15,7 @@ const resources = new Set([
   'orders',
   'products',
   'games',
+  'santa',
   'gifts',
   'xp',
   'jobs',

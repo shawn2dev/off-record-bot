@@ -699,7 +699,7 @@ describe('Persistent casino restrictions', () => {
     db.exec('DROP VIEW xp_casino_quotes');
     migrateXpDatabase(db);
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 23);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 24);
     assert.deepEqual(db.prepare('SELECT * FROM xp_members').all(), balances);
     assert.deepEqual(db.prepare('SELECT * FROM xp_ledger').all(), ledger);
     assert.equal(

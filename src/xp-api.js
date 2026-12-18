@@ -20,6 +20,7 @@ import { readXpApiConfig } from './xp-api-config.js';
 import { ROLE_PERMISSION_CATALOG } from './xp-role-policy.js';
 import { xpDataEpoch } from './xp-data-epoch.js';
 import { XpManagedEmbeds } from './xp-managed-embeds.js';
+import { XpSantaGame } from './xp-santa.js';
 import {
   HOSTING_CHUNK_BYTES,
   hostingChunkPath,
@@ -233,6 +234,7 @@ export class XpApi {
     this.onDatabaseRestore = onDatabaseRestore;
     this.downloads = new Set();
     this.embeds = new XpManagedEmbeds({ store, discord, clock });
+    this.santa = new XpSantaGame({ store, clock });
   }
 
   available() {
@@ -667,6 +669,20 @@ export class XpApi {
     const execute = (action, input = {}) =>
       this.economy.execute(action, actor.userId, input);
     const path = url.pathname;
+    if (path === '/api/santa/runs' || path === '/api/santa/results') {
+      assertQuery(url, []);
+      if (method !== 'POST') throw new XpApiError('METHOD_NOT_ALLOWED', 405);
+      const finish = path === '/api/santa/results';
+      assertBody(
+        body,
+        finish ? ['key', 'elapsedMs'] : ['key'],
+        finish ? ['key', 'elapsedMs'] : ['key'],
+      );
+      requireKey(body);
+      return finish
+        ? this.santa.finish(guildId, actor.userId, body.key, body.elapsedMs)
+        : this.santa.start(guildId, actor.userId, body.key);
+    }
     if (path.startsWith('/api/embeds/')) {
       requirePermission('embeds.manage');
       return this.embeds.route(guildId, actor.userId, method, url, body);

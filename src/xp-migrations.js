@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 23;
+const SCHEMA_VERSION = 24;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -738,6 +738,23 @@ export function migrateXpDatabase(database, onBalanceRounded) {
     )
       database.exec(`
         ALTER TABLE xp_quiz_rewards ADD COLUMN pending_role_ids_json TEXT NOT NULL DEFAULT '[]';
+      `);
+    if (version < 24)
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_santa_runs (
+          guild_id TEXT NOT NULL,user_id TEXT NOT NULL,id TEXT NOT NULL,
+          started_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,
+          elapsed_ms INTEGER CHECK(elapsed_ms BETWEEN 0 AND 86400000),
+          finished_at INTEGER,PRIMARY KEY(guild_id,user_id)
+        );
+        CREATE INDEX IF NOT EXISTS xp_santa_runs_expiry ON xp_santa_runs(expires_at);
+        CREATE TABLE IF NOT EXISTS xp_santa_bests (
+          guild_id TEXT NOT NULL,user_id TEXT NOT NULL,
+          elapsed_ms INTEGER NOT NULL CHECK(elapsed_ms BETWEEN 0 AND 86400000),
+          achieved_at INTEGER NOT NULL,PRIMARY KEY(guild_id,user_id)
+        );
+        CREATE INDEX IF NOT EXISTS xp_santa_ranking
+          ON xp_santa_bests(guild_id,elapsed_ms DESC,achieved_at,user_id);
       `);
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {

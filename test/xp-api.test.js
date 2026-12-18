@@ -1045,6 +1045,68 @@ describe('Authenticated HTTP API', () => {
       redirect: 'manual',
     });
 
+  it('accepts only authenticated member-owned Santa starts and results and returns named personal-best rankings', async () => {
+    const post = (path, body, credential = token) =>
+      request(base, config, credential, path, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+    expect(
+      (await post('/api/santa/runs', { key: 'run' }, null)).status,
+    ).to.equal(401);
+    store.rememberMemberNames(GUILD, [
+      { userId: USER, displayName: '서버 별명' },
+    ]);
+    expect((await post('/api/santa/runs', { key: 'run' })).status).to.equal(
+      200,
+    );
+    expect(
+      (
+        await post('/api/santa/results?guildId=other', {
+          key: 'run',
+          elapsedMs: 0,
+        })
+      ).status,
+    ).to.equal(400);
+    expect(
+      (
+        await post('/api/santa/results', {
+          key: 'run',
+          elapsedMs: 0,
+          userId: XP_OWNER_ID,
+        })
+      ).status,
+    ).to.equal(400);
+    expect(
+      (await post('/api/santa/results', { key: 'run', elapsedMs: '0' })).status,
+    ).to.equal(400);
+    const saved = await post('/api/santa/results', {
+      key: 'run',
+      elapsedMs: 0,
+    });
+    expect(saved.status).to.equal(200);
+    expect(saved.headers.get('Cache-Control')).to.include('no-store');
+    const rankings = await saved.json();
+    expect(rankings.items).to.have.length(1);
+    expect(rankings.own).to.deep.equal({
+      userId: USER,
+      displayName: '서버 별명',
+      elapsedMs: 0,
+      rank: 1,
+    });
+    expect(
+      (await post('/api/santa/results', { key: 'run', elapsedMs: 0 })).status,
+    ).to.equal(200);
+    expect(
+      (await post('/api/santa/results', { key: 'run', elapsedMs: 1 })).status,
+    ).to.equal(409);
+    membership = null;
+    expect((await post('/api/santa/runs', { key: 'blocked' })).status).to.equal(
+      403,
+    );
+    expect(calls).to.deep.equal([]);
+  });
+
   it('renews through an origin-checked, uncached endpoint without accepting cookies or access tokens as renewal credentials', async () => {
     const result = await request(base, config, refreshToken, '/auth/refresh', {
       method: 'POST',

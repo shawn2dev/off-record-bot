@@ -11,6 +11,29 @@ user-approval commands have been removed from this repository. Local source
 removal does not delete independently deployed applications, remote secrets/KV
 data, historic Discord attachments or existing private local credential files.
 
+## Santa survival leaderboard
+
+The separate AEM mini-game uses member-authenticated `POST /api/santa/runs`
+with `{key}` and `POST /api/santa/results` with `{key,elapsedMs}`. No request may
+choose its user or guild. Schema 24 adds one current/recent run and one personal
+best per guild/member, with indexed expiry and ranking lookups; XP, rewards and
+quiz data are unchanged. Starts prune at most 100 expired runs.
+
+Runs expire after 24 hours and a new start supersedes that member's previous
+tab. Identical retries preserve the original start time or accepted score;
+changed result replays and scores beyond server wall time (with 1 second clock
+tolerance) are rejected. This is lightweight event validation, not authoritative
+anti-cheat: a modified browser can still submit a plausible forged record.
+
+Finish responses contain at most 20 active members' personal bests, descending
+by milliseconds, plus the caller's own best/rank even outside that list.
+Exact ties share a rank and retain stable first-achieved/user ordering.
+Existing member-name enrichment supplies server nicknames without per-row
+Discord requests. Each round adds two API requests, live membership checks and
+small transactional SQLite writes, but no per-frame traffic or game simulation.
+The existing per-user, IP and edge limits still apply. Deploy this API before
+publishing the game widget; do not replace the canonical dashboard login URL.
+
 ## Quizzes
 
 `/퀴즈` creates a public, ordered quiz with owner-bound answer modals. Question

@@ -38,7 +38,7 @@ describe('Owner-only shop role permission policy', () => {
       expect(store.settings(guild, 'rolepolicy')).to.deep.equal(saved);
       expect(
         store.database.prepare('PRAGMA user_version').get().user_version,
-      ).to.equal(23);
+      ).to.equal(24);
     } finally {
       store.close();
       rmSync(directory, { recursive: true });
