@@ -1,7 +1,11 @@
 import { XpError } from './xp-errors.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { assertSafeShopRole } from './xp-role-policy.js';
-import { quizRewardRoleIds } from './xp-quiz.js';
+import {
+  completeQuizRoleDelivery,
+  pendingQuizRewardRoleIds,
+  quizRewardRoleIds,
+} from './xp-quiz.js';
 import {
   forumRoleDesired,
   isForumRewardRole,
@@ -44,7 +48,7 @@ export function enqueueLevelRoles(
       ...roleIds,
       ...(config.enabled ? config.rules.map((rule) => rule.roleId) : []),
       ...memberForumRoleIds(store, guildId, userId),
-      ...quizRewardRoleIds(store, guildId, userId),
+      ...pendingQuizRewardRoleIds(store, guildId, userId),
       ...pendingLevelRoleIds(store, guildId, userId),
     ]),
   ];
@@ -171,6 +175,9 @@ export async function runLevelRoleJob(economy, job) {
     const settings = store.settings(guildId, 'levelroles');
     const forumVersion = store.settings(guildId, 'forumrewards').version;
     const quizRoles = new Set(quizRewardRoleIds(store, guildId, job.user_id));
+    const pendingQuizRoles = new Set(
+      pendingQuizRewardRoleIds(store, guildId, job.user_id),
+    );
     const guard = () => {
       economy.assertAvailable();
       economy.assertGeneration(member, job);
@@ -191,6 +198,8 @@ export async function runLevelRoleJob(economy, job) {
     };
     for (const roleId of JSON.parse(job.role_ids_json)) {
       guard();
+      const quizRole = quizRoles.has(roleId);
+      if (quizRole && !pendingQuizRoles.has(roleId)) continue;
       const role = roles.find((item) => item.id === roleId);
       const rule =
         settings.value.enabled &&
@@ -208,7 +217,11 @@ export async function runLevelRoleJob(economy, job) {
         );
       };
       const shouldHave = desired();
-      if (member.roleIds.includes(roleId) === shouldHave) continue;
+      if (member.roleIds.includes(roleId) === shouldHave) {
+        if (quizRole)
+          completeQuizRoleDelivery(store, guildId, job.user_id, roleId);
+        continue;
+      }
       if (!role && !shouldHave) continue;
       assertSafeShopRole(role, guildId, store);
       if (
@@ -231,6 +244,10 @@ export async function runLevelRoleJob(economy, job) {
       expected.guard();
       if (shouldHave) await discord.addRole(job.user_id, roleId, expected);
       else await discord.removeRole(job.user_id, roleId, expected);
+      if (quizRole) {
+        guard();
+        completeQuizRoleDelivery(store, guildId, job.user_id, roleId);
+      }
       member = await economy.trusted(job.user_id);
       guard();
       if (member.roleIds.includes(roleId) !== desired())

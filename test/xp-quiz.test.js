@@ -31,7 +31,14 @@ const messageId = '444444444444444444';
 const secret = 'private-test-bot-key';
 
 describe('Persistent public quizzes', () => {
-  let directory, store, economy, now, memberRoles, hints, commandRequests;
+  let directory,
+    store,
+    economy,
+    now,
+    memberRoles,
+    memberJoinedAt,
+    hints,
+    commandRequests;
   const roles = [
     {
       id: roleId,
@@ -74,7 +81,9 @@ describe('Persistent public quizzes', () => {
         member: async (id) => ({
           userId: id,
           bot: false,
-          joinedAt: 1,
+          joinedAt: memberJoinedAt,
+          nickname: null,
+          displayName: 'Member',
           roleIds: memberRoles,
         }),
         roles: async () => roles,
@@ -97,6 +106,7 @@ describe('Persistent public quizzes', () => {
     now = 1800000000000;
     store = new XpStore(join(directory, 'quiz.sqlite'));
     memberRoles = [];
+    memberJoinedAt = 1;
     hints = [];
     commandRequests = [];
     store.activate(guildId, userId, now, 1);
@@ -526,7 +536,7 @@ describe('Persistent public quizzes', () => {
     migrateXpDatabase(store.database);
     assert.equal(
       store.database.prepare('PRAGMA user_version').get().user_version,
-      22,
+      23,
     );
     assert.deepEqual(
       store.database.prepare(`SELECT ${columns} FROM xp_quiz_sessions`).all(),
@@ -705,6 +715,109 @@ describe('Persistent public quizzes', () => {
         .get().n,
       1,
     );
+  });
+
+  it('respects manual reward role removal across member updates, stale jobs, restarts and rejoining', async () => {
+    configure(config(1));
+    finish(economy.quiz.start(userId, 'initial'));
+    await economy.tick();
+    assert.deepEqual(memberRoles, [roleId]);
+    memberRoles = [];
+    economy.memberUpdated(
+      { userId, roleIds: [roleId], nickname: null },
+      { userId, roleIds: [], nickname: null },
+    );
+    enqueueLevelRoles(store, guildId, userId, now, [roleId]);
+    await economy.tick();
+    assert.deepEqual(memberRoles, []);
+    await economy.close();
+    store.close();
+    store = new XpStore(join(directory, 'quiz.sqlite'));
+    economy = createEconomy();
+    store.leave(guildId, userId, ++now);
+    memberJoinedAt = 2;
+    store.activate(guildId, userId, ++now, memberJoinedAt);
+    now += 180000;
+    assert.equal(
+      finish(economy.quiz.start(userId, 'again')).reward_state,
+      'already',
+    );
+    enqueueLevelRoles(store, guildId, userId, now, [roleId]);
+    await economy.tick();
+    assert.deepEqual(memberRoles, []);
+  });
+
+  it('retries undelivered roles after restart without restoring an already delivered role', async () => {
+    const secondRoleId = '666666666666666666';
+    const rewardRoles = [...roles, { ...roles[0], id: secondRoleId }];
+    store.updateSettings(
+      guildId,
+      'quiz',
+      { ...config(1), rewardRoleIds: [roleId, secondRoleId] },
+      store.settings(guildId, 'quiz').version,
+      { userId: XP_OWNER_ID, roleIds: [], roles: rewardRoles },
+      now,
+    );
+    economy.discord.roles = async () => rewardRoles;
+    finish(economy.quiz.start(userId, 'partial-delivery'));
+    await economy.tick();
+    assert.deepEqual(memberRoles, [roleId]);
+    memberRoles = [];
+    economy.discord.addRole = async () => {
+      throw new Error('Temporary Discord failure');
+    };
+    await economy.tick();
+    assert.deepEqual(memberRoles, []);
+    await economy.close();
+    store.close();
+    store = new XpStore(join(directory, 'quiz.sqlite'));
+    economy = createEconomy();
+    economy.discord.roles = async () => rewardRoles;
+    now += 60000;
+    await economy.tick();
+    await economy.tick();
+    assert.deepEqual(memberRoles, [secondRoleId]);
+    memberRoles = [];
+    enqueueLevelRoles(store, guildId, userId, now, [roleId, secondRoleId]);
+    await economy.tick();
+    assert.deepEqual(memberRoles, []);
+  });
+
+  it('does not restore a reward role that was already present when first delivery was acknowledged', async () => {
+    configure(config(1));
+    memberRoles = [roleId];
+    finish(economy.quiz.start(userId, 'existing-role'));
+    await economy.tick();
+    memberRoles = [];
+    enqueueLevelRoles(store, guildId, userId, now, [roleId]);
+    await economy.tick();
+    assert.deepEqual(memberRoles, []);
+  });
+
+  it('upgrades schema 22 without replaying historical roles or changing reward claims and balances', async () => {
+    configure(config(1));
+    finish(economy.quiz.start(userId, 'historical'));
+    const db = store.database;
+    db.exec(
+      'ALTER TABLE xp_quiz_rewards DROP COLUMN pending_role_ids_json; PRAGMA user_version=22;',
+    );
+    const claims = db.prepare('SELECT * FROM xp_quiz_rewards').all();
+    const members = db.prepare('SELECT * FROM xp_members').all();
+    const ledger = db.prepare('SELECT * FROM xp_ledger').all();
+    migrateXpDatabase(db);
+    migrateXpDatabase(db);
+    assert.deepEqual(
+      db
+        .prepare(
+          'SELECT guild_id,user_id,xp,role_ids_json,awarded_at FROM xp_quiz_rewards',
+        )
+        .all(),
+      claims,
+    );
+    assert.deepEqual(db.prepare('SELECT * FROM xp_members').all(), members);
+    assert.deepEqual(db.prepare('SELECT * FROM xp_ledger').all(), ledger);
+    await economy.tick();
+    assert.deepEqual(memberRoles, []);
   });
 
   it('does not award partial scores and rejects old pages, foreign users and sessions invalidated by edits', () => {
@@ -996,7 +1109,7 @@ describe('Persistent public quizzes', () => {
     );
   });
 
-  it('retains the reward claim through member leave/rejoin and sustains historical earned roles', async () => {
+  it('delivers pending roles after settings changes and retains the claim through member leave/rejoin', async () => {
     configure(config(1));
     finish(economy.quiz.start(userId, 'initial'));
     configure({ rewardRoleIds: [] });

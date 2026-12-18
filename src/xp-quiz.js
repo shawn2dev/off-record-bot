@@ -119,6 +119,31 @@ export function quizRewardRoleIds(store, guildId, userId = null) {
   ];
 }
 
+export function pendingQuizRewardRoleIds(store, guildId, userId) {
+  const row = store.database
+    .prepare(
+      'SELECT pending_role_ids_json FROM xp_quiz_rewards WHERE guild_id=? AND user_id=?',
+    )
+    .get(guildId, userId);
+  return row ? JSON.parse(row.pending_role_ids_json) : [];
+}
+
+export function completeQuizRoleDelivery(store, guildId, userId, roleId) {
+  store.transaction(() => {
+    const pending = pendingQuizRewardRoleIds(store, guildId, userId);
+    if (!pending.includes(roleId)) return;
+    store.database
+      .prepare(
+        'UPDATE xp_quiz_rewards SET pending_role_ids_json=? WHERE guild_id=? AND user_id=?',
+      )
+      .run(
+        JSON.stringify(pending.filter((id) => id !== roleId)),
+        guildId,
+        userId,
+      );
+  });
+}
+
 export function quizSettingsAudit(value) {
   return {
     enabled: value.enabled,
@@ -442,8 +467,8 @@ export class XpQuiz {
           this.economy.assertGameIdle(userId);
           const inserted = this.db
             .prepare(
-              `INSERT INTO xp_quiz_rewards(guild_id,user_id,xp,role_ids_json,awarded_at)
-            VALUES(?,?,?,?,?) ON CONFLICT(guild_id,user_id) DO NOTHING`,
+              `INSERT INTO xp_quiz_rewards(guild_id,user_id,xp,role_ids_json,awarded_at,pending_role_ids_json)
+            VALUES(?,?,?,?,?,?) ON CONFLICT(guild_id,user_id) DO NOTHING`,
             )
             .run(
               this.guildId,
@@ -451,6 +476,7 @@ export class XpQuiz {
               config.rewardXp,
               JSON.stringify(config.rewardRoleIds),
               this.economy.clock(),
+              JSON.stringify(config.rewardRoleIds),
             );
           rewardState = inserted.changes ? 'awarded' : 'already';
           if (inserted.changes) {

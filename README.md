@@ -67,8 +67,11 @@ bot-token rotation. Countdowns and deletion may be delayed by API rate limits.
 
 An all-correct attempt earns the configured XP and roles once per guild/member,
 not once per attempt or configuration revision. XP, the immutable reward claim,
-and durable role delivery are committed atomically. Leaving/rejoining does not
-permit another reward. Historical earned roles remain reserved and cannot also
+and pending role delivery are committed atomically. Each role is delivered once;
+failed initial deliveries retry across restarts, but successful or already-held
+roles are marked delivered. Removing a delivered role manually does not restore
+it, including after restarts, configuration changes or leaving/rejoining.
+Leaving/rejoining does not permit another reward. Historical earned roles remain reserved and cannot also
 be shop, level, forum or administrator roles. No-reward quizzes do not consume
 the future reward entitlement. Correct answers and hints are excluded from
 settings audit records; never put secrets in quiz content.
@@ -87,6 +90,9 @@ these personal records; ordinary member lifecycle events do not clear claims.
 Schema 21 adds an index over existing per-member quiz start timestamps for the
 restart-safe cooldown, without changing quiz records, settings or balances.
 Schema 22 adds a default-zero per-question retry counter to existing sessions.
+Schema 23 tracks pending quiz role deliveries separately from reward history.
+Existing claims default to no pending roles, preventing historical rewards or
+stale role jobs from restoring roles removed by administrators.
 Deploy the backend and dashboard and re-register guild slash commands before use.
 
 ## Managed embeds
@@ -356,13 +362,13 @@ without periodic full-guild polling. Re-register guild commands after deployment
 
 ### XP Rules
 
-| Activity | XP |
-| --- | --- |
-| Message | 4 by default, with a 1-second per-user award cooldown |
-| Voice | 20 by default per completed 5-minute interval |
-| Attendance | 500 by default, once per Korean calendar day (UTC+9) |
-| Self mute or self deafen | Configurable reduction, 50% by default, applied once |
-| Server mute or server deafen | No reduction |
+| Activity                     | XP                                                    |
+| ---------------------------- | ----------------------------------------------------- |
+| Message                      | 4 by default, with a 1-second per-user award cooldown |
+| Voice                        | 20 by default per completed 5-minute interval         |
+| Attendance                   | 500 by default, once per Korean calendar day (UTC+9)  |
+| Self mute or self deafen     | Configurable reduction, 50% by default, applied once  |
+| Server mute or server deafen | No reduction                                          |
 
 Cumulative default level threshold: `max(0, floor(((10 * level)^2 - 5) / 3 + 1))`.
 The entire `10 * level` term is squared, and fractional thresholds are rounded
@@ -712,10 +718,10 @@ two matches in any position, and `multiplierMilli` for three matches. A triple
 pays only the triple reward, never both rewards.
 
 | Symbol | Appearance | Exactly two matches | Three matches | Pair multiplier | Triple multiplier |
-| --- | --- | --- | --- | --- | --- |
-| Cherry | 60% | 43.2% | 21.6% | 0.5 | 1.6 |
-| Lemon | 35.36% | 24.2463916032% | 4.4211654656% | 0.96 | 2.1 |
-| Seven | 4.64% | 0.6159187968% | 0.0099897344% | 7.76 | 50 |
+| ------ | ---------- | ------------------- | ------------- | --------------- | ----------------- |
+| Cherry | 60%        | 43.2%               | 21.6%         | 0.5             | 1.6               |
+| Lemon  | 35.36%     | 24.2463916032%      | 4.4211654656% | 0.96            | 2.1               |
+| Seven  | 4.64%      | 0.6159187968%       | 0.0099897344% | 7.76            | 50                |
 
 These defaults have exactly 94% gross RTP. Lower-probability matches always
 pay more; seven triples have approximately 0.01% probability (one in 10,010),
@@ -1696,20 +1702,20 @@ a VPC Service connects it to Oracle through a private named Cloudflare Tunnel.
 
 Configure these values privately in `/etc/off-record-xp.env`:
 
-| Variable | Purpose |
-| --- | --- |
-| `XP_API_ENABLED=true` | Enable the local listener |
-| `XP_API_ORIGIN` | Your fixed public HTTPS API origin, with no path |
-| `XP_OWNER_ID` | Required private Discord owner ID; no source-code fallback |
-| `XP_DASHBOARD_URL` | Exact canonical published root app URL, including its trailing `/` |
-| `XP_DASHBOARD_ALLOWED_URLS` | Optional exact comma-separated login return URLs; defaults to `XP_DASHBOARD_URL` and must include it |
-| `XP_API_ALLOWED_SITE_ORIGINS` | Exact comma-separated frontend origins, no wildcards |
-| `XP_OAUTH_CLIENT_ID` | Discord application ID; defaults to `XP_APPLICATION_ID` |
-| `XP_OAUTH_CLIENT_SECRET` | Private OAuth secret; never place it in the site |
-| `XP_API_HOST`, `XP_API_PORT` | Loopback listener, default `127.0.0.1:8080` |
-| `XP_API_TRUST_TUNNEL` | Trust `CF-Connecting-IP` only after configuring the exclusive loopback Tunnel |
-| `XP_ACCESS_TTL_SECONDS` | Access lifetime, default 300, supported 60–900 seconds |
-| `XP_SESSION_TTL_HOURS` | Host-session lifetime, default 720 (30 days), supported 1–720 hours |
+| Variable                      | Purpose                                                                                              |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `XP_API_ENABLED=true`         | Enable the local listener                                                                            |
+| `XP_API_ORIGIN`               | Your fixed public HTTPS API origin, with no path                                                     |
+| `XP_OWNER_ID`                 | Required private Discord owner ID; no source-code fallback                                           |
+| `XP_DASHBOARD_URL`            | Exact canonical published root app URL, including its trailing `/`                                   |
+| `XP_DASHBOARD_ALLOWED_URLS`   | Optional exact comma-separated login return URLs; defaults to `XP_DASHBOARD_URL` and must include it |
+| `XP_API_ALLOWED_SITE_ORIGINS` | Exact comma-separated frontend origins, no wildcards                                                 |
+| `XP_OAUTH_CLIENT_ID`          | Discord application ID; defaults to `XP_APPLICATION_ID`                                              |
+| `XP_OAUTH_CLIENT_SECRET`      | Private OAuth secret; never place it in the site                                                     |
+| `XP_API_HOST`, `XP_API_PORT`  | Loopback listener, default `127.0.0.1:8080`                                                          |
+| `XP_API_TRUST_TUNNEL`         | Trust `CF-Connecting-IP` only after configuring the exclusive loopback Tunnel                        |
+| `XP_ACCESS_TTL_SECONDS`       | Access lifetime, default 300, supported 60–900 seconds                                               |
+| `XP_SESSION_TTL_HOURS`        | Host-session lifetime, default 720 (30 days), supported 1–720 hours                                  |
 
 Register exactly `XP_API_ORIGIN/auth/callback` in the Discord application's
 OAuth redirect list. The login requests only `identify`; current membership
@@ -1842,12 +1848,12 @@ Oracle. Cloudflare's trusted `request.cf.country` selects the normal tier for
 receives an additional stricter budget. Country request headers are ignored.
 No country is categorically blocked, and no user or owner ID bypasses limits.
 
-| Scope | Normal tier / all traffic | Additional other-country budget |
-| --- | --- | --- |
-| Per IPv4 address or IPv6 /64, 10 seconds | 40 requests | 20 requests |
-| Per address/network, 60 seconds | 180 requests | 60 requests |
-| Similar request family across IPs, 10 seconds | 120 units | 40 units |
-| Request group across IPs, 60 seconds | 600 units | 180 units |
+| Scope                                         | Normal tier / all traffic | Additional other-country budget |
+| --------------------------------------------- | ------------------------- | ------------------------------- |
+| Per IPv4 address or IPv6 /64, 10 seconds      | 40 requests               | 20 requests                     |
+| Per address/network, 60 seconds               | 180 requests              | 60 requests                     |
+| Similar request family across IPs, 10 seconds | 120 units                 | 40 units                        |
+| Request group across IPs, 60 seconds          | 600 units                 | 180 units                       |
 
 Both tiers include CORS preflights. The normal counters also include stricter-tier
 traffic, so splitting requests across countries cannot reset the common budget.
@@ -1888,21 +1894,21 @@ until that frontend and the server allowlists are ready. Keep a previous
 Worker version available for rollback; this deployment needs no Oracle
 restart, environment change or database migration.
 
-| API group | Routes |
-| --- | --- |
-| Identity and rankings | `GET /api/me`, `/api/rankings?kind=xp`, `/api/ledger` |
-| Member display names | `GET /api/members?ids=id1,id2` (up to 50 IDs) |
-| Settings and roles | `GET /api/settings`, `GET/PUT /api/settings/:section`, `GET /api/roles` |
-| Shop and orders | `GET /api/shop`, `POST /api/purchases`, `GET /api/orders` |
-| Product/order management | `POST /api/products`, `PUT /api/products/:id`, `POST /api/products/reorder`, `POST /api/orders/:id/action` |
-| XP operations | `POST /api/xp/adjust`, `/api/gifts`, `/api/games/:game` |
-| Dashboard role adjustment | `POST /api/xp/adjust/role/preview`, `POST /api/xp/adjust/role` |
-| Raffles | `POST /api/raffles/preview`, `/api/raffles` |
-| Nickname jobs | `GET /api/jobs`, `POST /api/jobs/sync` |
-| Level-role jobs | `GET /api/levelroles/jobs`, `POST /api/levelroles/sync` |
-| Administration | `GET /api/admin/summary`, `GET /api/audit` |
-| Owner server selection | `GET /api/owner/guild`, `POST /api/owner/guild/preview`, `POST /api/owner/guild` |
-| Liveness | `GET /health` (no member/configuration data) |
+| API group                 | Routes                                                                                                     |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Identity and rankings     | `GET /api/me`, `/api/rankings?kind=xp`, `/api/ledger`                                                      |
+| Member display names      | `GET /api/members?ids=id1,id2` (up to 50 IDs)                                                              |
+| Settings and roles        | `GET /api/settings`, `GET/PUT /api/settings/:section`, `GET /api/roles`                                    |
+| Shop and orders           | `GET /api/shop`, `POST /api/purchases`, `GET /api/orders`                                                  |
+| Product/order management  | `POST /api/products`, `PUT /api/products/:id`, `POST /api/products/reorder`, `POST /api/orders/:id/action` |
+| XP operations             | `POST /api/xp/adjust`, `/api/gifts`, `/api/games/:game`                                                    |
+| Dashboard role adjustment | `POST /api/xp/adjust/role/preview`, `POST /api/xp/adjust/role`                                             |
+| Raffles                   | `POST /api/raffles/preview`, `/api/raffles`                                                                |
+| Nickname jobs             | `GET /api/jobs`, `POST /api/jobs/sync`                                                                     |
+| Level-role jobs           | `GET /api/levelroles/jobs`, `POST /api/levelroles/sync`                                                    |
+| Administration            | `GET /api/admin/summary`, `GET /api/audit`                                                                 |
+| Owner server selection    | `GET /api/owner/guild`, `POST /api/owner/guild/preview`, `POST /api/owner/guild`                           |
+| Liveness                  | `GET /health` (no member/configuration data)                                                               |
 
 Role adjustment requires `xp.adjust` and is dashboard-only; Discord adjustment
 commands still target one member. Select one current guild role, preview its
@@ -2021,6 +2027,7 @@ The existing Workers are separate applications and must not be overwritten.
    `npm run publish` uses this same explicit API configuration. Preserve
    existing live frontend origins with a variable override until the
    dashboard migration is ready.
+
 5. Configure the Oracle API origin, OAuth secret, dashboard return URL and
    `XP_API_TRUST_TUNNEL=true`; enable the bot/API and the dedicated Tunnel
    service. Verify public `/health`, denied Origins, redirects/cookies and
@@ -2057,7 +2064,7 @@ Workers VPC with a directly published hostname:
 4. Route the hostname to that named Tunnel using Cloudflare DNS. Keep the final
    `http_status:404` catch-all. Do not use a temporary Quick Tunnel for OAuth.
 5. Validate configuration with `cloudflared tunnel --config
-   /etc/cloudflared/off-record.yml ingress validate`. Check that the actual
+/etc/cloudflared/off-record.yml ingress validate`. Check that the actual
    hostname resolves to the intended loopback ingress.
 6. Enable the configured bot/API and then `off-record-cloudflared.service`.
    Check local `/health`, the external HTTPS `/health`, denied Origins,
