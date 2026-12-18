@@ -203,8 +203,10 @@ export class XpStore {
       value.voiceMuteReductionPercent = fallback.voiceMuteReductionPercent;
     if (section === 'activity' && !Object.hasOwn(value, 'levelTips'))
       value.levelTips = fallback.levelTips;
-    if (section === 'logs' && !Object.hasOwn(value, 'forum'))
-      value.forum = null;
+    if (section === 'logs') {
+      for (const kind of ['forum', 'quiz'])
+        if (!Object.hasOwn(value, kind)) value[kind] = null;
+    }
     if (section === 'games') {
       value.slots = unifiedSlotSettings(value.slots);
       for (const config of Object.values(value)) delete config.cooldownSeconds;

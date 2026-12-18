@@ -46,6 +46,14 @@ be shop, level, forum or administrator roles. No-reward quizzes do not consume
 the future reward entitlement. Correct answers and hints are excluded from
 settings audit records; never put secrets in quiz content.
 
+Select a **quiz reward log** channel in log settings to enqueue a non-pinging
+Discord log in the same payout transaction. Failed, partial, practice and
+already-rewarded attempts do not produce reward logs. Role tags identify queued
+role rewards, not a guarantee that asynchronous delivery has already finished.
+`GET /api/quiz/rewards` requires `quiz.manage` and returns immutable claims newest
+first, with `before`/`limit` pagination (maximum 50) and no filters. Historical
+claims remain readable while the command or its log channel is disabled.
+
 Schema 20 adds quiz sessions, one-time reward claims and hint-cleanup records
 without changing existing balances. A deliberate full experience reset clears
 these personal records; ordinary member lifecycle events do not clear claims.

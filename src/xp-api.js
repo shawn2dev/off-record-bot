@@ -998,6 +998,14 @@ export class XpApi {
         if (!permissions.length) throw new XpApiError('FORBIDDEN', 403);
         return execute('admin.summary');
       }
+      if (path === '/api/quiz/rewards') {
+        assertQuery(url, ['before', 'limit']);
+        requirePermission('quiz.manage');
+        return this.economy.quiz.rewards({
+          before: cursor(url),
+          limit: pageSize(url),
+        });
+      }
       if (path === '/api/audit') {
         requirePermission('audit.view');
         const auditUrl = new URL(url);

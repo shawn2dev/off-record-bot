@@ -289,6 +289,22 @@ export class XpQuiz {
     return config;
   }
 
+  rewards({ before = null, limit = 50 } = {}) {
+    const rows = this.db
+      .prepare(
+        `SELECT rowid AS id,user_id AS userId,xp AS amountXp,
+        role_ids_json AS roleIdsJson,awarded_at AS createdAt
+       FROM xp_quiz_rewards WHERE guild_id=? AND rowid<?
+       ORDER BY rowid DESC LIMIT ?`,
+      )
+      .all(this.guildId, before ?? Number.MAX_SAFE_INTEGER, limit + 1);
+    const items = rows.slice(0, limit).map(({ roleIdsJson, ...row }) => ({
+      ...row,
+      rewardRoleIds: JSON.parse(roleIdsJson),
+    }));
+    return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
+  }
+
   get(id, userId, position = null, messageId = null) {
     const row = this.db
       .prepare(
@@ -415,6 +431,14 @@ export class XpQuiz {
                 }),
                 this.economy.clock(),
               );
+            this.economy.logs.enqueue('quiz', `quiz:${userId}`, 'quizReward', {
+              userId,
+              amountXp: config.rewardXp,
+              rewardRoleIds: config.rewardRoleIds.length
+                ? config.rewardRoleIds
+                : null,
+              reason: config.rewardRoleIds.length ? 'QUIZ_ROLE_QUEUED' : null,
+            });
           }
         }
       }

@@ -354,6 +354,149 @@ describe('Persistent private quizzes', () => {
     });
   });
 
+  it('queues one private, non-pinging reward log atomically and never logs wrong or repeated attempts', async () => {
+    configure(config(1));
+    const channelId = '555555555555555555';
+    store.updateSettings(
+      guildId,
+      'logs',
+      { quiz: channelId },
+      0,
+      { userId: XP_OWNER_ID, roleIds: [], roles },
+      now,
+    );
+    const records = () =>
+      store.database
+        .prepare("SELECT * FROM xp_log_deliveries WHERE kind='quiz'")
+        .all();
+    assert.equal(
+      finish(economy.quiz.start(userId, 'incorrect-log'), true).reward_state,
+      'not-earned',
+    );
+    assert.equal(records().length, 0);
+    store.database.exec(
+      "CREATE TRIGGER reject_quiz_log BEFORE INSERT ON xp_log_deliveries WHEN NEW.kind='quiz' BEGIN SELECT RAISE(ABORT,'no log'); END;",
+    );
+    const session = economy.quiz.start(userId, 'atomic-log');
+    assert.throws(() => finish(session), /no log/);
+    assert.equal(store.member(guildId, userId).xp_milli, 0);
+    assert.deepEqual(economy.quiz.rewards().items, []);
+    assert.equal(
+      store.database
+        .prepare("SELECT COUNT(*) AS n FROM xp_jobs WHERE kind='levelrole'")
+        .get().n,
+      0,
+    );
+    assert.equal(economy.quiz.get(session.id, userId).position, 0);
+    store.database.exec('DROP TRIGGER reject_quiz_log');
+    assert.equal(finish(session).reward_state, 'awarded');
+    assert.equal(records().length, 1);
+    assert.equal(records()[0].channel_id, channelId);
+    assert.equal(
+      finish(economy.quiz.start(userId, 'repeated-log')).reward_state,
+      'already',
+    );
+    assert.equal(records().length, 1);
+    const sent = [];
+    economy.discord.logChannel = async () => {};
+    economy.discord.logMessage = async (id, body, nonce) => {
+      sent.push({ id, body, nonce });
+      return { id: messageId };
+    };
+    await economy.logs.tick();
+    await economy.logs.tick();
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].id, channelId);
+    assert.deepEqual(sent[0].body.allowed_mentions, {
+      parse: [],
+      replied_user: false,
+    });
+    const embed = sent[0].body.embeds[0];
+    assert.equal(embed.title, '퀴즈 전체 정답 보상');
+    assert.ok(embed.description.includes(`<@${userId}>`));
+    assert.ok(embed.description.includes('보상 역할'));
+    assert.ok(embed.description.includes(`<@&${roleId}>`));
+    assert.ok(!embed.description.includes('회수 검토 역할'));
+    assert.ok(embed.description.includes('대기열'));
+    assert.ok(!JSON.stringify(embed).includes('답 1'));
+  });
+
+  it('pages immutable reward claims with quiz permission even while disabled and rejects filters or invalid cursors', async () => {
+    configure(config(1));
+    finish(economy.quiz.start(userId, 'history-first'));
+    configure({ rewardXp: 0 });
+    store.activate(guildId, XP_OWNER_ID, now, 1);
+    const second = economy.quiz.start(XP_OWNER_ID, 'history-role-only');
+    economy.quiz.submit(second.id, XP_OWNER_ID, 0, '답 1');
+    store.database
+      .prepare(
+        'INSERT INTO xp_quiz_rewards(guild_id,user_id,xp,role_ids_json,awarded_at) VALUES (?,?,?,?,?)',
+      )
+      .run('999999999999999999', userId, 999, '[]', now);
+    configure({ enabled: false, rewardXp: 999, rewardRoleIds: [] });
+    const api = { config: { guildId }, store, economy };
+    const read = (suffix = '', id = userId, permissions = ['quiz.manage']) =>
+      XpApi.prototype.route.call(
+        api,
+        'GET',
+        new URL(`/api/quiz/rewards${suffix}`, 'https://api.test'),
+        null,
+        { actor: { userId: id, roleIds: [] }, permissions },
+      );
+    for (const permissions of [[], ['audit.view', 'admin.view']])
+      await assert.rejects(read('', userId, permissions), {
+        code: 'FORBIDDEN',
+      });
+    const first = await read('?limit=1');
+    assert.equal(first.items.length, 1);
+    assert.equal(first.items[0].userId, XP_OWNER_ID);
+    assert.equal(first.items[0].amountXp, 0);
+    assert.deepEqual(first.items[0].rewardRoleIds, [roleId]);
+    assert.equal(first.nextCursor, first.items[0].id);
+    const next = await read(`?limit=1&before=${first.nextCursor}`);
+    assert.deepEqual(next.items[0], {
+      id: 1,
+      userId,
+      amountXp: 100,
+      createdAt: now,
+      rewardRoleIds: [roleId],
+    });
+    assert.equal(next.nextCursor, null);
+    assert.equal((await read('', XP_OWNER_ID, [])).items.length, 2);
+    assert.deepEqual((await read('?before=1')).items, []);
+    assert.ok(!JSON.stringify(await read()).includes('답 1'));
+    for (const query of [
+      '?limit=0',
+      '?limit=51',
+      '?before=0',
+      '?before=-1',
+      '?before=9007199254740992',
+      '?before=1&before=2',
+      '?userId=123',
+    ])
+      await assert.rejects(read(query), { code: 'INVALID_REQUEST' });
+    const insert = store.database.prepare(
+      'INSERT INTO xp_quiz_rewards(guild_id,user_id,xp,role_ids_json,awarded_at) VALUES (?,?,?,?,?)',
+    );
+    store.transaction(() => {
+      for (let index = 0; index < 49; index += 1)
+        insert.run(
+          guildId,
+          String(600000000000000000n + BigInt(index)),
+          0,
+          '[]',
+          now,
+        );
+    });
+    const page = await read();
+    assert.equal(page.items.length, 50);
+    assert.equal(page.nextCursor, 2);
+    const last = await read(`?before=${page.nextCursor}`);
+    assert.equal(last.items.length, 1);
+    assert.equal(last.items[0].userId, userId);
+    assert.equal(last.nextCursor, null);
+  });
+
   it('shares three hint uses across five questions, prevents double use, encrypts tokens and deletes at the exact deadline', async () => {
     configure(config());
     const session = economy.quiz.start(userId, 'hints');

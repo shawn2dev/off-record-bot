@@ -396,6 +396,7 @@ export const XP_KO = Object.freeze({
     xp: '🛠️ 관리자 경험치 조정',
     forumReward: '🏆 포럼 반응 보상 지급',
     forumRevoke: '🧹 포럼 반응 보상 회수',
+    quizReward: '퀴즈 전체 정답 보상',
   }),
   logFields: Object.freeze({
     actorId: '실행자',
@@ -420,6 +421,7 @@ export const XP_KO = Object.freeze({
     recoveredXp: '회수한 경험치',
     shortfallXp: '보유량 부족으로 회수하지 못한 경험치',
     roleIds: '회수 검토 역할',
+    rewardRoleIds: '보상 역할',
   }),
   logOperations: Object.freeze({ add: '추가', remove: '제거', set: '설정' }),
   logReasons: Object.freeze({
@@ -431,6 +433,7 @@ export const XP_KO = Object.freeze({
     FORUM_IMAGES_REMOVED: '포스트 원문의 사진이 모두 삭제되었습니다.',
     FORUM_MEDIA_REMOVED: '포스트 원문의 사진과 동영상이 모두 삭제되었습니다.',
     FORUM_POST_DELETED: '포스트가 삭제되었습니다.',
+    QUIZ_ROLE_QUEUED: '역할 보상은 작업 대기열에서 순서대로 적용됩니다.',
   }),
   forumNoticeRewards: (xp, roleIds) =>
     [

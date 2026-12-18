@@ -99,7 +99,7 @@ describe('Durable configured Discord logs', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
-  it('defaults all four log types to off, validates only nullable snowflakes and checks channel access before saving', async () => {
+  it('defaults log types to off, validates only nullable snowflakes and checks channel access before saving', async () => {
     const current = defaultXpSettings('logs');
     expect(current).to.deep.equal({
       purchase: null,
@@ -107,12 +107,14 @@ describe('Durable configured Discord logs', () => {
       gift: null,
       xp: null,
       forum: null,
+      quiz: null,
     });
     for (const patch of [
       { gift: '' },
       { xp: 123 },
       { purchase: false },
       { raffle: 'not-a-channel' },
+      { quiz: false },
       { unknown: null },
     ]) {
       expect(() => validateXpSettings('logs', patch, current)).to.throw(
@@ -130,16 +132,35 @@ describe('Durable configured Discord logs', () => {
       raffle: channelId,
       gift: channelId,
       xp: channelId,
+      quiz: channelId,
     });
     const before = store.settings(guildId, 'logs');
     let error;
     try {
-      await configure({ purchase: roleId });
+      await configure({ quiz: roleId });
     } catch (caught) {
       error = caught;
     }
     expect(error.code).to.equal('LOG_CHANNEL');
     expect(store.settings(guildId, 'logs')).to.deep.equal(before);
+  });
+
+  it('backfills quiz logging without overwriting existing channel selections or versions', async () => {
+    await configure({ gift: channelId });
+    const current = store.settings(guildId, 'logs');
+    const { quiz, ...legacy } = current.value;
+    expect(quiz).to.equal(null);
+    store.database
+      .prepare(
+        'UPDATE xp_settings SET value_json=? WHERE guild_id=? AND section=?',
+      )
+      .run(JSON.stringify(legacy), guildId, 'logs');
+    expect(store.settings(guildId, 'logs')).to.deep.equal(current);
+    await configure({ quiz: channelId });
+    expect(store.settings(guildId, 'logs').value).to.deep.equal({
+      ...current.value,
+      quiz: channelId,
+    });
   });
 
   it('records gifts and adjustments atomically once, includes amounts/fee/reason and emits one summary for role adjustments', async () => {

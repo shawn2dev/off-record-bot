@@ -83,6 +83,7 @@ const apiSegments = new Set([
   'forumrewards',
   'quiz',
   'forums',
+  'rewards',
   'casinobans',
   'games',
   'raffle',

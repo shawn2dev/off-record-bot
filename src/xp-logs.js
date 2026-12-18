@@ -12,6 +12,7 @@ const logColors = Object.freeze({
   gift: 0x3498db,
   xp: 0xf1c40f,
   forum: 0xe67e22,
+  quiz: 0x49dccf,
 });
 export const XP_LOG_KINDS = Object.freeze(Object.keys(logColors));
 const FORUM_NOTICE_KIND = 'forumNotice';
@@ -138,7 +139,8 @@ export function captureXpLogMessage(message) {
 const fieldValue = (key, value) => {
   if (['actorId', 'userId', 'winnerId'].includes(key)) return `<@${value}>`;
   if (key === 'roleId') return `<@&${value}>`;
-  if (key === 'roleIds') return value.map((id) => `<@&${id}>`).join(' ');
+  if (['roleIds', 'rewardRoleIds'].includes(key))
+    return value.map((id) => `<@&${id}>`).join(' ');
   if (key === 'forumId') return `<#${value}>`;
   if (['threshold', 'reactionCount'].includes(key))
     return XP_KO.numberValue(value);
