@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { beforeEach, afterEach, describe, it } from 'mocha';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,6 +22,7 @@ import { handleXpInteraction, xpCommands } from '../src/xp-bot.js';
 import { createXpDiscord } from '../src/xp-discord.js';
 import { enqueueLevelRoles } from '../src/xp-level-roles.js';
 import { XpApi } from '../src/xp-api.js';
+import { migrateXpDatabase } from '../src/xp-migrations.js';
 
 const guildId = '111111111111111111';
 const userId = '222222222222222222';
@@ -28,7 +30,7 @@ const roleId = '333333333333333333';
 const messageId = '444444444444444444';
 const secret = 'private-test-bot-key';
 
-describe('Persistent private quizzes', () => {
+describe('Persistent public quizzes', () => {
   let directory, store, economy, now, memberRoles, hints, commandRequests;
   const roles = [
     {
@@ -60,9 +62,9 @@ describe('Persistent private quizzes', () => {
       { userId: XP_OWNER_ID, roleIds: [], roles },
       now,
     );
-  const createEconomy = () =>
+  const createEconomy = (targetGuildId = guildId) =>
     new XpEconomy(store, {
-      guildId,
+      guildId: targetGuildId,
       clock: () => now,
       discord: {
         syncQuizCommand: async (enabled) => {
@@ -123,6 +125,95 @@ describe('Persistent private quizzes', () => {
       token: 'private-test-interaction-token',
     });
 
+  it('preserves active attempts on rejected starts and expires the three-minute cooldown at the exact boundary across restarts', async () => {
+    configure(config(1));
+    const first = economy.quiz.start(userId, 'cooldown-first');
+    assert.equal(economy.quiz.start(userId, 'cooldown-first').id, first.id);
+    for (const elapsed of [0, 119000, 179999]) {
+      now = first.created_at + elapsed;
+      assert.throws(() => economy.quiz.start(userId, `blocked-${elapsed}`), {
+        code: 'QUIZ_COOLDOWN',
+        retryAfter: 180000 - elapsed,
+      });
+      assert.deepEqual(economy.quiz.get(first.id, userId), first);
+      assert.equal(
+        store.database
+          .prepare('SELECT COUNT(*) AS n FROM xp_quiz_sessions')
+          .get().n,
+        1,
+      );
+    }
+    finish(first);
+    await economy.close();
+    store.close();
+    store = new XpStore(join(directory, 'quiz.sqlite'));
+    economy = createEconomy();
+    assert.throws(() => economy.quiz.start(userId, 'restart-blocked'), {
+      code: 'QUIZ_COOLDOWN',
+      retryAfter: 1,
+    });
+    now += 1;
+    const next = economy.quiz.start(userId, 'cooldown-next');
+    assert.notEqual(next.id, first.id);
+    assert.equal(next.created_at - first.created_at, 180000);
+    assert.equal(finish(next).reward_state, 'already');
+  });
+
+  it('isolates cooldowns by guild/member and does not reset them on settings edits or leave/rejoin', async () => {
+    configure(config(1));
+    economy.quiz.start(userId, 'scoped-first');
+    store.activate(guildId, XP_OWNER_ID, now, 1);
+    assert.ok(economy.quiz.start(XP_OWNER_ID, 'other-member'));
+    const otherGuild = '999999999999999999';
+    store.activate(otherGuild, userId, now, 1);
+    store.updateSettings(
+      otherGuild,
+      'quiz',
+      config(1),
+      0,
+      { userId: XP_OWNER_ID, roleIds: [], roles },
+      now,
+    );
+    const other = createEconomy(otherGuild);
+    try {
+      assert.ok(other.quiz.start(userId, 'other-guild'));
+    } finally {
+      await other.close();
+    }
+    configure({ hintLimit: 2 });
+    store.leave(guildId, userId, now);
+    store.activate(guildId, userId, now, 2);
+    assert.throws(() => economy.quiz.start(userId, 'rejoined-too-soon'), {
+      code: 'QUIZ_COOLDOWN',
+      retryAfter: 180000,
+    });
+  });
+
+  it('migrates schema 20 with an indexed start lookup without changing quiz records, settings or balances', () => {
+    configure(config(1));
+    economy.quiz.start(userId, 'before-index-upgrade');
+    const snapshot = () =>
+      ['xp_quiz_sessions', 'xp_members', 'xp_settings'].map((table) =>
+        store.database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(),
+      );
+    const before = snapshot();
+    store.database.exec('DROP INDEX xp_quiz_started; PRAGMA user_version=20;');
+    migrateXpDatabase(store.database);
+    assert.deepEqual(snapshot(), before);
+    const plan = store.database
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT created_at,request_id FROM xp_quiz_sessions WHERE guild_id=? AND user_id=? ORDER BY created_at DESC LIMIT 1',
+      )
+      .all(guildId, userId);
+    assert.ok(
+      plan.some((row) => row.detail.includes('USING INDEX xp_quiz_started')),
+    );
+    assert.ok(!plan.some((row) => row.detail.includes('TEMP B-TREE')));
+    assert.throws(() => economy.quiz.start(userId, 'after-index-upgrade'), {
+      code: 'QUIZ_COOLDOWN',
+    });
+  });
+
   it('validates controls and hides correct answers from quiz messages and configuration audit records', () => {
     const value = config();
     configure(value);
@@ -160,6 +251,120 @@ describe('Persistent private quizzes', () => {
         (command) => command.name !== '퀴즈',
       ),
       xpCommands(),
+    );
+  });
+
+  it('accepts optional HTTP(S) question images and rejects unsafe URLs or an oversized combined configuration', () => {
+    const value = config(1);
+    const prefix = 'https://images.example.test/question.png?padding=';
+    const boundary = prefix + 'a'.repeat(2048 - prefix.length);
+    const withImage = (imageUrl) => ({
+      questions: [{ ...value.questions[0], imageUrl }],
+    });
+    for (const imageUrl of [
+      'http://images.example.test/question.png',
+      'https://images.example.test/question.gif?width=800&format=webp',
+      boundary,
+    ]) {
+      const saved = validateXpSettings('quiz', withImage(imageUrl), value);
+      assert.equal(saved.questions[0].imageUrl, imageUrl);
+    }
+    for (const imageUrl of [
+      '',
+      ' ',
+      null,
+      123,
+      {},
+      'not an image URL',
+      '//images.example.test/question.png',
+      'javascript:alert(1)',
+      'data:image/png;base64,aGVsbG8=',
+      'file:///tmp/question.png',
+      'attachment://question.png',
+      'ftp://images.example.test/question.png',
+      'https://user:password@images.example.test/question.png',
+      'https://user@images.example.test/question.png',
+      ' https://images.example.test/question.png',
+      `${boundary}a`,
+    ]) {
+      assert.throws(
+        () => validateXpSettings('quiz', withImage(imageUrl), value),
+        {
+          code: 'INVALID_SETTINGS',
+        },
+      );
+    }
+    assert.throws(
+      () =>
+        validateXpSettings(
+          'quiz',
+          {
+            questions: [{ ...withImage(prefix).questions[0], unknown: true }],
+          },
+          value,
+        ),
+      { code: 'INVALID_SETTINGS' },
+    );
+    const oversized = {
+      ...value,
+      questions: Array.from({ length: 20 }, () => ({
+        ...value.questions[0],
+        imageUrl: prefix + 'a'.repeat(1200),
+      })),
+    };
+    assert.ok(Buffer.byteLength(JSON.stringify(oversized)) > 24000);
+    assert.throws(() => validateXpSettings('quiz', oversized, value), {
+      code: 'INVALID_SETTINGS',
+    });
+  });
+
+  it('persists question images across restarts and replaces or clears them on each question and the result', async () => {
+    const value = config(4);
+    const first = 'https://images.example.test/first.png';
+    const second = 'https://images.example.test/second.gif';
+    value.questions[0].imageUrl = first;
+    value.questions[1].imageUrl = second;
+    value.questions[3].imageUrl = first;
+    configure(value);
+    let session = economy.quiz.start(userId, 'question-images');
+    await economy.close();
+    store.close();
+    store = new XpStore(join(directory, 'quiz.sqlite'));
+    economy = createEconomy();
+    assert.deepEqual(
+      store.settings(guildId, 'quiz').value.questions,
+      value.questions,
+    );
+    session = economy.quiz.get(session.id, userId);
+    for (let position = 0; position < value.questions.length; position += 1) {
+      const reply = quizReply(session);
+      assert.equal(
+        reply.embeds[0].image?.url,
+        value.questions[position].imageUrl,
+      );
+      assert.equal(
+        reply.embeds[0].description,
+        value.questions[position].prompt,
+      );
+      assert.equal(reply.embeds[0].title, undefined);
+      session = economy.quiz.submit(
+        session.id,
+        userId,
+        position,
+        value.questions[position].answer,
+      );
+    }
+    const result = quizReply(session);
+    assert.equal(result.embeds[0].title, '퀴즈 결과');
+    assert.equal(result.embeds[0].image, undefined);
+    assert.equal(session.reward_state, 'awarded');
+    assert.ok(
+      !store.database
+        .prepare(
+          "SELECT details_json FROM xp_audit WHERE action='settings' ORDER BY id DESC LIMIT 1",
+        )
+        .get()
+        .details_json.includes(first),
     );
   });
 
@@ -320,6 +525,7 @@ describe('Persistent private quizzes', () => {
     store.close();
     store = new XpStore(join(directory, 'quiz.sqlite'));
     economy = createEconomy();
+    now += 180000;
     session = economy.quiz.start(userId, 'second');
     assert.equal(finish(session).reward_state, 'already');
     assert.equal(store.member(guildId, userId).xp_milli, 100000);
@@ -336,6 +542,7 @@ describe('Persistent private quizzes', () => {
     let session = economy.quiz.start(userId, 'first');
     assert.equal(finish(session, true).reward_state, 'not-earned');
     assert.equal(store.member(guildId, userId).xp_milli, 0);
+    now += 180000;
     session = economy.quiz.start(userId, 'next');
     assert.throws(() => economy.quiz.get(session.id, XP_OWNER_ID, 0), {
       code: 'QUIZ_STALE',
@@ -374,6 +581,7 @@ describe('Persistent private quizzes', () => {
       'not-earned',
     );
     assert.equal(records().length, 0);
+    now += 180000;
     store.database.exec(
       "CREATE TRIGGER reject_quiz_log BEFORE INSERT ON xp_log_deliveries WHEN NEW.kind='quiz' BEGIN SELECT RAISE(ABORT,'no log'); END;",
     );
@@ -392,6 +600,7 @@ describe('Persistent private quizzes', () => {
     assert.equal(finish(session).reward_state, 'awarded');
     assert.equal(records().length, 1);
     assert.equal(records()[0].channel_id, channelId);
+    now += 180000;
     assert.equal(
       finish(economy.quiz.start(userId, 'repeated-log')).reward_state,
       'already',
@@ -626,6 +835,7 @@ describe('Persistent private quizzes', () => {
     assert.deepEqual(memberRoles, [roleId]);
     store.leave(guildId, userId, ++now);
     store.activate(guildId, userId, ++now, 2);
+    now += 180000;
     assert.equal(
       finish(economy.quiz.start(userId, 'rejoined')).reward_state,
       'already',
@@ -645,6 +855,7 @@ describe('Persistent private quizzes', () => {
       'none',
     );
     configure({ rewardXp: 50 });
+    now += 180000;
     assert.equal(
       finish(economy.quiz.start(userId, 'rewarded')).reward_state,
       'awarded',
@@ -711,7 +922,7 @@ describe('Persistent private quizzes', () => {
     );
   });
 
-  it('sends a private follow-up hint while updating its source through the component interaction webhook', async () => {
+  it('sends a public follow-up hint while updating its source through the component interaction webhook', async () => {
     configure(config(1));
     const session = economy.quiz.start(userId, 'hint-command');
     let update, delivery;
@@ -724,7 +935,8 @@ describe('Persistent private quizzes', () => {
       customId: `xq:hint:${session.id}:0`,
       message: {
         id: messageId,
-        edit: () => assert.fail('Ephemeral messages cannot use channel edits.'),
+        edit: () =>
+          assert.fail('Quiz updates must use the interaction webhook.'),
       },
       isButton: () => true,
       isChatInputCommand: () => false,
@@ -741,7 +953,7 @@ describe('Persistent private quizzes', () => {
       },
     };
     await economy.quiz.handle(interaction, { active: true }, () => false);
-    assert.equal(delivery.flags, MessageFlags.Ephemeral);
+    assert.equal(delivery.flags, undefined);
     assert.equal(delivery.embeds[0].description, '힌트 1');
     assert.equal(update.components[0].components[0].disabled, true);
     const row = store.database.prepare('SELECT * FROM xp_quiz_hints').get();
@@ -786,7 +998,95 @@ describe('Persistent private quizzes', () => {
     assert.ok(!JSON.stringify(row).includes('private-test-interaction-token'));
   });
 
-  it('opens a modal without deferring it and advances the same private quiz message after submission', async () => {
+  it('privately reports the rounded remaining cooldown before deferring a public message or refreshing the member', async () => {
+    configure(config(1));
+    const first = economy.quiz.start(userId, 'private-limit-first');
+    now += 1001;
+    let response;
+    economy.trusted = async () =>
+      assert.fail('A blocked start must not refresh the member.');
+    const interaction = {
+      id: 'private-limit-retry',
+      guildId,
+      user: { id: userId },
+      commandName: '퀴즈',
+      isChatInputCommand: () => true,
+      isButton: () => false,
+      isModalSubmit: () => false,
+      deferReply: async () =>
+        assert.fail('A cooldown rejection must not create a public response.'),
+      editReply: async () =>
+        assert.fail('A cooldown rejection must not edit the existing quiz.'),
+      reply: async (body) => {
+        response = body;
+      },
+    };
+    await handleXpInteraction(
+      interaction,
+      store,
+      { active: true },
+      () => false,
+      economy,
+    );
+    assert.equal(response.flags, MessageFlags.Ephemeral);
+    assert.match(response.content, /3분에 한 번/);
+    assert.match(response.content, /남은 시간: 2분 59초/);
+    assert.deepEqual(economy.quiz.get(first.id, userId), first);
+    assert.equal(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_quiz_sessions').get()
+        .n,
+      1,
+    );
+  });
+
+  it('rejects other members from public answer, hint and submission controls without changing the owner quiz', async () => {
+    configure(config(1));
+    const first = economy.quiz.start(userId, 'owner-public-quiz');
+    economy.trusted = async () =>
+      assert.fail('Foreign quiz controls must not reach member refresh.');
+    for (const action of ['answer', 'hint', 'submit']) {
+      let response;
+      const interaction = {
+        id: `foreign-${action}`,
+        guildId,
+        user: { id: XP_OWNER_ID },
+        message: { id: messageId },
+        customId: `xq:${action}:${first.id}:0`,
+        isChatInputCommand: () => false,
+        isButton: () => action !== 'submit',
+        isModalSubmit: () => action === 'submit',
+        deferUpdate: async () => {
+          interaction.deferred = true;
+        },
+        showModal: async () =>
+          assert.fail('Other members must not open the owner modal.'),
+        editReply: async () =>
+          assert.fail('Other members must not edit the owner message.'),
+        followUp: async (body) => {
+          response = body;
+        },
+        reply: async (body) => {
+          response = body;
+        },
+      };
+      await handleXpInteraction(
+        interaction,
+        store,
+        { active: true },
+        () => false,
+        economy,
+      );
+      assert.equal(response.flags, MessageFlags.Ephemeral);
+      assert.deepEqual(economy.quiz.get(first.id, userId), first);
+    }
+    assert.equal(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_quiz_hints').get().n,
+      0,
+    );
+    assert.equal(store.member(guildId, userId).xp_milli, 0);
+  });
+
+  it('opens owner-bound modals and advances the same public quiz through untitled questions to a public result', async () => {
     configure(config(2));
     const tracker = { guildId, active: true };
     let response, modal;
@@ -810,11 +1110,12 @@ describe('Persistent private quizzes', () => {
       commandName: '퀴즈',
       isChatInputCommand: () => true,
       deferReply: async (value) => {
-        assert.equal(value.flags, MessageFlags.Ephemeral);
+        assert.equal(value?.flags, undefined);
         start.deferred = true;
       },
     };
     await handleXpInteraction(start, store, tracker, () => false, economy);
+    assert.equal(response.embeds[0].title, undefined);
     const customId = response.components[0].components[1].custom_id;
     const button = {
       ...base,
@@ -842,11 +1143,20 @@ describe('Persistent private quizzes', () => {
       },
     };
     await handleXpInteraction(submit, store, tracker, () => false, economy);
-    assert.equal(response.embeds[0].title, '퀴즈 2 / 2');
+    assert.equal(response.embeds[0].title, undefined);
     assert.equal(
       response.components[0].components[1].custom_id.split(':').at(-1),
       '1',
     );
+    submit.customId = response.components[0].components[1].custom_id.replace(
+      ':answer:',
+      ':submit:',
+    );
+    submit.fields.getTextInputValue = () => '답 2';
+    await handleXpInteraction(submit, store, tracker, () => false, economy);
+    assert.equal(response.embeds[0].title, '퀴즈 결과');
+    assert.equal(response.flags, undefined);
+    assert.deepEqual(response.components, []);
     assert.equal(defaultXpSettings('quiz').enabled, false);
   });
 
@@ -879,6 +1189,10 @@ describe('Persistent private quizzes', () => {
         editReply: async (body) => {
           responses.set(id, body);
           return { id: messageId };
+        },
+        reply: async (body) => {
+          assert.equal(body.flags, MessageFlags.Ephemeral);
+          responses.set(id, body);
         },
       };
       return interaction;

@@ -11,11 +11,21 @@ user-approval commands have been removed from this repository. Local source
 removal does not delete independently deployed applications, remote secrets/KV
 data, historic Discord attachments or existing private local credential files.
 
-## Private quizzes
+## Quizzes
 
-`/퀴즈` creates a private, ordered quiz with answer modals. Configure its enable
+`/퀴즈` creates a public, ordered quiz with owner-bound answer modals. Question
+embeds omit progress titles; questions, hints and results are visible to the
+channel, but only the initiating member can advance the attempt or request hints.
+Answer entry remains a modal visible only to that member. Configure its enable
 switch, up to 20 question/answer/optional-hint entries, shared hint allowance,
 hint lifetime, XP and up to five reward roles under dashboard command settings.
+Each question may include one optional HTTP(S) image URL of up to 2,048 characters.
+It appears as the question embed's main image and is replaced or cleared on the
+next question; results do not retain question images. Existing image-free
+settings and sessions remain compatible. Use publicly accessible direct image
+links; expiring links may stop displaying. URLs count toward the existing
+24,000-byte settings limit. The bot stores only the URL, without fetching or
+uploading image files or adding Discord API calls.
 Delegate `quiz.manage` to allow configuration. Quizzes are disabled by default.
 Disabled quizzes are absent from the guild slash-command list; enabling restores
 only `/퀴즈`, without bulk-replacing other commands. Configuration saves and
@@ -28,9 +38,13 @@ list, so the disabled-command execution guard remains in place.
 Submissions advance the same message; Discord does not support automatically
 opening the next modal from a modal submission. Attempts expire after 30 minutes.
 Starting again or changing settings invalidates the previous attempt.
+Starts are limited to once every three minutes per guild/member, including after
+completion, settings changes, member leave/rejoin or process restarts. Rejected
+starts privately report the remaining time without changing or cancelling the
+current attempt or extending the cooldown. Duplicate request IDs remain idempotent.
 
 Answers use Unicode NFKC, case-insensitive comparison and collapsed whitespace.
-Hints are private, available once per question, and consume the attempt-wide
+Hints are public, available once per question, and consume the attempt-wide
 allowance permanently. Their numeric countdown updates at most once per second
 and deletion is retried after Discord failures. Interaction tokens are encrypted
 with a key derived from the bot token; pending cleanup survives normal restarts.
@@ -57,6 +71,8 @@ claims remain readable while the command or its log channel is disabled.
 Schema 20 adds quiz sessions, one-time reward claims and hint-cleanup records
 without changing existing balances. A deliberate full experience reset clears
 these personal records; ordinary member lifecycle events do not clear claims.
+Schema 21 adds an index over existing per-member quiz start timestamps for the
+restart-safe cooldown, without changing quiz records, settings or balances.
 Deploy the backend and dashboard and re-register guild slash commands before use.
 
 ## Managed embeds

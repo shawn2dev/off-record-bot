@@ -27,20 +27,23 @@ function string(value, max, required = false) {
     throw new XpError('INVALID_EMBED');
   return value;
 }
-function url(value) {
-  string(value, 2048, true);
+export function validEmbedUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048 || !value.trim())
+    return false;
   let parsed;
   try {
     parsed = new URL(value);
   } catch {
-    throw new XpError('INVALID_EMBED');
+    return false;
   }
-  if (
-    !['https:', 'http:'].includes(parsed.protocol) ||
-    parsed.username ||
-    parsed.password
-  )
-    throw new XpError('INVALID_EMBED');
+  return (
+    ['https:', 'http:'].includes(parsed.protocol) &&
+    !parsed.username &&
+    !parsed.password
+  );
+}
+function url(value) {
+  if (!validEmbedUrl(value)) throw new XpError('INVALID_EMBED');
   return value;
 }
 export function validateManagedEmbed(document) {

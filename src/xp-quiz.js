@@ -19,12 +19,15 @@ import { XP_KO } from './xp-locale-ko.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { assertXpDiscordEpoch } from './xp-data-epoch.js';
 import { enqueueLevelRoles } from './xp-level-roles.js';
+import { captureXpLogMessage } from './xp-logs.js';
+import { validEmbedUrl } from './xp-managed-embeds.js';
 
 export const QUIZ_LIMITS = Object.freeze({
   questions: 20,
   prompt: 500,
   answer: 100,
   hint: 300,
+  imageUrl: 2048,
   hintSeconds: 120,
   rewardXp: 1000000,
   roles: 5,
@@ -37,6 +40,7 @@ export function quizCommand() {
     .toJSON();
 }
 const sessionMs = 30 * 60000;
+const cooldownMs = 3 * 60000;
 const normalize = (value) =>
   value
     .normalize('NFKC')
@@ -73,10 +77,16 @@ export function validQuizSettings(value) {
     value.questions.every(
       (question) =>
         question &&
-        Object.keys(question).sort().join(',') === 'answer,hint,prompt' &&
+        Object.keys(question)
+          .filter((key) => key !== 'imageUrl')
+          .sort()
+          .join(',') === 'answer,hint,prompt' &&
         text(question.prompt, QUIZ_LIMITS.prompt) &&
         text(question.answer, QUIZ_LIMITS.answer) &&
-        text(question.hint, QUIZ_LIMITS.hint, true),
+        text(question.hint, QUIZ_LIMITS.hint, true) &&
+        (!Object.hasOwn(question, 'imageUrl') ||
+          (text(question.imageUrl, QUIZ_LIMITS.imageUrl) &&
+            validEmbedUrl(question.imageUrl))),
     ) &&
     Buffer.byteLength(JSON.stringify(value)) <= QUIZ_LIMITS.bytes
   );
@@ -162,17 +172,9 @@ export function quizReply(session) {
   const snapshot = JSON.parse(session.snapshot_json);
   const hints = JSON.parse(session.hinted_json);
   const completed = session.state === 'completed';
-  const embed = new EmbedBuilder()
-    .setColor(0x49dccf)
-    .setTitle(
-      completed
-        ? XP_KO.quiz.resultTitle
-        : XP_KO.quiz.questionTitle(
-            session.position + 1,
-            snapshot.questions.length,
-          ),
-    );
+  const embed = new EmbedBuilder().setColor(0x49dccf);
   if (completed) {
+    embed.setTitle(XP_KO.quiz.resultTitle);
     embed.setDescription(
       XP_KO.quiz.result(
         session.correct,
@@ -183,13 +185,13 @@ export function quizReply(session) {
       ),
     );
   } else {
-    embed
-      .setDescription(snapshot.questions[session.position].prompt)
-      .setFooter({
-        text: XP_KO.quiz.remainingHints(
-          Math.max(0, snapshot.hintLimit - hints.length),
-        ),
-      });
+    const question = snapshot.questions[session.position];
+    embed.setDescription(question.prompt).setFooter({
+      text: XP_KO.quiz.remainingHints(
+        Math.max(0, snapshot.hintLimit - hints.length),
+      ),
+    });
+    if (question.imageUrl) embed.setImage(question.imageUrl);
   }
   const components = completed
     ? []
@@ -325,6 +327,19 @@ export class XpQuiz {
     return row;
   }
 
+  assertCooldown(userId, requestId) {
+    const last = this.db
+      .prepare(
+        `SELECT created_at,request_id FROM xp_quiz_sessions
+         WHERE guild_id=? AND user_id=? ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(this.guildId, userId);
+    if (!last || last.request_id === requestId) return;
+    const retryAfter = last.created_at + cooldownMs - this.economy.clock();
+    if (retryAfter > 0)
+      throw Object.assign(new XpError('QUIZ_COOLDOWN'), { retryAfter });
+  }
+
   start(userId, requestId) {
     const config = this.settings();
     return this.store.transaction(() => {
@@ -336,6 +351,7 @@ export class XpQuiz {
       if (replay) return replay;
       const member = this.store.member(this.guildId, userId);
       if (!member?.active) throw new XpError('INVALID_MEMBER');
+      this.assertCooldown(userId, requestId);
       const now = this.economy.clock();
       this.db
         .prepare(
@@ -553,17 +569,12 @@ export class XpQuiz {
   }
 
   async handle(interaction, tracker, isStopping) {
-    const answerButton =
-      interaction.isButton?.() && interaction.customId.startsWith('xq:answer:');
     const submit = interaction.isModalSubmit?.();
     const hintButton =
       interaction.isButton?.() && interaction.customId.startsWith('xq:hint:');
     let locked = false;
     try {
-      if (!answerButton) {
-        if (submit || hintButton) await interaction.deferUpdate();
-        else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-      }
+      if (submit || hintButton) await interaction.deferUpdate();
       if (
         isStopping() ||
         !tracker.active ||
@@ -576,9 +587,12 @@ export class XpQuiz {
       assertXpDiscordEpoch(this.db, this.guildId, interaction);
       this.settings();
       if (interaction.isChatInputCommand()) {
+        this.assertCooldown(interaction.user.id, interaction.id);
+        await interaction.deferReply();
         await this.economy.trusted(interaction.user.id);
         const session = this.start(interaction.user.id, interaction.id);
         const message = await interaction.editReply(quizReply(session));
+        captureXpLogMessage(message);
         this.db
           .prepare('UPDATE xp_quiz_sessions SET message_id=? WHERE id=?')
           .run(message.id, session.id);
@@ -635,7 +649,7 @@ export class XpQuiz {
           interaction.fields.getTextInputValue('answer'),
           interaction.message?.id,
         );
-        await interaction.editReply(quizReply(next));
+        captureXpLogMessage(await interaction.editReply(quizReply(next)));
       } else {
         const hint = this.useHint(
           id,
@@ -643,10 +657,9 @@ export class XpQuiz {
           position,
           interaction,
         );
-        const message = await interaction.followUp({
-          ...quizHintReply(hint, this.economy.clock()),
-          flags: MessageFlags.Ephemeral,
-        });
+        const message = await interaction.followUp(
+          quizHintReply(hint, this.economy.clock()),
+        );
         this.db
           .prepare(
             'UPDATE xp_quiz_hints SET message_id=?,next_attempt_at=?,expires_at=? WHERE id=?',
@@ -682,7 +695,9 @@ export class XpQuiz {
       const response = {
         content:
           error instanceof XpError
-            ? (XP_KO.errors[error.code] ?? XP_KO.commandFailure)
+            ? error.code === 'QUIZ_COOLDOWN'
+              ? XP_KO.quiz.cooldown(Math.ceil(error.retryAfter / 1000))
+              : (XP_KO.errors[error.code] ?? XP_KO.commandFailure)
             : XP_KO.commandFailure,
         allowedMentions: { parse: [] },
       };

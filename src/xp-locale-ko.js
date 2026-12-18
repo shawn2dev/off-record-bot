@@ -35,7 +35,8 @@ export const XP_KO = Object.freeze({
   quiz: Object.freeze({
     command: '퀴즈',
     description: '퀴즈에 도전하고 전부 정답이면 한 번만 보상을 받습니다.',
-    questionTitle: (position, total) => `퀴즈 ${position} / ${total}`,
+    cooldown: (seconds) =>
+      `${XP_ERRORS_KO.QUIZ_COOLDOWN}\n남은 시간: ${Math.floor(seconds / 60)}분 ${seconds % 60}초`,
     remainingHints: (count) =>
       `남은 힌트 ${count}회 · 제출하면 다음 문제로 넘어가요.`,
     hintButton: (count) => `힌트 보기 · ${count}회 남음`,

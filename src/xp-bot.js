@@ -453,7 +453,7 @@ async function executeXpInteraction(
 ) {
   const startedAt = Date.now();
   if (isQuizInteraction(interaction)) {
-    setXpLogSourceVisibility(true);
+    setXpLogSourceVisibility(false);
     if (!economy) {
       await interaction.reply({
         content: XP_KO.errors.QUIZ_UNAVAILABLE,
