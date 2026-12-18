@@ -28,6 +28,7 @@ export const QUIZ_LIMITS = Object.freeze({
   answer: 100,
   hint: 300,
   imageUrl: 2048,
+  ending: 4096,
   hintSeconds: 120,
   rewardXp: 1000000,
   roles: 5,
@@ -41,6 +42,7 @@ export function quizCommand() {
 }
 const sessionMs = 30 * 60000;
 const cooldownMs = 3 * 60000;
+const questionAttempts = 3;
 const normalize = (value) =>
   value
     .normalize('NFKC')
@@ -52,6 +54,9 @@ const text = (value, max, empty = false) =>
   value === value.trim() &&
   (empty || value.length > 0) &&
   value.length <= max;
+const validImage = (value) =>
+  !Object.hasOwn(value, 'imageUrl') ||
+  (text(value.imageUrl, QUIZ_LIMITS.imageUrl) && validEmbedUrl(value.imageUrl));
 
 export function validQuizSettings(value) {
   return (
@@ -71,6 +76,14 @@ export function validQuizSettings(value) {
     value.rewardRoleIds.every(
       (id) => typeof id === 'string' && /^\d{17,20}$/.test(id),
     ) &&
+    (!Object.hasOwn(value, 'ending') ||
+      (value.ending &&
+        Object.keys(value.ending)
+          .filter((key) => key !== 'imageUrl')
+          .join(',') === 'content' &&
+        text(value.ending.content, QUIZ_LIMITS.ending, true) &&
+        validImage(value.ending) &&
+        Boolean(value.ending.content || value.ending.imageUrl))) &&
     Array.isArray(value.questions) &&
     value.questions.length <= QUIZ_LIMITS.questions &&
     (!value.enabled || value.questions.length > 0) &&
@@ -84,9 +97,7 @@ export function validQuizSettings(value) {
         text(question.prompt, QUIZ_LIMITS.prompt) &&
         text(question.answer, QUIZ_LIMITS.answer) &&
         text(question.hint, QUIZ_LIMITS.hint, true) &&
-        (!Object.hasOwn(question, 'imageUrl') ||
-          (text(question.imageUrl, QUIZ_LIMITS.imageUrl) &&
-            validEmbedUrl(question.imageUrl))),
+        validImage(question),
     ) &&
     Buffer.byteLength(JSON.stringify(value)) <= QUIZ_LIMITS.bytes
   );
@@ -172,25 +183,30 @@ export function quizReply(session) {
   const snapshot = JSON.parse(session.snapshot_json);
   const hints = JSON.parse(session.hinted_json);
   const completed = session.state === 'completed';
+  const wrongAttempts = session.wrong_attempts ?? 0;
   const embed = new EmbedBuilder().setColor(0x49dccf);
-  if (completed) {
-    embed.setTitle(XP_KO.quiz.resultTitle);
-    embed.setDescription(
-      XP_KO.quiz.result(
-        session.correct,
-        snapshot.questions.length,
-        session.reward_state,
-        snapshot.rewardXp,
-        snapshot.rewardRoleIds,
-      ),
-    );
+  if (session.reward_state === 'failed') {
+    embed.setDescription(XP_KO.quiz.failed);
+  } else if (completed) {
+    const ending = snapshot.ending ?? { content: XP_KO.quiz.endingDefault };
+    if (ending.content) embed.setDescription(ending.content);
+    if (ending.imageUrl) embed.setImage(ending.imageUrl);
   } else {
     const question = snapshot.questions[session.position];
-    embed.setDescription(question.prompt).setFooter({
-      text: XP_KO.quiz.remainingHints(
-        Math.max(0, snapshot.hintLimit - hints.length),
-      ),
-    });
+    embed
+      .setDescription(
+        [
+          question.prompt,
+          ...(wrongAttempts
+            ? [`> ${XP_KO.quiz.retry(questionAttempts - wrongAttempts)}`]
+            : []),
+        ].join('\n\n'),
+      )
+      .setFooter({
+        text: XP_KO.quiz.remainingHints(
+          Math.max(0, snapshot.hintLimit - hints.length),
+        ),
+      });
     if (question.imageUrl) embed.setImage(question.imageUrl);
   }
   const components = completed
@@ -199,7 +215,9 @@ export function quizReply(session) {
         new ActionRowBuilder()
           .addComponents(
             new ButtonBuilder()
-              .setCustomId(`xq:hint:${session.id}:${session.position}`)
+              .setCustomId(
+                `xq:hint:${session.id}:${session.position}:${wrongAttempts}`,
+              )
               .setLabel(
                 XP_KO.quiz.hintButton(
                   Math.max(0, snapshot.hintLimit - hints.length),
@@ -212,7 +230,9 @@ export function quizReply(session) {
                   !snapshot.questions[session.position].hint,
               ),
             new ButtonBuilder()
-              .setCustomId(`xq:answer:${session.id}:${session.position}`)
+              .setCustomId(
+                `xq:answer:${session.id}:${session.position}:${wrongAttempts}`,
+              )
               .setLabel(XP_KO.quiz.answerButton)
               .setStyle(ButtonStyle.Primary),
           )
@@ -307,7 +327,7 @@ export class XpQuiz {
     return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
   }
 
-  get(id, userId, position = null, messageId = null) {
+  get(id, userId, position = null, messageId = null, attempt = null) {
     const row = this.db
       .prepare(
         'SELECT * FROM xp_quiz_sessions WHERE guild_id=? AND id=? AND user_id=?',
@@ -319,6 +339,7 @@ export class XpQuiz {
       row.expires_at <= this.economy.clock() ||
       row.generation !== this.store.member(this.guildId, userId)?.generation ||
       (position !== null && row.position !== position) ||
+      (attempt !== null && row.wrong_attempts !== attempt) ||
       (messageId && row.message_id && row.message_id !== messageId)
     )
       throw new XpError('QUIZ_STALE');
@@ -385,7 +406,7 @@ export class XpQuiz {
     });
   }
 
-  submit(id, userId, position, answer, messageId = null) {
+  submit(id, userId, position, answer, messageId = null, attempt = null) {
     if (
       typeof answer !== 'string' ||
       answer.length > QUIZ_LIMITS.answer ||
@@ -393,13 +414,26 @@ export class XpQuiz {
     )
       throw new XpError('QUIZ_ANSWER');
     return this.store.transaction(() => {
-      const session = this.get(id, userId, position, messageId);
+      const session = this.get(id, userId, position, messageId, attempt);
       const config = JSON.parse(session.snapshot_json);
-      const correct =
-        session.correct +
-        Number(
-          normalize(answer) === normalize(config.questions[position].answer),
-        );
+      if (normalize(answer) !== normalize(config.questions[position].answer)) {
+        const wrongAttempts = session.wrong_attempts + 1;
+        const failed = wrongAttempts >= questionAttempts;
+        this.db
+          .prepare(
+            'UPDATE xp_quiz_sessions SET wrong_attempts=?,state=?,reward_state=? WHERE id=?',
+          )
+          .run(
+            wrongAttempts,
+            failed ? 'completed' : 'active',
+            failed ? 'failed' : null,
+            id,
+          );
+        return this.db
+          .prepare('SELECT * FROM xp_quiz_sessions WHERE id=?')
+          .get(id);
+      }
+      const correct = session.correct + 1;
       const done = position + 1 === config.questions.length;
       let rewardState = done ? 'not-earned' : null;
       if (done && correct === config.questions.length) {
@@ -460,7 +494,7 @@ export class XpQuiz {
       }
       this.db
         .prepare(
-          'UPDATE xp_quiz_sessions SET position=?,correct=?,state=?,reward_state=? WHERE id=?',
+          'UPDATE xp_quiz_sessions SET position=?,correct=?,state=?,reward_state=?,wrong_attempts=0 WHERE id=?',
         )
         .run(
           position + 1,
@@ -475,10 +509,16 @@ export class XpQuiz {
     });
   }
 
-  useHint(id, userId, position, interaction) {
+  useHint(id, userId, position, interaction, attempt = null) {
     const token = this.economy.discord.sealQuizToken(interaction.token);
     return this.store.transaction(() => {
-      const session = this.get(id, userId, position, interaction.message?.id);
+      const session = this.get(
+        id,
+        userId,
+        position,
+        interaction.message?.id,
+        attempt,
+      );
       const config = JSON.parse(session.snapshot_json);
       const used = JSON.parse(session.hinted_json);
       if (used.includes(position)) throw new XpError('QUIZ_HINT_USED');
@@ -599,7 +639,7 @@ export class XpQuiz {
         return;
       }
       const match =
-        /^xq:(answer|submit|hint):([a-f0-9]{32}):(0|[1-9]\d?)$/.exec(
+        /^xq:(answer|submit|hint):([a-f0-9]{32}):(0|[1-9]\d?)(?::([0-2]))?$/.exec(
           interaction.customId,
         );
       if (
@@ -611,16 +651,18 @@ export class XpQuiz {
         throw new XpError('QUIZ_STALE');
       const [, action, id, index] = match;
       const position = Number(index);
+      const attempt = Number(match[4] ?? 0);
       const session = this.get(
         id,
         interaction.user.id,
         position,
         interaction.message?.id,
+        attempt,
       );
       if (action === 'answer') {
         const question = JSON.parse(session.snapshot_json).questions[position];
         await interaction.showModal({
-          custom_id: `xq:submit:${id}:${position}`,
+          custom_id: `xq:submit:${id}:${position}:${attempt}`,
           title: XP_KO.quiz.modalTitle,
           components: [
             { type: 10, content: escapeMarkdown(question.prompt) },
@@ -648,6 +690,7 @@ export class XpQuiz {
           position,
           interaction.fields.getTextInputValue('answer'),
           interaction.message?.id,
+          attempt,
         );
         captureXpLogMessage(await interaction.editReply(quizReply(next)));
       } else {
@@ -656,6 +699,7 @@ export class XpQuiz {
           interaction.user.id,
           position,
           interaction,
+          attempt,
         );
         const message = await interaction.followUp(
           quizHintReply(hint, this.economy.clock()),

@@ -38,25 +38,17 @@ export const XP_KO = Object.freeze({
     cooldown: (seconds) =>
       `${XP_ERRORS_KO.QUIZ_COOLDOWN}\n남은 시간: ${Math.floor(seconds / 60)}분 ${seconds % 60}초`,
     remainingHints: (count) =>
-      `남은 힌트 ${count}회 · 제출하면 다음 문제로 넘어가요.`,
+      `남은 힌트 ${count}회 · 정답을 맞히면 다음 문제로 넘어가요.`,
     hintButton: (count) => `힌트 보기 · ${count}회 남음`,
     answerButton: '정답 입력',
     answerLabel: '정답',
     modalTitle: '퀴즈 정답 입력',
     hintTitle: '퀴즈 힌트',
     hintCountdown: (seconds) => `${seconds}초 뒤 자동으로 삭제됩니다.`,
-    resultTitle: '퀴즈 결과',
-    result: (correct, total, state, xp, roles) =>
-      [
-        `${total}문제 중 ${correct}문제 정답`,
-        state === 'awarded'
-          ? `전부 정답이에요! ${[...(xp ? [`${wholeXpNumber(xp)}xp`] : []), ...roles.map(roleMention)].join(' · ')} 보상 지급을 처리했습니다.`
-          : state === 'already'
-            ? '전부 정답이에요! 이미 보상을 받아 중복 지급하지 않았습니다.'
-            : state === 'none'
-              ? '전부 정답이에요!'
-              : '아쉬워요! /퀴즈로 다시 도전할 수 있어요.',
-      ].join('\n\n'),
+    endingDefault: '퀴즈를 모두 완료했습니다!',
+    retry: (count) =>
+      `틀렸습니다 다시 시도해보세요 (남은 재도전 횟수 ${count})`,
+    failed: '저런, 실패했습니다. 다시 시도해보세요! ㅠㅠ',
   }),
   numberValue,
   profileCommand: '프로필',

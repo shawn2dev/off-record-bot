@@ -86,6 +86,7 @@ const defaults = {
   quiz: {
     enabled: false,
     questions: [],
+    ending: { content: XP_KO.quiz.endingDefault },
     hintLimit: 3,
     hintDurationSeconds: 10,
     rewardXp: 0,

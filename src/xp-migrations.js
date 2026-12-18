@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 21;
+const SCHEMA_VERSION = 22;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -717,6 +717,17 @@ export function migrateXpDatabase(database, onBalanceRounded) {
       database.exec(`
         CREATE INDEX IF NOT EXISTS xp_quiz_started
         ON xp_quiz_sessions(guild_id,user_id,created_at DESC);
+      `);
+    if (
+      version < 22 &&
+      !database
+        .prepare('PRAGMA table_info(xp_quiz_sessions)')
+        .all()
+        .some((column) => column.name === 'wrong_attempts')
+    )
+      database.exec(`
+        ALTER TABLE xp_quiz_sessions ADD COLUMN wrong_attempts INTEGER NOT NULL
+          DEFAULT 0 CHECK(wrong_attempts BETWEEN 0 AND 3);
       `);
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {

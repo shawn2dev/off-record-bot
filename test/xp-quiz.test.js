@@ -47,6 +47,7 @@ describe('Persistent public quizzes', () => {
     hintDurationSeconds: 10,
     rewardXp: 100,
     rewardRoleIds: [roleId],
+    ending: { content: '퀴즈를 모두 완료했습니다!' },
     questions: Array.from({ length: count }, (_, index) => ({
       prompt: `문제 ${index + 1}`,
       answer: `답 ${index + 1}`,
@@ -109,12 +110,24 @@ describe('Persistent public quizzes', () => {
   const finish = (session, wrong = false) => {
     let result;
     const snapshot = JSON.parse(session.snapshot_json);
+    if (wrong) {
+      for (let attempt = 0; attempt < 3; attempt += 1)
+        result = economy.quiz.submit(
+          session.id,
+          userId,
+          0,
+          '틀린 답',
+          null,
+          attempt,
+        );
+      return result;
+    }
     for (let index = 0; index < snapshot.questions.length; index += 1)
       result = economy.quiz.submit(
         session.id,
         userId,
         index,
-        wrong && index === 0 ? '틀린 답' : snapshot.questions[index].answer,
+        snapshot.questions[index].answer,
       );
     return result;
   };
@@ -223,6 +236,11 @@ describe('Persistent public quizzes', () => {
       { rewardXp: 0.1 },
       { questions: [] },
       { rewardRoleIds: [roleId, roleId] },
+      { ending: null },
+      { ending: { content: '' } },
+      { ending: { content: 'x'.repeat(4097) } },
+      { ending: { content: '엔딩', imageUrl: 'javascript:alert(1)' } },
+      { ending: { content: '엔딩', title: 'unsupported' } },
     ])
       assert.throws(() => validateXpSettings('quiz', patch, value), {
         code: 'INVALID_SETTINGS',
@@ -355,7 +373,8 @@ describe('Persistent public quizzes', () => {
       );
     }
     const result = quizReply(session);
-    assert.equal(result.embeds[0].title, '퀴즈 결과');
+    assert.equal(result.embeds[0].title, undefined);
+    assert.equal(result.embeds[0].description, value.ending.content);
     assert.equal(result.embeds[0].image, undefined);
     assert.equal(session.reward_state, 'awarded');
     assert.ok(
@@ -366,6 +385,157 @@ describe('Persistent public quizzes', () => {
         .get()
         .details_json.includes(first),
     );
+  });
+
+  it('retries each question twice, preserves counts across restarts and fails without rewards on the third wrong answer', async () => {
+    const value = config(2);
+    value.questions[0].imageUrl = 'https://images.example.test/question.png';
+    configure(value);
+    let session = economy.quiz.start(userId, 'question-retries');
+    hint(session, 0, 'retry-hint');
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      session = economy.quiz.submit(
+        session.id,
+        userId,
+        0,
+        '틀린 답',
+        null,
+        attempt,
+      );
+      assert.equal(session.position, 0);
+      assert.equal(session.correct, 0);
+      assert.equal(session.wrong_attempts, attempt + 1);
+      const body = quizReply(session);
+      assert.equal(
+        body.embeds[0].description,
+        `문제 1\n\n> 틀렸습니다 다시 시도해보세요 (남은 재도전 횟수 ${2 - attempt})`,
+      );
+      assert.equal(body.embeds[0].image.url, value.questions[0].imageUrl);
+      assert.equal(body.components[0].components[0].disabled, true);
+      assert.throws(
+        () =>
+          economy.quiz.submit(session.id, userId, 0, '틀린 답', null, attempt),
+        {
+          code: 'QUIZ_STALE',
+        },
+      );
+    }
+    await economy.close();
+    store.close();
+    store = new XpStore(join(directory, 'quiz.sqlite'));
+    economy = createEconomy();
+    assert.equal(economy.quiz.get(session.id, userId).wrong_attempts, 2);
+    session = economy.quiz.submit(session.id, userId, 0, '답 1', null, 2);
+    assert.equal(session.position, 1);
+    assert.equal(session.correct, 1);
+    assert.equal(session.wrong_attempts, 0);
+    assert.ok(!quizReply(session).embeds[0].description.includes('틀렸습니다'));
+    for (let attempt = 0; attempt < 3; attempt += 1)
+      session = economy.quiz.submit(
+        session.id,
+        userId,
+        1,
+        '틀린 답',
+        null,
+        attempt,
+      );
+    assert.equal(session.state, 'completed');
+    assert.equal(session.reward_state, 'failed');
+    assert.equal(session.wrong_attempts, 3);
+    const failed = quizReply(session);
+    assert.equal(
+      failed.embeds[0].description,
+      '저런, 실패했습니다. 다시 시도해보세요! ㅠㅠ',
+    );
+    for (const key of ['title', 'image', 'footer'])
+      assert.equal(failed.embeds[0][key], undefined);
+    assert.deepEqual(failed.components, []);
+    assert.equal(store.member(guildId, userId).xp_milli, 0);
+    assert.deepEqual(economy.quiz.rewards().items, []);
+    assert.throws(() => economy.quiz.submit(session.id, userId, 1, '답 2'), {
+      code: 'QUIZ_STALE',
+    });
+    assert.throws(() => economy.quiz.start(userId, 'retry-after-failure'), {
+      code: 'QUIZ_COOLDOWN',
+    });
+  });
+
+  it('shows a title-free custom ending with optional image and backfills legacy endings without rewriting settings', () => {
+    const value = config(1);
+    value.ending = {
+      content: '끝까지 도착했어요!',
+      imageUrl: 'https://images.example.test/ending.png',
+    };
+    configure(value);
+    const completed = finish(economy.quiz.start(userId, 'custom-ending'));
+    const body = quizReply(completed);
+    assert.equal(body.embeds[0].title, undefined);
+    assert.equal(body.embeds[0].description, value.ending.content);
+    assert.equal(body.embeds[0].image.url, value.ending.imageUrl);
+    assert.equal(body.embeds[0].footer, undefined);
+    assert.deepEqual(body.components, []);
+    for (const ending of [
+      { content: 'x'.repeat(4096) },
+      { content: '', imageUrl: value.ending.imageUrl },
+    ])
+      assert.deepEqual(
+        validateXpSettings('quiz', { ending }, value).ending,
+        ending,
+      );
+    delete value.ending;
+    const legacy = JSON.stringify(value);
+    store.database
+      .prepare(
+        "UPDATE xp_settings SET value_json=? WHERE guild_id=? AND section='quiz'",
+      )
+      .run(legacy, guildId);
+    const before = store.database
+      .prepare("SELECT * FROM xp_settings WHERE guild_id=? AND section='quiz'")
+      .get(guildId);
+    assert.equal(
+      store.settings(guildId, 'quiz').value.ending.content,
+      '퀴즈를 모두 완료했습니다!',
+    );
+    assert.deepEqual(
+      store.database
+        .prepare(
+          "SELECT * FROM xp_settings WHERE guild_id=? AND section='quiz'",
+        )
+        .get(guildId),
+      before,
+    );
+    const legacyBody = quizReply({ ...completed, snapshot_json: legacy });
+    assert.equal(legacyBody.embeds[0].description, '퀴즈를 모두 완료했습니다!');
+    assert.equal(legacyBody.embeds[0].image, undefined);
+  });
+
+  it('adds zeroed retry counters to schema-21 sessions without changing existing fields and preserves them on repeated migrations', () => {
+    configure(config(1));
+    const session = economy.quiz.start(userId, 'retry-migration');
+    store.database.exec(
+      'ALTER TABLE xp_quiz_sessions DROP COLUMN wrong_attempts; PRAGMA user_version=21',
+    );
+    const columns = store.database
+      .prepare('PRAGMA table_info(xp_quiz_sessions)')
+      .all()
+      .map(({ name }) => name)
+      .join(',');
+    const before = store.database
+      .prepare(`SELECT ${columns} FROM xp_quiz_sessions`)
+      .all();
+    migrateXpDatabase(store.database);
+    assert.equal(
+      store.database.prepare('PRAGMA user_version').get().user_version,
+      22,
+    );
+    assert.deepEqual(
+      store.database.prepare(`SELECT ${columns} FROM xp_quiz_sessions`).all(),
+      before,
+    );
+    assert.equal(economy.quiz.get(session.id, userId).wrong_attempts, 0);
+    economy.quiz.submit(session.id, userId, 0, '틀린 답');
+    migrateXpDatabase(store.database);
+    assert.equal(economy.quiz.get(session.id, userId).wrong_attempts, 1);
   });
 
   it('updates command visibility after dashboard settings commits without polling Discord or rewriting unchanged commands', async () => {
@@ -540,7 +710,7 @@ describe('Persistent public quizzes', () => {
   it('does not award partial scores and rejects old pages, foreign users and sessions invalidated by edits', () => {
     configure(config(2));
     let session = economy.quiz.start(userId, 'first');
-    assert.equal(finish(session, true).reward_state, 'not-earned');
+    assert.equal(finish(session, true).reward_state, 'failed');
     assert.equal(store.member(guildId, userId).xp_milli, 0);
     now += 180000;
     session = economy.quiz.start(userId, 'next');
@@ -578,7 +748,7 @@ describe('Persistent public quizzes', () => {
         .all();
     assert.equal(
       finish(economy.quiz.start(userId, 'incorrect-log'), true).reward_state,
-      'not-earned',
+      'failed',
     );
     assert.equal(records().length, 0);
     now += 180000;
@@ -1137,15 +1307,39 @@ describe('Persistent public quizzes', () => {
       isChatInputCommand: () => false,
       isModalSubmit: () => true,
       customId: modal.custom_id,
-      fields: { getTextInputValue: () => '답 1' },
+      fields: { getTextInputValue: () => '틀린 답' },
       deferUpdate: async () => {
         submit.deferred = true;
       },
     };
     await handleXpInteraction(submit, store, tracker, () => false, economy);
+    assert.ok(
+      response.embeds[0].description.includes(
+        '> 틀렸습니다 다시 시도해보세요 (남은 재도전 횟수 2)',
+      ),
+    );
+    let staleReply;
+    await handleXpInteraction(
+      {
+        ...submit,
+        followUp: async (value) => {
+          staleReply = value;
+        },
+      },
+      store,
+      tracker,
+      () => false,
+      economy,
+    );
+    assert.equal(staleReply.flags, MessageFlags.Ephemeral);
+    button.customId = response.components[0].components[1].custom_id;
+    await handleXpInteraction(button, store, tracker, () => false, economy);
+    submit.customId = modal.custom_id;
+    submit.fields.getTextInputValue = () => '답 1';
+    await handleXpInteraction(submit, store, tracker, () => false, economy);
     assert.equal(response.embeds[0].title, undefined);
     assert.equal(
-      response.components[0].components[1].custom_id.split(':').at(-1),
+      response.components[0].components[1].custom_id.split(':')[3],
       '1',
     );
     submit.customId = response.components[0].components[1].custom_id.replace(
@@ -1154,9 +1348,12 @@ describe('Persistent public quizzes', () => {
     );
     submit.fields.getTextInputValue = () => '답 2';
     await handleXpInteraction(submit, store, tracker, () => false, economy);
-    assert.equal(response.embeds[0].title, '퀴즈 결과');
+    assert.equal(response.embeds[0].title, undefined);
+    assert.equal(response.embeds[0].description, '퀴즈를 모두 완료했습니다!');
     assert.equal(response.flags, undefined);
     assert.deepEqual(response.components, []);
+    assert.equal(store.member(guildId, userId).xp_milli, 100000);
+    assert.equal(economy.quiz.rewards().items.length, 1);
     assert.equal(defaultXpSettings('quiz').enabled, false);
   });
 

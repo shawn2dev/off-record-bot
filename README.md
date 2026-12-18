@@ -14,14 +14,14 @@ data, historic Discord attachments or existing private local credential files.
 ## Quizzes
 
 `/퀴즈` creates a public, ordered quiz with owner-bound answer modals. Question
-embeds omit progress titles; questions, hints and results are visible to the
+embeds omit titles; questions, hints, endings and failures are visible to the
 channel, but only the initiating member can advance the attempt or request hints.
 Answer entry remains a modal visible only to that member. Configure its enable
 switch, up to 20 question/answer/optional-hint entries, shared hint allowance,
 hint lifetime, XP and up to five reward roles under dashboard command settings.
 Each question may include one optional HTTP(S) image URL of up to 2,048 characters.
 It appears as the question embed's main image and is replaced or cleared on the
-next question; results do not retain question images. Existing image-free
+next question; endings use only their own configured image. Existing image-free
 settings and sessions remain compatible. Use publicly accessible direct image
 links; expiring links may stop displaying. URLs count toward the existing
 24,000-byte settings limit. The bot stores only the URL, without fetching or
@@ -35,13 +35,26 @@ rate limits); newer changes do not wait for an obsolete retry. No steady-state
 Discord command polling is performed. Guild switches and manual registration use
 the destination guild's saved setting. Discord clients may briefly cache an old
 list, so the disabled-command execution guard remains in place.
-Submissions advance the same message; Discord does not support automatically
-opening the next modal from a modal submission. Attempts expire after 30 minutes.
+Correct answers advance the same message. Each question allows three submissions:
+the initial answer and two retries. Wrong answers retain the question and image
+and append a quoted notice with remaining retries. The third wrong answer ends
+the entire attempt without rewards, replacing all embed text, images and controls
+with the configured Korean failure notice. Retry counts persist across restarts
+and reset only when advancing to the next question. Controls and modals include
+the retry revision so replayed submissions cannot consume another retry.
+Discord cannot open a new modal in response to a modal submission; the member
+uses the existing answer button to retry. Attempts expire after 30 minutes.
 Starting again or changing settings invalidates the previous attempt.
 Starts are limited to once every three minutes per guild/member, including after
 completion, settings changes, member leave/rejoin or process restarts. Rejected
 starts privately report the remaining time without changing or cancelling the
 current attempt or extending the cooldown. Duplicate request IDs remain idempotent.
+
+Dashboard **Ending** settings replace the former score result with a title-free
+embed: up to 4,096 body characters and one optional HTTP(S) image URL. At least
+body text or an image is required; the complete configuration remains limited to
+24,000 bytes. Existing settings and session snapshots use a default completion
+message until configured. Rewards, immutable claims and reward logs are unchanged.
 
 Answers use Unicode NFKC, case-insensitive comparison and collapsed whitespace.
 Hints are public, available once per question, and consume the attempt-wide
@@ -73,6 +86,7 @@ without changing existing balances. A deliberate full experience reset clears
 these personal records; ordinary member lifecycle events do not clear claims.
 Schema 21 adds an index over existing per-member quiz start timestamps for the
 restart-safe cooldown, without changing quiz records, settings or balances.
+Schema 22 adds a default-zero per-question retry counter to existing sessions.
 Deploy the backend and dashboard and re-register guild slash commands before use.
 
 ## Managed embeds

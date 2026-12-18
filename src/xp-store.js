@@ -207,6 +207,8 @@ export class XpStore {
       for (const kind of ['forum', 'quiz'])
         if (!Object.hasOwn(value, kind)) value[kind] = null;
     }
+    if (section === 'quiz' && !Object.hasOwn(value, 'ending'))
+      value.ending = fallback.ending;
     if (section === 'games') {
       value.slots = unifiedSlotSettings(value.slots);
       for (const config of Object.values(value)) delete config.cooldownSeconds;
