@@ -22,6 +22,35 @@ import { enqueueLevelRoles } from './xp-level-roles.js';
 import { captureXpLogMessage } from './xp-logs.js';
 import { validEmbedUrl } from './xp-managed-embeds.js';
 import { SANTA_REWARD_XP, SANTA_REWARD_ROLE_ID } from './xp-santa.js';
+import { XpApiError } from './xp-api-errors.js';
+
+export function hasCompletedQuiz(store, guildId, userId) {
+  return Boolean(
+    store.database
+      .prepare(
+        `SELECT EXISTS(SELECT 1 FROM xp_quiz_progress
+     WHERE guild_id=? AND user_id=? AND completed=1) AS completed`,
+      )
+      .get(guildId, userId).completed,
+  );
+}
+
+function historyDate(value) {
+  if (value === null) return null;
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)
+  )
+    throw new XpApiError('INVALID_REQUEST');
+  const timestamp = Date.parse(value);
+  if (
+    !Number.isFinite(timestamp) ||
+    new Date(timestamp).toISOString() !==
+      value.replace(/Z$/, value.includes('.') ? 'Z' : '.000Z')
+  )
+    throw new XpApiError('INVALID_REQUEST');
+  return timestamp;
+}
 
 export const QUIZ_LIMITS = Object.freeze({
   questions: 20,
@@ -337,15 +366,68 @@ export class XpQuiz {
     return config;
   }
 
-  rewards({ before = null, limit = 50 } = {}) {
+  rewards({
+    before = null,
+    limit = 50,
+    kind = null,
+    q = '',
+    from = null,
+    to = null,
+    rewarded = null,
+  } = {}) {
+    if (
+      (kind !== null && !['quiz', 'santa'].includes(kind)) ||
+      (rewarded !== null && !['yes', 'no'].includes(rewarded)) ||
+      typeof q !== 'string' ||
+      q.length > 200 ||
+      [...q].some((character) => character.charCodeAt(0) < 32)
+    )
+      throw new XpApiError('INVALID_REQUEST');
+    const start = historyDate(from);
+    const end = historyDate(to);
+    if (start !== null && end !== null && start > end)
+      throw new XpApiError('INVALID_REQUEST');
+    const filters = [];
+    const params = [];
+    if (before !== null) {
+      filters.push(
+        '(r.createdAt,r.id) < (SELECT createdAt,id FROM rewards WHERE id=?)',
+      );
+      params.push(before);
+    }
+    if (kind !== null) {
+      filters.push('r.kind=?');
+      params.push(kind);
+    }
+    if (q.trim()) {
+      filters.push(
+        "(instr(lower(r.userId),lower(?)) OR instr(lower(COALESCE(n.display_name,'')),lower(?)))",
+      );
+      params.push(q.trim(), q.trim());
+    }
+    if (start !== null) {
+      filters.push('r.createdAt>=?');
+      params.push(start);
+    }
+    if (end !== null) {
+      filters.push('r.createdAt<=?');
+      params.push(end);
+    }
+    if (rewarded !== null)
+      filters.push(
+        rewarded === 'yes'
+          ? '(r.amountXp>0 OR json_array_length(r.roleIdsJson)>0)'
+          : '(r.amountXp=0 AND json_array_length(r.roleIdsJson)=0)',
+      );
     // Even quiz IDs and odd Santa IDs keep the shared cursor unique.
     const rows = this.db
       .prepare(
         `WITH rewards AS (
-          SELECT rowid*2 AS id,user_id AS userId,xp AS amountXp,
-            role_ids_json AS roleIdsJson,awarded_at AS createdAt,'quiz' AS kind,
-            NULL AS attempts
-          FROM xp_quiz_rewards WHERE guild_id=?
+          SELECT c.id*2 AS id,c.user_id AS userId,c.xp AS amountXp,
+            c.role_ids_json AS roleIdsJson,c.completed_at AS createdAt,'quiz' AS kind,
+            COALESCE(p.attempts,0) AS attempts
+          FROM xp_quiz_completions c LEFT JOIN xp_quiz_progress p
+            USING(guild_id,user_id) WHERE c.guild_id=?
           UNION ALL
           SELECT s.rowid*2+1 AS id,s.user_id AS userId,? AS amountXp,
             ? AS roleIdsJson,s.awarded_at AS createdAt,'santa' AS kind,
@@ -353,18 +435,18 @@ export class XpQuiz {
           FROM xp_santa_rewards s LEFT JOIN xp_santa_attempts a
             USING(guild_id,user_id) WHERE s.guild_id=?
         )
-        SELECT * FROM rewards
-        WHERE ? IS NULL OR (createdAt,id) <
-          (SELECT createdAt,id FROM rewards WHERE id=?)
-        ORDER BY createdAt DESC,id DESC LIMIT ?`,
+        SELECT r.* FROM rewards r LEFT JOIN xp_member_names n
+          ON n.guild_id=? AND n.user_id=r.userId
+        ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''}
+        ORDER BY r.createdAt DESC,r.id DESC LIMIT ?`,
       )
       .all(
         this.guildId,
         SANTA_REWARD_XP,
         JSON.stringify([SANTA_REWARD_ROLE_ID]),
         this.guildId,
-        before,
-        before,
+        this.guildId,
+        ...params,
         limit + 1,
       );
     const items = rows.slice(0, limit).map(({ roleIdsJson, ...row }) => ({
@@ -449,6 +531,12 @@ export class XpQuiz {
           now + sessionMs,
           now,
         );
+      this.db
+        .prepare(
+          `INSERT INTO xp_quiz_progress(guild_id,user_id,attempts) VALUES(?,?,1)
+        ON CONFLICT(guild_id,user_id) DO UPDATE SET attempts=attempts+1`,
+        )
+        .run(this.guildId, userId);
       return this.get(id, userId);
     });
   }
@@ -484,6 +572,8 @@ export class XpQuiz {
       const done = position + 1 === config.questions.length;
       let rewardState = done ? 'not-earned' : null;
       if (done && correct === config.questions.length) {
+        let grantedXp = 0;
+        let grantedRoleIds = [];
         rewardState = 'none';
         if (config.rewardXp > 0 || config.rewardRoleIds.length) {
           this.economy.assertGameIdle(userId);
@@ -502,6 +592,8 @@ export class XpQuiz {
             );
           rewardState = inserted.changes ? 'awarded' : 'already';
           if (inserted.changes) {
+            grantedXp = config.rewardXp;
+            grantedRoleIds = config.rewardRoleIds;
             if (config.rewardXp)
               this.store.applyXp(this.guildId, userId, config.rewardXp * 1000, {
                 key: 'quiz:completion',
@@ -529,16 +621,46 @@ export class XpQuiz {
                 }),
                 this.economy.clock(),
               );
-            this.economy.logs.enqueue('quiz', `quiz:${userId}`, 'quizReward', {
-              userId,
-              amountXp: config.rewardXp,
-              rewardRoleIds: config.rewardRoleIds.length
-                ? config.rewardRoleIds
-                : null,
-              reason: config.rewardRoleIds.length ? 'QUIZ_ROLE_QUEUED' : null,
-            });
           }
         }
+        const now = this.economy.clock();
+        this.db
+          .prepare(
+            `INSERT INTO xp_quiz_completions
+          (guild_id,user_id,session_id,xp,role_ids_json,completed_at)
+          VALUES(?,?,?,?,?,?)`,
+          )
+          .run(
+            this.guildId,
+            userId,
+            id,
+            grantedXp,
+            JSON.stringify(grantedRoleIds),
+            now,
+          );
+        this.db
+          .prepare(
+            `INSERT INTO xp_quiz_progress(guild_id,user_id,completed) VALUES(?,?,1)
+          ON CONFLICT(guild_id,user_id) DO UPDATE SET completed=1 WHERE completed=0`,
+          )
+          .run(this.guildId, userId);
+        const progress = this.db
+          .prepare(
+            'SELECT attempts FROM xp_quiz_progress WHERE guild_id=? AND user_id=?',
+          )
+          .get(this.guildId, userId);
+        this.economy.logs.enqueue(
+          'quiz',
+          `quiz-complete:${id}`,
+          'quizCompleted',
+          {
+            userId,
+            attempts: progress.attempts,
+            amountXp: grantedXp,
+            rewardRoleIds: grantedRoleIds.length ? grantedRoleIds : null,
+            reason: grantedRoleIds.length ? 'QUIZ_ROLE_QUEUED' : null,
+          },
+        );
       }
       this.db
         .prepare(

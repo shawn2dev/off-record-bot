@@ -16,6 +16,12 @@ describe('Santa survival records', () => {
   let store, game, now;
   const guild = 'guild';
   const user = 'member';
+  const allow = (target = store, id = user, guildId = guild) =>
+    target.database
+      .prepare(
+        'INSERT OR IGNORE INTO xp_quiz_progress(guild_id,user_id,completed) VALUES(?,?,1)',
+      )
+      .run(guildId, id);
   const createGame = (target = store) =>
     new XpSantaGame({
       store: target,
@@ -31,11 +37,45 @@ describe('Santa survival records', () => {
     now = 1000000;
     game = createGame();
     store.activate(guild, user, now);
+    allow();
   });
   afterEach(() => store.close());
   const failsWith = (action, code) => {
     expect(action).to.throw().with.property('code', code);
   };
+
+  it('requires quiz completion in the same guild for both starts and pre-policy results without writing denied attempts', () => {
+    store.database
+      .prepare('DELETE FROM xp_quiz_progress WHERE guild_id=? AND user_id=?')
+      .run(guild, user);
+    failsWith(() => game.start(guild, user, 'denied'), 'SANTA_QUIZ_REQUIRED');
+    store.database
+      .prepare(
+        'INSERT INTO xp_santa_runs(guild_id,user_id,id,started_at,expires_at) VALUES(?,?,?,?,?)',
+      )
+      .run(guild, user, 'pre-policy', now, now + SANTA_RUN_TTL_MS);
+    failsWith(
+      () => game.finish(guild, user, 'pre-policy', 0),
+      'SANTA_QUIZ_REQUIRED',
+    );
+    expect(
+      store.database
+        .prepare('SELECT COUNT(*) AS n FROM xp_santa_attempts')
+        .get().n,
+    ).to.equal(0);
+    expect(
+      store.database.prepare('SELECT finished_at FROM xp_santa_runs').get()
+        .finished_at,
+    ).to.equal(null);
+    expect(game.rankings(guild, user).own).to.equal(null);
+    allow();
+    failsWith(
+      () => game.start('another-guild', user, 'denied'),
+      'SANTA_QUIZ_REQUIRED',
+    );
+    game.start(guild, user, 'allowed');
+    expect(game.finish(guild, user, 'allowed', 0).own.elapsedMs).to.equal(0);
+  });
 
   it('counts every distinct new start, including abandoned runs and runs after the first reward, without counting retries', () => {
     const attempts = () =>
@@ -66,6 +106,7 @@ describe('Santa survival records', () => {
     game.finish(guild, user, 'later-success', 120000);
     expect(attempts()).to.equal(4);
     expect(store.member(guild, user).xp_milli).to.equal(1225000);
+    allow(store, user, 'another-guild');
     game.start('another-guild', user, 'separate');
     expect(attempts()).to.equal(4);
   });
@@ -77,6 +118,7 @@ describe('Santa survival records', () => {
       const path = join(directory, 'xp.sqlite');
       disk = new XpStore(path);
       disk.activate(guild, user, now);
+      allow(disk);
       const old = createGame(disk);
       old.start(guild, user, 'old-success');
       now += 120000;
@@ -160,6 +202,7 @@ describe('Santa survival records', () => {
   it('keeps only personal bests, limits the list to 20, and finds an own rank below that list', () => {
     const score = (id, elapsedMs, key) => {
       store.activate(guild, id, now);
+      allow(store, id);
       game.start(guild, id, key);
       now += elapsedMs;
       return game.finish(guild, id, key, elapsedMs);
@@ -221,6 +264,7 @@ describe('Santa survival records', () => {
       () => game.finish(guild, user, 'abandoned', 100),
       'SANTA_RUN_EXPIRED',
     );
+    allow(store, 'other');
     game.start(guild, 'other', 'cleanup');
     expect(
       store.database.prepare('SELECT COUNT(*) AS n FROM xp_santa_runs').get().n,
@@ -234,6 +278,7 @@ describe('Santa survival records', () => {
       const path = join(directory, 'xp.sqlite');
       disk = new XpStore(path);
       disk.activate(guild, user, now);
+      allow(disk);
       const profile = disk.profile(guild, user);
       disk.database.exec(
         'DROP TABLE xp_santa_runs; DROP TABLE xp_santa_bests; PRAGMA user_version=23;',
@@ -242,7 +287,7 @@ describe('Santa survival records', () => {
       disk = new XpStore(path);
       expect(
         disk.database.prepare('PRAGMA user_version').get().user_version,
-      ).to.equal(26);
+      ).to.equal(27);
       expect(disk.profile(guild, user)).to.deep.equal(profile);
       createGame(disk).start(guild, user, 'persistent');
       disk.close();
@@ -328,6 +373,7 @@ describe('Santa survival records', () => {
       const path = join(directory, 'xp.sqlite');
       disk = new XpStore(path);
       disk.activate(guild, user, now);
+      allow(disk);
       disk.database.exec(
         'DROP TABLE xp_santa_rewards; PRAGMA user_version=24;',
       );

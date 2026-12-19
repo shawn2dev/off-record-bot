@@ -122,15 +122,17 @@ the future reward entitlement. Correct answers and hints are excluded from
 settings audit records; never put secrets in quiz content.
 
 Select a **quiz/minigame reward log** channel in log settings to enqueue a non-pinging
-Discord log in the same payout transaction. Failed, partial, practice and
-already-rewarded attempts do not produce reward logs. Role tags identify queued
+Discord log in the same completion transaction. Every all-correct quiz completion
+produces a **퀴즈 완수** log and history row, including practice and repeated
+completions with no newly paid rewards. Failed or partial attempts do not.
+Role tags identify queued
 role rewards, not a guarantee that asynchronous delivery has already finished.
 Santa first-success rewards use the same configured `quiz` channel, delivery
 queue and retry worker, with a distinct title and event key. Enqueueing is atomic
 with the reward; identical retries and subsequent wins never produce another
 log. Existing Santa claims appear in history but are not retroactively logged.
-`GET /api/quiz/rewards` requires `quiz.manage` and returns immutable claims newest
-first from both quiz and Santa reward tables, with `kind: "quiz" | "santa"`.
+`GET /api/quiz/rewards` requires `quiz.manage` and returns immutable snapshots newest
+first from quiz completions and Santa reward claims, with `kind: "quiz" | "santa"`.
 Even quiz IDs and odd Santa IDs provide a unique numeric cursor; pagination
 orders by award time and then ID, not by the independent source row IDs.
 Santa claims carry the fixed 1,225 XP and role entitlement; history reads do
@@ -140,9 +142,29 @@ existing members. Each distinct new server-started run increments it atomically
 once, including runs after the member's reward. Idempotent starts and result
 retries do not increment it. No historical attempts are estimated.
 Santa history shows the current cumulative count; its first-payout log records
-the count at award time. Quiz attempts are not counted.
-The endpoint uses `before`/`limit` pagination (maximum 50) and no filters. Historical
-claims remain readable while the command or its log channel is disabled.
+the count at award time.
+Schema 27 adds cumulative quiz attempts and durable completion snapshots.
+Distinct accepted quiz starts count from this deployment onward, including starts
+after completion; retries, cooldown failures and rejected starts do not.
+Both history kinds show current cumulative attempts; logs snapshot attempts at
+completion/payout. Quiz snapshots contain only actually newly paid XP and queued
+role entitlements, so repeats show zero XP/no roles without consuming future
+reward eligibility when the quiz has no configured reward.
+The endpoint uses `before`/`limit` pagination (maximum 50), with optional
+`kind=quiz|santa`, literal cached nickname/ID substring `q`,
+inclusive UTC ISO `from`/`to`, and `rewarded=yes|no` filters.
+Role-only entitlements count as rewarded. All filtering precedes pagination.
+Historical records remain readable while the command or log channel is disabled.
+
+Santa starts and owned result submissions require a fully correct quiz completion
+in the same guild, including for administrators. `GET /api/me` exposes
+`quizCompleted`; unqualified requests fail with `SANTA_QUIZ_REQUIRED` (403).
+Later quiz failures or settings edits do not revoke eligibility. Migration
+recognizes existing quiz reward claims and retained fully correct sessions,
+preserves historical paid history IDs, and invents neither attempts nor logs.
+Deleted historical no-reward sessions cannot be reconstructed; those members
+must complete again. Existing Santa scores, rewards and role delivery remain intact.
+Deploy schema 27 before publishing the matching frontend.
 
 Schema 20 adds quiz sessions, one-time reward claims and hint-cleanup records
 without changing existing balances. A deliberate full experience reset clears

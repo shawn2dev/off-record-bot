@@ -390,6 +390,7 @@ export const XP_KO = Object.freeze({
     forumReward: '🏆 포럼 반응 보상 지급',
     forumRevoke: '🧹 포럼 반응 보상 회수',
     quizReward: '퀴즈 전체 정답 보상',
+    quizCompleted: '퀴즈 완수',
     santaReward: '산타 미니게임 성공 보상',
   }),
   logFields: Object.freeze({

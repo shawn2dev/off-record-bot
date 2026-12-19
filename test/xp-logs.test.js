@@ -93,6 +93,11 @@ describe('Durable configured Discord logs', () => {
       clock: () => now,
       rng: () => 0,
     });
+    store.database
+      .prepare(
+        'INSERT INTO xp_quiz_progress(guild_id,user_id,completed) VALUES(?,?,1)',
+      )
+      .run(guildId, alice);
   });
   afterEach(async () => {
     await economy.close();
@@ -202,9 +207,7 @@ describe('Durable configured Discord logs', () => {
       replied_user: false,
     });
     expect(
-      deliveries.some(
-        ({ body }) => body.embeds[0].title === '퀴즈 전체 정답 보상',
-      ),
+      deliveries.some(({ body }) => body.embeds[0].title === '퀴즈 완수'),
     ).to.equal(true);
     expect(store.member(guildId, alice).xp_milli).to.equal(11275000);
   });
@@ -1015,7 +1018,7 @@ describe('Durable configured Discord logs', () => {
     migrateXpDatabase(store.database);
     expect(
       store.database.prepare('PRAGMA user_version').get().user_version,
-    ).to.equal(26);
+    ).to.equal(27);
     expect(snapshot()).to.deep.equal(before);
     expect(records()).to.have.length(0);
   });

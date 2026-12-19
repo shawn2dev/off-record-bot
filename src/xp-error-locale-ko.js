@@ -9,6 +9,8 @@ export const XP_ERRORS_KO = Object.freeze({
     '게임 기록 등록 시간이 만료되었거나 다른 게임을 시작했습니다. 다시 도전해 주세요.',
   SANTA_SCORE_INVALID:
     '생존 시간을 확인할 수 없거나 이미 다른 기록으로 제출한 게임입니다.',
+  SANTA_QUIZ_REQUIRED:
+    '미니게임을 시작하려면 서버에서 /퀴즈를 끝까지 완수해 주세요. 보상 지급 여부와 관계없이 퀴즈 완수가 필요합니다.',
   QUIZ_DISABLED: '퀴즈가 비활성화되어 있거나 등록된 문제가 없습니다.',
   QUIZ_UNAVAILABLE:
     '퀴즈 힌트를 준비하지 못했습니다. 잠시 후 다시 시도해 주세요.',

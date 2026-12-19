@@ -1,5 +1,6 @@
 import { XpApiError } from './xp-api-errors.js';
 import { enqueueLevelRoles } from './xp-level-roles.js';
+import { hasCompletedQuiz } from './xp-quiz.js';
 
 export const SANTA_RUN_TTL_MS = 24 * 60 * 60 * 1000;
 export const SANTA_RULES_VERSION = 3;
@@ -39,6 +40,7 @@ export class XpSantaGame {
   }
 
   start(guildId, userId, id) {
+    this.assertEligible(guildId, userId);
     const now = this.clock();
     return this.store.transaction(() => {
       const current = this.database
@@ -90,6 +92,7 @@ export class XpSantaGame {
         .get(guildId, userId, id);
       if (!run || run.expires_at <= now)
         throw new XpApiError('SANTA_RUN_EXPIRED', 409);
+      this.assertEligible(guildId, userId);
       if (run.finished_at !== null) {
         if (run.elapsed_ms !== elapsedMs)
           throw new XpApiError('SANTA_SCORE_INVALID', 409);
@@ -219,5 +222,10 @@ export class XpSantaGame {
         .get(guildId, own.elapsedMs).rank;
     }
     return { items, own: own ? { ...own } : null };
+  }
+
+  assertEligible(guildId, userId) {
+    if (!hasCompletedQuiz(this.store, guildId, userId))
+      throw new XpApiError('SANTA_QUIZ_REQUIRED', 403);
   }
 }

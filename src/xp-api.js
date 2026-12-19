@@ -21,6 +21,7 @@ import { ROLE_PERMISSION_CATALOG } from './xp-role-policy.js';
 import { xpDataEpoch } from './xp-data-epoch.js';
 import { XpManagedEmbeds } from './xp-managed-embeds.js';
 import { SANTA_RULES_VERSION, XpSantaGame } from './xp-santa.js';
+import { hasCompletedQuiz } from './xp-quiz.js';
 import {
   HOSTING_CHUNK_BYTES,
   hostingChunkPath,
@@ -839,6 +840,7 @@ export class XpApi {
         }
         return {
           guildId,
+          quizCompleted: hasCompletedQuiz(this.store, guildId, actor.userId),
           dataEpoch: xpDataEpoch(this.store.database, guildId)?.epoch ?? null,
           user: {
             ...session.user,
@@ -1025,11 +1027,24 @@ export class XpApi {
         return execute('admin.summary');
       }
       if (path === '/api/quiz/rewards') {
-        assertQuery(url, ['before', 'limit']);
+        assertQuery(url, [
+          'before',
+          'limit',
+          'kind',
+          'q',
+          'from',
+          'to',
+          'rewarded',
+        ]);
         requirePermission('quiz.manage');
         return this.economy.quiz.rewards({
           before: cursor(url),
           limit: pageSize(url),
+          kind: url.searchParams.get('kind'),
+          q: url.searchParams.get('q') ?? '',
+          from: url.searchParams.get('from'),
+          to: url.searchParams.get('to'),
+          rewarded: url.searchParams.get('rewarded'),
         });
       }
       if (path === '/api/audit') {

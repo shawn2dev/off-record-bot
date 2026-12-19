@@ -988,6 +988,11 @@ describe('Authenticated HTTP API', () => {
     calls = [];
     store.activate(GUILD, USER, Date.now());
     store.activate(GUILD, XP_OWNER_ID, Date.now());
+    store.database
+      .prepare(
+        'INSERT INTO xp_quiz_progress(guild_id,user_id,completed) VALUES(?,?,1)',
+      )
+      .run(GUILD, USER);
     running = await startXpApi({
       store,
       config,
@@ -1130,6 +1135,52 @@ describe('Authenticated HTTP API', () => {
         .status,
     ).to.equal(403);
     expect(calls).to.deep.equal([]);
+  });
+
+  it('gates Santa starts and owned results until the member completes a quiz, including direct API requests', async () => {
+    store.database
+      .prepare('DELETE FROM xp_quiz_progress WHERE guild_id=? AND user_id=?')
+      .run(GUILD, USER);
+    const me = await request(base, config, token, '/api/me');
+    expect((await me.json()).quizCompleted).to.equal(false);
+    const post = (path, body) =>
+      request(base, config, token, path, {
+        method: 'POST',
+        body: JSON.stringify({ ...body, rulesVersion: 3 }),
+      });
+    const denied = await post('/api/santa/runs', { key: 'blocked' });
+    expect(denied.status).to.equal(403);
+    expect((await denied.json()).error.code).to.equal('SANTA_QUIZ_REQUIRED');
+    store.database
+      .prepare(
+        'INSERT INTO xp_santa_runs(guild_id,user_id,id,started_at,expires_at) VALUES(?,?,?,?,?)',
+      )
+      .run(GUILD, USER, 'old-run', Date.now(), Date.now() + 600000);
+    expect(
+      (await post('/api/santa/results', { key: 'old-run', elapsedMs: 0 }))
+        .status,
+    ).to.equal(403);
+    expect(
+      store.database
+        .prepare('SELECT COUNT(*) AS n FROM xp_santa_attempts')
+        .get().n,
+    ).to.equal(0);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_santa_bests').get()
+        .n,
+    ).to.equal(0);
+    store.database
+      .prepare(
+        'INSERT INTO xp_quiz_progress(guild_id,user_id,completed) VALUES(?,?,1)',
+      )
+      .run(GUILD, USER);
+    expect(
+      (await (await request(base, config, token, '/api/me')).json())
+        .quizCompleted,
+    ).to.equal(true);
+    expect((await post('/api/santa/runs', { key: 'allowed' })).status).to.equal(
+      200,
+    );
   });
 
   it('rejects missing and old Santa rules on starts and results before touching records', async () => {

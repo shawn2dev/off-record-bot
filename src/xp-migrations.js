@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 26;
+const SCHEMA_VERSION = 27;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -770,6 +770,35 @@ export function migrateXpDatabase(database, onBalanceRounded) {
           guild_id TEXT NOT NULL,user_id TEXT NOT NULL,
           count INTEGER NOT NULL CHECK(count>=1),PRIMARY KEY(guild_id,user_id)
         );
+      `);
+    if (version < 27)
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_quiz_progress (
+          guild_id TEXT NOT NULL,user_id TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts>=0),
+          completed INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1)),
+          PRIMARY KEY(guild_id,user_id)
+        );
+        CREATE TABLE IF NOT EXISTS xp_quiz_completions (
+          id INTEGER PRIMARY KEY,guild_id TEXT NOT NULL,user_id TEXT NOT NULL,
+          session_id TEXT,xp INTEGER NOT NULL CHECK(xp>=0),
+          role_ids_json TEXT NOT NULL,completed_at INTEGER NOT NULL,
+          UNIQUE(guild_id,session_id)
+        );
+        CREATE INDEX IF NOT EXISTS xp_quiz_completion_history
+          ON xp_quiz_completions(guild_id,completed_at DESC,id DESC);
+        INSERT INTO xp_quiz_progress(guild_id,user_id,completed)
+          SELECT guild_id,user_id,1 FROM xp_quiz_rewards WHERE 1
+          ON CONFLICT(guild_id,user_id) DO UPDATE SET completed=1;
+        INSERT INTO xp_quiz_progress(guild_id,user_id,completed)
+          SELECT guild_id,user_id,1 FROM xp_quiz_sessions
+          WHERE state='completed' AND correct>0 AND position=correct
+            AND correct=json_array_length(snapshot_json,'$.questions')
+          ON CONFLICT(guild_id,user_id) DO UPDATE SET completed=1;
+        INSERT OR IGNORE INTO xp_quiz_completions
+          (id,guild_id,user_id,xp,role_ids_json,completed_at)
+          SELECT rowid,guild_id,user_id,xp,role_ids_json,awarded_at
+          FROM xp_quiz_rewards;
       `);
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {
