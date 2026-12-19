@@ -110,7 +110,11 @@ describe('Durable level-range roles', () => {
 
   it('delivers the first Santa reward once, retries pending roles after restart, and respects later manual removal', async () => {
     roles.push({ ...roles[0], id: SANTA_REWARD_ROLE_ID });
-    const game = new XpSantaGame({ store, clock: () => now });
+    const game = new XpSantaGame({
+      store,
+      clock: () => now,
+      logs: economy.logs,
+    });
     game.start(guildId, userId, 'first');
     now += 180000;
     assert.equal(
@@ -181,7 +185,11 @@ describe('Durable level-range roles', () => {
   it('acknowledges an already present Santa reward role without regranting it after removal', async () => {
     roles.push({ ...roles[0], id: SANTA_REWARD_ROLE_ID });
     members.get(userId).roleIds.push(SANTA_REWARD_ROLE_ID);
-    const game = new XpSantaGame({ store, clock: () => now });
+    const game = new XpSantaGame({
+      store,
+      clock: () => now,
+      logs: economy.logs,
+    });
     game.start(guildId, userId, 'existing');
     now += 180000;
     game.finish(guildId, userId, 'existing', 180000);
@@ -539,7 +547,7 @@ describe('Durable level-range roles', () => {
       'DROP TABLE xp_level_role_sweeps; ALTER TABLE xp_jobs DROP COLUMN role_ids_json; PRAGMA user_version=11;',
     );
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 25);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 26);
     assert.deepEqual(
       db.prepare('SELECT * FROM xp_jobs ORDER BY id').all(),
       before,
@@ -575,6 +583,6 @@ describe('Durable level-range roles', () => {
     );
     db.exec('DROP VIEW xp_level_role_sweeps');
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 25);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 26);
   });
 });

@@ -121,12 +121,27 @@ quizzes do not consume
 the future reward entitlement. Correct answers and hints are excluded from
 settings audit records; never put secrets in quiz content.
 
-Select a **quiz reward log** channel in log settings to enqueue a non-pinging
+Select a **quiz/minigame reward log** channel in log settings to enqueue a non-pinging
 Discord log in the same payout transaction. Failed, partial, practice and
 already-rewarded attempts do not produce reward logs. Role tags identify queued
 role rewards, not a guarantee that asynchronous delivery has already finished.
+Santa first-success rewards use the same configured `quiz` channel, delivery
+queue and retry worker, with a distinct title and event key. Enqueueing is atomic
+with the reward; identical retries and subsequent wins never produce another
+log. Existing Santa claims appear in history but are not retroactively logged.
 `GET /api/quiz/rewards` requires `quiz.manage` and returns immutable claims newest
-first, with `before`/`limit` pagination (maximum 50) and no filters. Historical
+first from both quiz and Santa reward tables, with `kind: "quiz" | "santa"`.
+Even quiz IDs and odd Santa IDs provide a unique numeric cursor; pagination
+orders by award time and then ID, not by the independent source row IDs.
+Santa claims carry the fixed 1,225 XP and role entitlement; history reads do
+not write duplicate payout records.
+Schema 26 adds a per-member Santa attempt counter initialized to zero for
+existing members. Each distinct new server-started run increments it atomically
+once, including runs after the member's reward. Idempotent starts and result
+retries do not increment it. No historical attempts are estimated.
+Santa history shows the current cumulative count; its first-payout log records
+the count at award time. Quiz attempts are not counted.
+The endpoint uses `before`/`limit` pagination (maximum 50) and no filters. Historical
 claims remain readable while the command or its log channel is disabled.
 
 Schema 20 adds quiz sessions, one-time reward claims and hint-cleanup records

@@ -31,10 +31,11 @@ export function completeSantaRoleDelivery(store, guildId, userId, roleId) {
 }
 
 export class XpSantaGame {
-  constructor({ store, clock = Date.now }) {
+  constructor({ store, clock = Date.now, logs }) {
     this.store = store;
     this.database = store.database;
     this.clock = clock;
+    this.logs = logs;
   }
 
   start(guildId, userId, id) {
@@ -63,6 +64,12 @@ export class XpSantaGame {
           elapsed_ms=NULL,finished_at=NULL`,
         )
         .run(guildId, userId, id, now, now + SANTA_RUN_TTL_MS);
+      this.database
+        .prepare(
+          `INSERT INTO xp_santa_attempts(guild_id,user_id,count) VALUES(?,?,1)
+          ON CONFLICT(guild_id,user_id) DO UPDATE SET count=count+1`,
+        )
+        .run(guildId, userId);
       return { id };
     });
   }
@@ -137,6 +144,18 @@ export class XpSantaGame {
                 }),
                 now,
               );
+            this.logs.enqueue('quiz', `santa:${userId}`, 'santaReward', {
+              userId,
+              amountXp: SANTA_REWARD_XP,
+              rewardRoleIds: [SANTA_REWARD_ROLE_ID],
+              attempts: this.database
+                .prepare(
+                  `SELECT COALESCE((SELECT count FROM xp_santa_attempts
+                  WHERE guild_id=? AND user_id=?),0) AS count`,
+                )
+                .get(guildId, userId).count,
+              reason: 'SANTA_ROLE_QUEUED',
+            });
           }
         }
       }

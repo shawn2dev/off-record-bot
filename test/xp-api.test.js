@@ -9,6 +9,7 @@ import { Buffer } from 'node:buffer';
 import { Readable } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import { XpStore } from '../src/xp-store.js';
+import { XpLogs } from '../src/xp-logs.js';
 import { XpAuth } from '../src/xp-auth.js';
 import { readXpApiConfig, startXpApi, XpApi } from '../src/xp-api.js';
 import { readXpDashboardUrl } from '../src/xp-api-config.js';
@@ -1000,6 +1001,7 @@ describe('Authenticated HTTP API', () => {
         },
       },
       economy: {
+        logs: new XpLogs(store, { guildId: GUILD, discord: {} }),
         async execute(action, userId, input) {
           calls.push({ action, userId, input });
           if (action === 'settings.update') {

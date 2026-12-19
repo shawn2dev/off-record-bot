@@ -208,7 +208,7 @@ describe('Managed dashboard embeds', () => {
     const member = db.prepare('SELECT * FROM xp_members').get();
     const settings = db.prepare('SELECT * FROM xp_settings').get();
     migrateXpDatabase(db);
-    expect(db.prepare('PRAGMA user_version').get().user_version).to.equal(25);
+    expect(db.prepare('PRAGMA user_version').get().user_version).to.equal(26);
     expect(db.prepare('SELECT * FROM xp_members').get()).to.deep.equal(member);
     expect(db.prepare('SELECT * FROM xp_settings').get()).to.deep.equal(
       settings,

@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { XpStore } from '../src/xp-store.js';
+import { XpLogs } from '../src/xp-logs.js';
 import {
   XpSantaGame,
   SANTA_RUN_TTL_MS,
@@ -15,16 +16,106 @@ describe('Santa survival records', () => {
   let store, game, now;
   const guild = 'guild';
   const user = 'member';
+  const createGame = (target = store) =>
+    new XpSantaGame({
+      store: target,
+      clock: () => now,
+      logs: new XpLogs(target, {
+        guildId: guild,
+        clock: () => now,
+        discord: {},
+      }),
+    });
   beforeEach(() => {
     store = new XpStore(':memory:');
     now = 1000000;
-    game = new XpSantaGame({ store, clock: () => now });
+    game = createGame();
     store.activate(guild, user, now);
   });
   afterEach(() => store.close());
   const failsWith = (action, code) => {
     expect(action).to.throw().with.property('code', code);
   };
+
+  it('counts every distinct new start, including abandoned runs and runs after the first reward, without counting retries', () => {
+    const attempts = () =>
+      store.database
+        .prepare(
+          'SELECT count FROM xp_santa_attempts WHERE guild_id=? AND user_id=?',
+        )
+        .get(guild, user)?.count ?? 0;
+    game.start(guild, user, 'abandoned');
+    game.start(guild, user, 'abandoned');
+    expect(attempts()).to.equal(1);
+    game.start(guild, user, 'failure');
+    game.finish(guild, user, 'failure', 0);
+    game.finish(guild, user, 'failure', 0);
+    expect(attempts()).to.equal(2);
+    game.start(guild, user, 'first-success');
+    now += 120000;
+    game.finish(guild, user, 'first-success', 120000);
+    game.finish(guild, user, 'first-success', 120000);
+    expect(attempts()).to.equal(3);
+    failsWith(
+      () => game.start(guild, user, 'first-success'),
+      'SANTA_RUN_EXPIRED',
+    );
+    expect(attempts()).to.equal(3);
+    game.start(guild, user, 'later-success');
+    now += 120000;
+    game.finish(guild, user, 'later-success', 120000);
+    expect(attempts()).to.equal(4);
+    expect(store.member(guild, user).xp_milli).to.equal(1225000);
+    game.start('another-guild', user, 'separate');
+    expect(attempts()).to.equal(4);
+  });
+
+  it('starts new attempt accounting at migration without estimating old attempts and preserves it through restarts', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'off-record-santa-attempts-'));
+    let disk;
+    try {
+      const path = join(directory, 'xp.sqlite');
+      disk = new XpStore(path);
+      disk.activate(guild, user, now);
+      const old = createGame(disk);
+      old.start(guild, user, 'old-success');
+      now += 120000;
+      old.finish(guild, user, 'old-success', 120000);
+      const balance = disk.member(guild, user).xp_milli;
+      disk.database.exec(
+        'DROP TABLE xp_santa_attempts; PRAGMA user_version=25;',
+      );
+      disk.close();
+      disk = new XpStore(path);
+      expect(
+        disk.database
+          .prepare('SELECT COUNT(*) AS n FROM xp_santa_attempts')
+          .get().n,
+      ).to.equal(0);
+      const updated = createGame(disk);
+      expect(
+        updated.finish(guild, user, 'old-success', 120000).reward.state,
+      ).to.equal('awarded');
+      updated.start(guild, user, 'new-attempt');
+      disk.close();
+      disk = new XpStore(path);
+      const restarted = createGame(disk);
+      restarted.start(guild, user, 'new-attempt');
+      expect(
+        disk.database.prepare('SELECT count FROM xp_santa_attempts').get()
+          .count,
+      ).to.equal(1);
+      restarted.start(guild, user, 'next-attempt');
+      expect(
+        disk.database.prepare('SELECT count FROM xp_santa_attempts').get()
+          .count,
+      ).to.equal(2);
+      expect(disk.member(guild, user).xp_milli).to.equal(balance);
+    } finally {
+      disk?.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
 
   it('requires an owned, current server start and rejects inflated, invalid and altered duplicate scores', () => {
     game.start(guild, user, 'run');
@@ -151,23 +242,19 @@ describe('Santa survival records', () => {
       disk = new XpStore(path);
       expect(
         disk.database.prepare('PRAGMA user_version').get().user_version,
-      ).to.equal(25);
+      ).to.equal(26);
       expect(disk.profile(guild, user)).to.deep.equal(profile);
-      new XpSantaGame({ store: disk, clock: () => now }).start(
-        guild,
-        user,
-        'persistent',
-      );
+      createGame(disk).start(guild, user, 'persistent');
       disk.close();
       disk = new XpStore(path);
       now += 300000;
-      const resumed = new XpSantaGame({ store: disk, clock: () => now });
+      const resumed = createGame(disk);
       resumed.finish(guild, user, 'persistent', 300000);
       disk.close();
       disk = new XpStore(path);
-      expect(
-        new XpSantaGame({ store: disk }).rankings(guild, user).own.elapsedMs,
-      ).to.equal(300000);
+      expect(createGame(disk).rankings(guild, user).own.elapsedMs).to.equal(
+        300000,
+      );
     } finally {
       disk?.close();
       rmSync(directory, { recursive: true, force: true });
@@ -261,7 +348,7 @@ describe('Santa survival records', () => {
       const profile = disk.profile(guild, user);
       disk.close();
       disk = new XpStore(path);
-      const updated = new XpSantaGame({ store: disk, clock: () => now });
+      const updated = createGame(disk);
       expect(disk.profile(guild, user)).to.deep.equal(profile);
       expect(
         updated.finish(guild, user, 'old-success', 240000).reward,
@@ -274,7 +361,7 @@ describe('Santa survival records', () => {
       ).to.equal('awarded');
       disk.close();
       disk = new XpStore(path);
-      const restarted = new XpSantaGame({ store: disk, clock: () => now });
+      const restarted = createGame(disk);
       expect(
         restarted.finish(guild, user, 'new-success', 180000).reward.state,
       ).to.equal('awarded');

@@ -142,7 +142,7 @@ const fieldValue = (key, value) => {
   if (['roleIds', 'rewardRoleIds'].includes(key))
     return value.map((id) => `<@&${id}>`).join(' ');
   if (key === 'forumId') return `<#${value}>`;
-  if (['threshold', 'reactionCount'].includes(key))
+  if (['threshold', 'reactionCount', 'attempts'].includes(key))
     return XP_KO.numberValue(value);
   if (key === 'operation') return XP_KO.logOperations[value];
   if (key === 'forfeited') return XP_KO.logFields.forfeited;

@@ -234,7 +234,7 @@ export class XpApi {
     this.onDatabaseRestore = onDatabaseRestore;
     this.downloads = new Set();
     this.embeds = new XpManagedEmbeds({ store, discord, clock });
-    this.santa = new XpSantaGame({ store, clock });
+    this.santa = new XpSantaGame({ store, clock, logs: economy.logs });
   }
 
   available() {

@@ -19,6 +19,7 @@ import {
 } from '../src/xp-settings.js';
 import { migrateXpDatabase } from '../src/xp-migrations.js';
 import { XpError } from '../src/xp-errors.js';
+import { XpSantaGame, SANTA_REWARD_ROLE_ID } from '../src/xp-santa.js';
 import { EmbedBuilder, escapeMarkdown, MessageFlagsBitField } from 'discord.js';
 
 const guildId = '111111111111111111';
@@ -143,6 +144,128 @@ describe('Durable configured Discord logs', () => {
     }
     expect(error.code).to.equal('LOG_CHANNEL');
     expect(store.settings(guildId, 'logs')).to.deep.equal(before);
+  });
+
+  it('logs first Santa and quiz rewards through the same channel without duplicates or notifications on later wins', async () => {
+    await configure({ quiz: channelId });
+    const game = new XpSantaGame({
+      store,
+      clock: () => now,
+      logs: economy.logs,
+    });
+    game.start(guildId, alice, 'failure');
+    game.finish(guildId, alice, 'failure', 0);
+    expect(records()).to.have.length(0);
+    game.start(guildId, alice, 'first-success');
+    now += 120000;
+    game.finish(guildId, alice, 'first-success', 120000);
+    game.finish(guildId, alice, 'first-success', 120000);
+    game.start(guildId, alice, 'later-success');
+    now += 120000;
+    game.finish(guildId, alice, 'later-success', 120000);
+    expect(records()).to.have.length(1);
+    expect(records()[0]).to.include({
+      kind: 'quiz',
+      event_key: `santa:${alice}`,
+      channel_id: channelId,
+    });
+    await economy.execute('settings.update', XP_OWNER_ID, {
+      section: 'quiz',
+      version: store.settings(guildId, 'quiz').version,
+      patch: {
+        enabled: true,
+        rewardXp: 50,
+        rewardRoleIds: [],
+        questions: [{ prompt: 'Question', answer: 'answer', hint: '' }],
+        ending: { content: 'Done' },
+      },
+    });
+    const quiz = economy.quiz.start(alice, 'quiz-success');
+    economy.quiz.submit(quiz.id, alice, 0, 'answer');
+    expect(records()).to.have.length(2);
+    await economy.logs.tick();
+    await economy.logs.tick();
+    expect(deliveries).to.have.length(2);
+    expect(deliveries.every(({ id }) => id === channelId)).to.equal(true);
+    const santa = deliveries.find(
+      ({ body }) => body.embeds[0].title === '산타 미니게임 성공 보상',
+    ).body;
+    expect(santa.embeds[0].description)
+      .to.include(`<@${alice}>`)
+      .and.include('1,225 xp')
+      .and.include(`<@&${SANTA_REWARD_ROLE_ID}>`)
+      .and.include('도전 횟수')
+      .and.include('대기열');
+    expect(santa.embeds[0].description).to.match(/도전 횟수[^0-9]*2/);
+    expect(santa.allowed_mentions).to.deep.equal({
+      parse: [],
+      replied_user: false,
+    });
+    expect(
+      deliveries.some(
+        ({ body }) => body.embeds[0].title === '퀴즈 전체 정답 보상',
+      ),
+    ).to.equal(true);
+    expect(store.member(guildId, alice).xp_milli).to.equal(11275000);
+  });
+
+  it('does not replay old Santa reward logs when its shared channel is enabled later', async () => {
+    const game = new XpSantaGame({
+      store,
+      clock: () => now,
+      logs: economy.logs,
+    });
+    game.start(guildId, alice, 'old-success');
+    now += 120000;
+    game.finish(guildId, alice, 'old-success', 120000);
+    await configure({ quiz: channelId });
+    game.finish(guildId, alice, 'old-success', 120000);
+    game.start(guildId, alice, 'later-success');
+    now += 120000;
+    game.finish(guildId, alice, 'later-success', 120000);
+    expect(records()).to.have.length(0);
+    expect(economy.quiz.rewards().items[0]).to.include({
+      kind: 'santa',
+      userId: alice,
+      amountXp: 1225,
+      attempts: 2,
+    });
+  });
+
+  it('rolls back the Santa payout and queued role when logging fails, then safely retries once', async () => {
+    await configure({ quiz: channelId });
+    const game = new XpSantaGame({
+      store,
+      clock: () => now,
+      logs: economy.logs,
+    });
+    game.start(guildId, alice, 'retry');
+    now += 120000;
+    const balance = store.member(guildId, alice).xp_milli;
+    store.database.exec(`CREATE TRIGGER fail_santa_log
+      BEFORE INSERT ON xp_log_deliveries WHEN NEW.event_key='santa:${alice}'
+      BEGIN SELECT RAISE(ABORT,'Santa log failure'); END;`);
+    expect(() => game.finish(guildId, alice, 'retry', 120000)).to.throw(
+      'Santa log failure',
+    );
+    expect(store.member(guildId, alice).xp_milli).to.equal(balance);
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_santa_rewards').get()
+        .n,
+    ).to.equal(0);
+    expect(
+      store.database
+        .prepare("SELECT COUNT(*) AS n FROM xp_jobs WHERE kind='levelrole'")
+        .get().n,
+    ).to.equal(0);
+    expect(game.rankings(guildId, alice).own).to.equal(null);
+    store.database.exec('DROP TRIGGER fail_santa_log');
+    expect(game.finish(guildId, alice, 'retry', 120000).reward.state).to.equal(
+      'awarded',
+    );
+    game.finish(guildId, alice, 'retry', 120000);
+    expect(records()).to.have.length(1);
+    expect(store.member(guildId, alice).xp_milli).to.equal(balance + 1225000);
   });
 
   it('backfills quiz logging without overwriting existing channel selections or versions', async () => {
@@ -892,7 +1015,7 @@ describe('Durable configured Discord logs', () => {
     migrateXpDatabase(store.database);
     expect(
       store.database.prepare('PRAGMA user_version').get().user_version,
-    ).to.equal(25);
+    ).to.equal(26);
     expect(snapshot()).to.deep.equal(before);
     expect(records()).to.have.length(0);
   });

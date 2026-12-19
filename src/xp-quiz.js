@@ -21,6 +21,7 @@ import { assertXpDiscordEpoch } from './xp-data-epoch.js';
 import { enqueueLevelRoles } from './xp-level-roles.js';
 import { captureXpLogMessage } from './xp-logs.js';
 import { validEmbedUrl } from './xp-managed-embeds.js';
+import { SANTA_REWARD_XP, SANTA_REWARD_ROLE_ID } from './xp-santa.js';
 
 export const QUIZ_LIMITS = Object.freeze({
   questions: 20,
@@ -337,14 +338,35 @@ export class XpQuiz {
   }
 
   rewards({ before = null, limit = 50 } = {}) {
+    // Even quiz IDs and odd Santa IDs keep the shared cursor unique.
     const rows = this.db
       .prepare(
-        `SELECT rowid AS id,user_id AS userId,xp AS amountXp,
-        role_ids_json AS roleIdsJson,awarded_at AS createdAt
-       FROM xp_quiz_rewards WHERE guild_id=? AND rowid<?
-       ORDER BY rowid DESC LIMIT ?`,
+        `WITH rewards AS (
+          SELECT rowid*2 AS id,user_id AS userId,xp AS amountXp,
+            role_ids_json AS roleIdsJson,awarded_at AS createdAt,'quiz' AS kind,
+            NULL AS attempts
+          FROM xp_quiz_rewards WHERE guild_id=?
+          UNION ALL
+          SELECT s.rowid*2+1 AS id,s.user_id AS userId,? AS amountXp,
+            ? AS roleIdsJson,s.awarded_at AS createdAt,'santa' AS kind,
+            COALESCE(a.count,0) AS attempts
+          FROM xp_santa_rewards s LEFT JOIN xp_santa_attempts a
+            USING(guild_id,user_id) WHERE s.guild_id=?
+        )
+        SELECT * FROM rewards
+        WHERE ? IS NULL OR (createdAt,id) <
+          (SELECT createdAt,id FROM rewards WHERE id=?)
+        ORDER BY createdAt DESC,id DESC LIMIT ?`,
       )
-      .all(this.guildId, before ?? Number.MAX_SAFE_INTEGER, limit + 1);
+      .all(
+        this.guildId,
+        SANTA_REWARD_XP,
+        JSON.stringify([SANTA_REWARD_ROLE_ID]),
+        this.guildId,
+        before,
+        before,
+        limit + 1,
+      );
     const items = rows.slice(0, limit).map(({ roleIdsJson, ...row }) => ({
       ...row,
       rewardRoleIds: JSON.parse(roleIdsJson),

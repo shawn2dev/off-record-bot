@@ -23,6 +23,7 @@ import { createXpDiscord } from '../src/xp-discord.js';
 import { enqueueLevelRoles } from '../src/xp-level-roles.js';
 import { XpApi } from '../src/xp-api.js';
 import { migrateXpDatabase } from '../src/xp-migrations.js';
+import { SANTA_REWARD_ROLE_ID } from '../src/xp-santa.js';
 
 const guildId = '111111111111111111';
 const userId = '222222222222222222';
@@ -536,7 +537,7 @@ describe('Persistent public quizzes', () => {
     migrateXpDatabase(store.database);
     assert.equal(
       store.database.prepare('PRAGMA user_version').get().user_version,
-      25,
+      26,
     );
     assert.deepEqual(
       store.database.prepare(`SELECT ${columns} FROM xp_quiz_sessions`).all(),
@@ -947,10 +948,12 @@ describe('Persistent public quizzes', () => {
     assert.equal(first.nextCursor, first.items[0].id);
     const next = await read(`?limit=1&before=${first.nextCursor}`);
     assert.deepEqual(next.items[0], {
-      id: 1,
+      id: 2,
       userId,
       amountXp: 100,
       createdAt: now,
+      kind: 'quiz',
+      attempts: null,
       rewardRoleIds: [roleId],
     });
     assert.equal(next.nextCursor, null);
@@ -982,11 +985,79 @@ describe('Persistent public quizzes', () => {
     });
     const page = await read();
     assert.equal(page.items.length, 50);
-    assert.equal(page.nextCursor, 2);
+    assert.equal(page.nextCursor, 4);
     const last = await read(`?before=${page.nextCursor}`);
     assert.equal(last.items.length, 1);
     assert.equal(last.items[0].userId, userId);
     assert.equal(last.nextCursor, null);
+  });
+
+  it('merges existing Santa and quiz claims chronologically with unique cursors and stable ties', () => {
+    const other = '666666666666666666';
+    const late = '777777777777777777';
+    const foreign = '999999999999999999';
+    const quiz = store.database.prepare(
+      'INSERT INTO xp_quiz_rewards(guild_id,user_id,xp,role_ids_json,awarded_at) VALUES (?,?,?,?,?)',
+    );
+    const santa = store.database.prepare(
+      'INSERT INTO xp_santa_rewards(guild_id,user_id,run_id,awarded_at) VALUES (?,?,?,?)',
+    );
+    quiz.run(guildId, userId, 100, JSON.stringify([roleId]), now);
+    quiz.run(guildId, XP_OWNER_ID, 0, '[]', now + 100);
+    santa.run(guildId, userId, 'existing-success', now + 200);
+    santa.run(guildId, other, 'tied-success', now + 100);
+    store.database
+      .prepare('INSERT INTO xp_santa_attempts VALUES (?,?,?)')
+      .run(guildId, other, 6);
+    quiz.run(foreign, userId, 999, '[]', now + 1000);
+    santa.run(foreign, other, 'foreign-success', now + 1000);
+    const first = economy.quiz.rewards({ limit: 2 });
+    assert.deepEqual(
+      first.items.map(({ kind, userId: id, amountXp }) => [kind, id, amountXp]),
+      [
+        ['santa', userId, 1225],
+        ['santa', other, 1225],
+      ],
+    );
+    assert.deepEqual(first.items[0].rewardRoleIds, [SANTA_REWARD_ROLE_ID]);
+    assert.deepEqual(
+      first.items.map(({ attempts }) => attempts),
+      [0, 6],
+    );
+    quiz.run(guildId, late, 50, '[]', now + 500);
+    const next = economy.quiz.rewards({
+      limit: 2,
+      before: first.nextCursor,
+    });
+    assert.deepEqual(
+      next.items.map(({ kind, userId: id, amountXp }) => [kind, id, amountXp]),
+      [
+        ['quiz', XP_OWNER_ID, 0],
+        ['quiz', userId, 100],
+      ],
+    );
+    assert.equal(next.nextCursor, null);
+    assert.ok(next.items.every(({ attempts }) => attempts === null));
+    assert.equal(
+      new Set([...first.items, ...next.items].map(({ id }) => id)).size,
+      4,
+    );
+    assert.equal(economy.quiz.rewards().items[0].userId, late);
+    store.database.prepare('UPDATE xp_santa_attempts SET count=count+1').run();
+    assert.equal(
+      economy.quiz
+        .rewards()
+        .items.find(({ kind, userId: id }) => kind === 'santa' && id === other)
+        .attempts,
+      7,
+    );
+    assert.equal(store.member(guildId, userId).xp_milli, 0);
+    assert.equal(
+      store.database
+        .prepare('SELECT COUNT(*) AS n FROM xp_log_deliveries')
+        .get().n,
+      0,
+    );
   });
 
   it('shares three hint uses across five questions, prevents double use, encrypts tokens and deletes at the exact deadline', async () => {

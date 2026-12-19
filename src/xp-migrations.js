@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 25;
+const SCHEMA_VERSION = 26;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -762,6 +762,13 @@ export function migrateXpDatabase(database, onBalanceRounded) {
           guild_id TEXT NOT NULL,user_id TEXT NOT NULL,run_id TEXT NOT NULL,
           awarded_at INTEGER NOT NULL,role_pending INTEGER NOT NULL DEFAULT 1
             CHECK(role_pending IN (0,1)),PRIMARY KEY(guild_id,user_id)
+        );
+      `);
+    if (version < 26)
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_santa_attempts (
+          guild_id TEXT NOT NULL,user_id TEXT NOT NULL,
+          count INTEGER NOT NULL CHECK(count>=1),PRIMARY KEY(guild_id,user_id)
         );
       `);
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
