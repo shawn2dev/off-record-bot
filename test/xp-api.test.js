@@ -1155,6 +1155,52 @@ describe('Authenticated HTTP API', () => {
     }
   });
 
+  it('returns a named first-success reward under concurrent result retries without duplicate XP, then no new reward', async () => {
+    const rewardRoleId = '1583495223873376358';
+    running.api.discord.roles = async () => [
+      { id: rewardRoleId, name: '겨울 선물 도둑' },
+    ];
+    const post = (path, body) =>
+      request(base, config, token, path, {
+        method: 'POST',
+        body: JSON.stringify({ ...body, rulesVersion: 2 }),
+      });
+    await post('/api/santa/runs', { key: 'first-reward' });
+    store.database
+      .prepare(
+        'UPDATE xp_santa_runs SET started_at=started_at-180000 WHERE guild_id=? AND user_id=?',
+      )
+      .run(GUILD, USER);
+    const results = await Promise.all([
+      post('/api/santa/results', { key: 'first-reward', elapsedMs: 180000 }),
+      post('/api/santa/results', { key: 'first-reward', elapsedMs: 180000 }),
+    ]);
+    for (const response of results) {
+      expect(response.status).to.equal(200);
+      expect((await response.json()).reward).to.deep.equal({
+        state: 'awarded',
+        xp: 1225,
+        roleId: rewardRoleId,
+        roleName: '겨울 선물 도둑',
+        rolePending: true,
+      });
+    }
+    expect(store.member(GUILD, USER).xp_milli).to.equal(1225000);
+    await post('/api/santa/runs', { key: 'second-reward' });
+    store.database
+      .prepare(
+        'UPDATE xp_santa_runs SET started_at=started_at-180000 WHERE guild_id=? AND user_id=?',
+      )
+      .run(GUILD, USER);
+    const second = await post('/api/santa/results', {
+      key: 'second-reward',
+      elapsedMs: 180000,
+    });
+    expect(second.status).to.equal(200);
+    expect((await second.json()).reward.state).to.equal('already');
+    expect(store.member(GUILD, USER).xp_milli).to.equal(1225000);
+  });
+
   it('renews through an origin-checked, uncached endpoint without accepting cookies or access tokens as renewal credentials', async () => {
     const result = await request(base, config, refreshToken, '/auth/refresh', {
       method: 'POST',

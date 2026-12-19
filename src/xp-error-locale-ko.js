@@ -1,4 +1,8 @@
 export const XP_ERRORS_KO = Object.freeze({
+  SANTA_ROLE_CONFLICT:
+    '산타 첫 성공 보상 역할은 레벨·포럼·퀴즈 보상, 상점 상품 또는 관리자 역할과 함께 사용할 수 없습니다.',
+  SANTA_ROLE_UNAVAILABLE:
+    '산타 보상 역할을 확인하지 못했습니다. 경험치 보상은 중복 지급되지 않으며, 잠시 후 기록 저장을 다시 시도해 주세요.',
   SANTA_RULES_CHANGED:
     '게임 규칙이 변경되었습니다. 브라우저에서 강력 새로고침(Windows: Ctrl+Shift+R, Mac: Cmd+Shift+R) 후 다시 시작해 주세요.',
   SANTA_RUN_EXPIRED:

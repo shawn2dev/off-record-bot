@@ -42,6 +42,7 @@ import {
 } from './xp.js';
 import { cancelMemberPvp } from './xp-pvp.js';
 import { quizRewardRoleIds, quizSettingsAudit } from './xp-quiz.js';
+import { SANTA_REWARD_ROLE_ID } from './xp-santa.js';
 import { archiveXpHistory, HISTORY_BATCH_INTERVAL_MS } from './xp-history.js';
 
 // Rapid level changes (e.g. consecutive games) collapse into one nickname/role update.
@@ -322,6 +323,25 @@ export class XpStore {
         throw new XpError('CASINO_BAN_ROLE_CONFLICT');
       const forumRoles = forumRewardRoleIds(this, guildId);
       const quizRoles = quizRewardRoleIds(this, guildId);
+      const conflictingRoles =
+        section === 'quiz'
+          ? value.rewardRoleIds
+          : section === 'levelroles'
+            ? value.rules.map((rule) => rule.roleId)
+            : section === 'forumrewards'
+              ? [
+                  ...value.adminRoleIds,
+                  ...value.forums.flatMap((forum) =>
+                    forum.tiers.map((tier) => tier.roleId),
+                  ),
+                ]
+              : section === 'access'
+                ? Object.keys(value.adminRoles)
+                : ['raffle', 'casinoban'].includes(section)
+                  ? value.adminRoleIds
+                  : [];
+      if (conflictingRoles.includes(SANTA_REWARD_ROLE_ID))
+        throw new XpError('SANTA_ROLE_CONFLICT');
       if (section === 'quiz') {
         for (const roleId of value.rewardRoleIds) {
           if (
@@ -814,6 +834,7 @@ export class XpStore {
         'forum_reward',
         'forum_revoke',
         'quiz_reward',
+        'santa_reward',
       ].includes(kind) ||
       ([
         'reset',

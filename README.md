@@ -11,7 +11,7 @@ user-approval commands have been removed from this repository. Local source
 removal does not delete independently deployed applications, remote secrets/KV
 data, historic Discord attachments or existing private local credential files.
 
-## Santa survival leaderboard
+## Santa survival leaderboard and first-success rewards
 
 The separate AEM mini-game uses member-authenticated `POST /api/santa/runs`
 with `{key,rulesVersion:2}` and `POST /api/santa/results` with
@@ -35,6 +35,20 @@ Exact ties share a rank and retain stable first-achieved/user ordering.
 Existing member-name enrichment supplies server nicknames without per-row
 Discord requests. Each round adds two API requests, live membership checks and
 small transactional SQLite writes, but no per-frame traffic or game simulation.
+Schema 25 adds `xp_santa_rewards` without altering XP, settings or rankings.
+Each member's first new result at or above 180,000 ms after the update receives
+1,225 XP and role `1583495223873376358`. Existing winners may earn it on a new
+success; historical finished-run replays are not retroactively rewarded.
+The result, lifetime reward claim, XP ledger (`santa_reward`) and role job
+commit in the same transaction. Identical retries return the same award, and
+subsequent successful runs report `already` without paying again.
+The existing role queue retries initial delivery failures. A durable delivery
+acknowledgment prevents later member events, restarts or wins from restoring a
+role manually removed after successful delivery. This role is reserved from
+level/forum/quiz automation, shop products and administrator-role settings.
+The result exposes the actual role name and pending state; only explicit status
+checks re-read it. Role metadata uses the existing cache and no gameplay polling
+or per-member leaderboard Discord requests are added.
 The existing per-user, IP and edge limits still apply. Deploy this API before
 publishing the game widget; do not replace the canonical dashboard login URL.
 
@@ -1766,7 +1780,7 @@ Keep the AEM game entry point and canonical dashboard URL unchanged; privately
 allow the full Cloudflare game return URL in `XP_DASHBOARD_ALLOWED_URLS`.
 The existing dashboard CORS origin already covers this path.
 The asset packager copies only both standalone shells, allowlisted app/game
-modules, CSS and the Santa JPEG. Binary image bytes are preserved.
+modules, CSS and the three supplied Santa JPEGs. Binary image bytes are preserved.
 It adds the same content-derived version query to both shells' app/CSS URLs,
 every internal module import and local stylesheet imports. Any packaged source change rotates the whole
 graph, so a browser cannot reuse an old proxy-cached login configuration with

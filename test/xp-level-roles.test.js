@@ -13,6 +13,12 @@ import {
 import { XpError } from '../src/xp-errors.js';
 import { xpForLevel } from '../src/xp.js';
 import { migrateXpDatabase } from '../src/xp-migrations.js';
+import {
+  XpSantaGame,
+  SANTA_REWARD_ROLE_ID,
+  pendingSantaRewardRoleIds,
+} from '../src/xp-santa.js';
+import { enqueueLevelRoles } from '../src/xp-level-roles.js';
 
 const guildId = '111111111111111111';
 const userId = '222222222222222222';
@@ -101,6 +107,99 @@ describe('Durable level-range roles', () => {
     for (let i = 0; i < 15; i += 1) await economy.tick();
   };
   const has = (role = roleId) => members.get(userId).roleIds.includes(role);
+
+  it('delivers the first Santa reward once, retries pending roles after restart, and respects later manual removal', async () => {
+    roles.push({ ...roles[0], id: SANTA_REWARD_ROLE_ID });
+    const game = new XpSantaGame({ store, clock: () => now });
+    game.start(guildId, userId, 'first');
+    now += 180000;
+    assert.equal(
+      game.finish(guildId, userId, 'first', 180000).reward.state,
+      'awarded',
+    );
+    const discord = economy.discord;
+    const add = discord.addRole;
+    discord.addRole = async () => {
+      throw new Error('Temporary role delivery failure');
+    };
+    await economy.tick();
+    assert.deepEqual(pendingSantaRewardRoleIds(store, guildId, userId), [
+      SANTA_REWARD_ROLE_ID,
+    ]);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      now += 60000;
+      await economy.tick();
+    }
+    assert.equal(
+      store.database
+        .prepare("SELECT state FROM xp_jobs WHERE kind='levelrole'")
+        .get().state,
+      'review',
+    );
+    assert.equal(
+      game.finish(guildId, userId, 'first', 180000).reward.state,
+      'awarded',
+    );
+    assert.equal(
+      store.database
+        .prepare("SELECT state FROM xp_jobs WHERE kind='levelrole'")
+        .get().state,
+      'pending',
+    );
+    await economy.close();
+    discord.addRole = add;
+    economy = new XpEconomy(store, { guildId, clock: () => now, discord });
+    now += 60000;
+    await drain();
+    assert.equal(has(SANTA_REWARD_ROLE_ID), true);
+    assert.deepEqual(pendingSantaRewardRoleIds(store, guildId, userId), []);
+    members.get(userId).roleIds = [];
+    enqueueLevelRoles(store, guildId, userId, now, [SANTA_REWARD_ROLE_ID]);
+    await drain();
+    assert.equal(has(SANTA_REWARD_ROLE_ID), false);
+    game.start(guildId, userId, 'second');
+    now += 180000;
+    assert.equal(
+      game.finish(guildId, userId, 'second', 180000).reward.state,
+      'already',
+    );
+    assert.equal(store.member(guildId, userId).xp_milli, 1225000);
+    store.leave(guildId, userId, now);
+    members.get(userId).joinedAt = 2;
+    store.activate(guildId, userId, ++now, 2);
+    enqueueLevelRoles(store, guildId, userId, now, [SANTA_REWARD_ROLE_ID]);
+    await drain();
+    assert.equal(has(SANTA_REWARD_ROLE_ID), false);
+    assert.equal(
+      calls.filter(
+        ([action, , id]) => action === 'add' && id === SANTA_REWARD_ROLE_ID,
+      ).length,
+      1,
+    );
+  });
+
+  it('acknowledges an already present Santa reward role without regranting it after removal', async () => {
+    roles.push({ ...roles[0], id: SANTA_REWARD_ROLE_ID });
+    members.get(userId).roleIds.push(SANTA_REWARD_ROLE_ID);
+    const game = new XpSantaGame({ store, clock: () => now });
+    game.start(guildId, userId, 'existing');
+    now += 180000;
+    game.finish(guildId, userId, 'existing', 180000);
+    await drain();
+    assert.deepEqual(pendingSantaRewardRoleIds(store, guildId, userId), []);
+    members.get(userId).roleIds = [];
+    enqueueLevelRoles(store, guildId, userId, now, [SANTA_REWARD_ROLE_ID]);
+    await drain();
+    assert.equal(has(SANTA_REWARD_ROLE_ID), false);
+    assert.equal(calls.length, 0);
+  });
+
+  it('reserves the Santa role against level automation that could regrant or remove a one-time reward', async () => {
+    roles.push({ ...roles[0], id: SANTA_REWARD_ROLE_ID });
+    await assert.rejects(configure([rule(0, null, SANTA_REWARD_ROLE_ID)]), {
+      code: 'SANTA_ROLE_CONFLICT',
+    });
+  });
 
   it('is disabled by default and enforces exact rule shape, unique roles and exclusive removal levels', () => {
     assert.deepEqual(defaultXpSettings('levelroles'), {
@@ -440,7 +539,7 @@ describe('Durable level-range roles', () => {
       'DROP TABLE xp_level_role_sweeps; ALTER TABLE xp_jobs DROP COLUMN role_ids_json; PRAGMA user_version=11;',
     );
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 24);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 25);
     assert.deepEqual(
       db.prepare('SELECT * FROM xp_jobs ORDER BY id').all(),
       before,
@@ -476,6 +575,6 @@ describe('Durable level-range roles', () => {
     );
     db.exec('DROP VIEW xp_level_role_sweeps');
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 24);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 25);
   });
 });

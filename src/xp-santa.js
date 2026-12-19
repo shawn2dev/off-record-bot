@@ -1,11 +1,34 @@
 import { XpApiError } from './xp-api-errors.js';
+import { enqueueLevelRoles } from './xp-level-roles.js';
 
 export const SANTA_RUN_TTL_MS = 24 * 60 * 60 * 1000;
 export const SANTA_RULES_VERSION = 2;
+export const SANTA_SUCCESS_MS = 180000;
+export const SANTA_REWARD_XP = 1225;
+export const SANTA_REWARD_ROLE_ID = '1583495223873376358';
 const CLOCK_TOLERANCE_MS = 1000;
 const activeScores = `
   FROM xp_santa_bests s JOIN xp_members m USING(guild_id,user_id)
   WHERE s.guild_id=? AND m.active=1`;
+
+export function pendingSantaRewardRoleIds(store, guildId, userId) {
+  return store.database
+    .prepare(
+      'SELECT 1 FROM xp_santa_rewards WHERE guild_id=? AND user_id=? AND role_pending=1',
+    )
+    .get(guildId, userId)
+    ? [SANTA_REWARD_ROLE_ID]
+    : [];
+}
+
+export function completeSantaRoleDelivery(store, guildId, userId, roleId) {
+  if (roleId !== SANTA_REWARD_ROLE_ID) return;
+  store.database
+    .prepare(
+      'UPDATE xp_santa_rewards SET role_pending=0 WHERE guild_id=? AND user_id=?',
+    )
+    .run(guildId, userId);
+}
 
 export class XpSantaGame {
   constructor({ store, clock = Date.now }) {
@@ -83,8 +106,71 @@ export class XpSantaGame {
             WHERE excluded.elapsed_ms>xp_santa_bests.elapsed_ms`,
           )
           .run(guildId, userId, elapsedMs, now);
+        if (elapsedMs >= SANTA_SUCCESS_MS) {
+          const claim = this.database
+            .prepare(
+              `INSERT INTO xp_santa_rewards(guild_id,user_id,run_id,awarded_at)
+              VALUES(?,?,?,?) ON CONFLICT(guild_id,user_id) DO NOTHING`,
+            )
+            .run(guildId, userId, id, now);
+          if (claim.changes) {
+            this.store.applyXp(guildId, userId, SANTA_REWARD_XP * 1000, {
+              key: 'santa:first-success',
+              kind: 'santa_reward',
+              timestamp: now,
+            });
+            enqueueLevelRoles(this.store, guildId, userId, now, [
+              SANTA_REWARD_ROLE_ID,
+            ]);
+            this.database
+              .prepare(
+                `INSERT INTO xp_audit(guild_id,actor_id,action,details_json,created_at)
+                VALUES(?,?,'santa.reward',?,?)`,
+              )
+              .run(
+                guildId,
+                userId,
+                JSON.stringify({
+                  amountXp: SANTA_REWARD_XP,
+                  roleIds: [SANTA_REWARD_ROLE_ID],
+                  runId: id,
+                }),
+                now,
+              );
+          }
+        }
       }
-      return this.rankings(guildId, userId);
+      const claim =
+        elapsedMs >= SANTA_SUCCESS_MS
+          ? this.database
+              .prepare(
+                'SELECT run_id,role_pending FROM xp_santa_rewards WHERE guild_id=? AND user_id=?',
+              )
+              .get(guildId, userId)
+          : null;
+      if (claim?.role_pending && claim.run_id === id) {
+        const queued = this.database
+          .prepare(
+            `SELECT 1 FROM xp_jobs WHERE guild_id=? AND user_id=? AND kind='levelrole'
+            AND state IN ('pending','processing')`,
+          )
+          .get(guildId, userId);
+        if (!queued)
+          enqueueLevelRoles(this.store, guildId, userId, now, [
+            SANTA_REWARD_ROLE_ID,
+          ]);
+      }
+      return {
+        ...this.rankings(guildId, userId),
+        reward: claim
+          ? {
+              state: claim.run_id === id ? 'awarded' : 'already',
+              xp: SANTA_REWARD_XP,
+              roleId: SANTA_REWARD_ROLE_ID,
+              rolePending: Boolean(claim.role_pending),
+            }
+          : null,
+      };
     });
   }
 

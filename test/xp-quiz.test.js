@@ -536,7 +536,7 @@ describe('Persistent public quizzes', () => {
     migrateXpDatabase(store.database);
     assert.equal(
       store.database.prepare('PRAGMA user_version').get().user_version,
-      24,
+      25,
     );
     assert.deepEqual(
       store.database.prepare(`SELECT ${columns} FROM xp_quiz_sessions`).all(),

@@ -42,7 +42,9 @@ const files = [
   'scripts/off-record-santa-media.js',
   'widgets/off-record/off-record.css',
   'widgets/santa-game/santa-game.css',
-  'widgets/santa-game/santa.jpg',
+  'widgets/santa-game/portrait.jpg',
+  'widgets/santa-game/success.jpg',
+  'widgets/santa-game/failure.jpg',
 ];
 const contents = new Map();
 const hash = createHash('sha256');
@@ -80,6 +82,11 @@ function versioned(file, content) {
       .toString('utf8')
       .replace(
         /(\bfrom\s+|\bimport\s*(?:\(\s*)?)(['"])([^'"]+)\2/g,
+        (_, prefix, quote, reference) =>
+          `${prefix}${quote}${assetReference(file, reference)}${quote}`,
+      )
+      .replace(
+        /(\bnew URL\(\s*)(['"])([^'"]+)\2(?=,\s*import\.meta\.url\))/g,
         (_, prefix, quote, reference) =>
           `${prefix}${quote}${assetReference(file, reference)}${quote}`,
       );

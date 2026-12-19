@@ -2,6 +2,11 @@ import { XpError } from './xp-errors.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { assertSafeShopRole } from './xp-role-policy.js';
 import {
+  SANTA_REWARD_ROLE_ID,
+  completeSantaRoleDelivery,
+  pendingSantaRewardRoleIds,
+} from './xp-santa.js';
+import {
   completeQuizRoleDelivery,
   pendingQuizRewardRoleIds,
   quizRewardRoleIds,
@@ -49,6 +54,7 @@ export function enqueueLevelRoles(
       ...(config.enabled ? config.rules.map((rule) => rule.roleId) : []),
       ...memberForumRoleIds(store, guildId, userId),
       ...pendingQuizRewardRoleIds(store, guildId, userId),
+      ...pendingSantaRewardRoleIds(store, guildId, userId),
       ...pendingLevelRoleIds(store, guildId, userId),
     ]),
   ];
@@ -178,6 +184,9 @@ export async function runLevelRoleJob(economy, job) {
     const pendingQuizRoles = new Set(
       pendingQuizRewardRoleIds(store, guildId, job.user_id),
     );
+    const pendingSantaRoles = new Set(
+      pendingSantaRewardRoleIds(store, guildId, job.user_id),
+    );
     const guard = () => {
       economy.assertAvailable();
       economy.assertGeneration(member, job);
@@ -199,14 +208,21 @@ export async function runLevelRoleJob(economy, job) {
     for (const roleId of JSON.parse(job.role_ids_json)) {
       guard();
       const quizRole = quizRoles.has(roleId);
-      if (quizRole && !pendingQuizRoles.has(roleId)) continue;
+      const santaRole = roleId === SANTA_REWARD_ROLE_ID;
+      const rewardRole = quizRole || santaRole;
+      if (
+        rewardRole &&
+        !pendingQuizRoles.has(roleId) &&
+        !pendingSantaRoles.has(roleId)
+      )
+        continue;
       const role = roles.find((item) => item.id === roleId);
       const rule =
         settings.value.enabled &&
         settings.value.rules.find((item) => item.roleId === roleId);
       const forumRole = isForumRewardRole(store, guildId, roleId);
       const desired = () => {
-        if (quizRoles.has(roleId)) return true;
+        if (rewardRole) return true;
         if (forumRole)
           return forumRoleDesired(store, guildId, job.user_id, roleId);
         const level = store.profile(guildId, job.user_id).level;
@@ -220,6 +236,8 @@ export async function runLevelRoleJob(economy, job) {
       if (member.roleIds.includes(roleId) === shouldHave) {
         if (quizRole)
           completeQuizRoleDelivery(store, guildId, job.user_id, roleId);
+        if (santaRole)
+          completeSantaRoleDelivery(store, guildId, job.user_id, roleId);
         continue;
       }
       if (!role && !shouldHave) continue;
@@ -244,9 +262,12 @@ export async function runLevelRoleJob(economy, job) {
       expected.guard();
       if (shouldHave) await discord.addRole(job.user_id, roleId, expected);
       else await discord.removeRole(job.user_id, roleId, expected);
-      if (quizRole) {
+      if (rewardRole) {
         guard();
-        completeQuizRoleDelivery(store, guildId, job.user_id, roleId);
+        if (quizRole)
+          completeQuizRoleDelivery(store, guildId, job.user_id, roleId);
+        if (santaRole)
+          completeSantaRoleDelivery(store, guildId, job.user_id, roleId);
       }
       member = await economy.trusted(job.user_id);
       guard();

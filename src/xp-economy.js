@@ -22,6 +22,7 @@ import { XpRaffles } from './xp-raffles.js';
 import { assertSafeShopRole, isUnsafeShopRole } from './xp-role-policy.js';
 import { XpForumRewards, forumRewardRoleIds } from './xp-forum-rewards.js';
 import { XpQuiz, quizRewardRoleIds } from './xp-quiz.js';
+import { SANTA_REWARD_ROLE_ID } from './xp-santa.js';
 import { XpLogs } from './xp-logs.js';
 import { XpPvp } from './xp-pvp.js';
 import { XpBotControl } from './xp-bot-control.js';
@@ -914,6 +915,7 @@ export class XpEconomy {
         fail('FORUM_ROLE_CONFLICT');
       if (quizRewardRoleIds(this.store, this.guildId).includes(product.roleId))
         fail('QUIZ_ROLE_CONFLICT');
+      if (product.roleId === SANTA_REWARD_ROLE_ID) fail('SANTA_ROLE_CONFLICT');
       this.assertCategory(product.categoryId);
       const previous = id
         ? this.db

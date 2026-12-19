@@ -45,11 +45,13 @@ const fixture = {
   'scripts/off-record-santa-engine.js': 'export default class SantaGame {}',
   'scripts/off-record-santa-audio.js': 'export default class SantaAudio {}',
   'scripts/off-record-santa-media.js':
-    "export default new URL('../widgets/santa-game/santa.jpg', import.meta.url).href;",
+    "export default { portrait: new URL('../widgets/santa-game/portrait.jpg', import.meta.url).href, success: new URL('../widgets/santa-game/success.jpg', import.meta.url).href, failure: new URL('../widgets/santa-game/failure.jpg', import.meta.url).href };",
   'widgets/off-record/off-record.css': '.off-record { display: block; }',
   'widgets/santa-game/santa-game.css':
     '@import url("../off-record/off-record.css");',
-  'widgets/santa-game/santa.jpg': Buffer.from([255, 216, 255, 0, 128, 254]),
+  'widgets/santa-game/portrait.jpg': Buffer.from([255, 216, 255, 0, 128, 254]),
+  'widgets/santa-game/success.jpg': Buffer.from([255, 216, 255, 1, 128, 254]),
+  'widgets/santa-game/failure.jpg': Buffer.from([255, 216, 255, 2, 128, 254]),
 };
 
 describe('Dashboard asset versioning', () => {
@@ -132,11 +134,16 @@ describe('Dashboard asset versioning', () => {
     expect(read('widgets/santa-game/santa-game.css')).to.include(
       `../off-record/off-record.css?v=${first}`,
     );
-    expect(
-      readFileSync(join(output, 'widgets/santa-game/santa.jpg')).equals(
-        fixture['widgets/santa-game/santa.jpg'],
-      ),
-    ).to.equal(true);
+    for (const name of ['portrait', 'success', 'failure']) {
+      expect(
+        readFileSync(join(output, `widgets/santa-game/${name}.jpg`)).equals(
+          fixture[`widgets/santa-game/${name}.jpg`],
+        ),
+      ).to.equal(true);
+      expect(read('scripts/off-record-santa-media.js')).to.include(
+        `../widgets/santa-game/${name}.jpg?v=${first}`,
+      );
+    }
     writeFileSync(
       join(source, 'scripts/off-record-santa-engine.js'),
       'export default class UpdatedSantaGame {}',

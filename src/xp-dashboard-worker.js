@@ -17,7 +17,9 @@ const paths = new Set([
   '/scripts/off-record-santa-audio.js',
   '/scripts/off-record-santa-media.js',
   '/widgets/santa-game/santa-game.css',
-  '/widgets/santa-game/santa.jpg',
+  '/widgets/santa-game/portrait.jpg',
+  '/widgets/santa-game/success.jpg',
+  '/widgets/santa-game/failure.jpg',
 ]);
 const policy = [
   "default-src 'none'",

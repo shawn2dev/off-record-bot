@@ -682,9 +682,16 @@ export class XpApi {
         throw new XpApiError('SANTA_RULES_CHANGED', 409);
       }
       requireKey(body);
-      return finish
+      const result = finish
         ? this.santa.finish(guildId, actor.userId, body.key, body.elapsedMs)
         : this.santa.start(guildId, actor.userId, body.key);
+      if (result.reward?.state === 'awarded') {
+        const roles = await this.discord.roles({ cached: true });
+        const role = roles.find((item) => item.id === result.reward.roleId);
+        if (!role) throw new XpApiError('SANTA_ROLE_UNAVAILABLE', 503);
+        result.reward.roleName = role.name;
+      }
+      return result;
     }
     if (path.startsWith('/api/embeds/')) {
       requirePermission('embeds.manage');
