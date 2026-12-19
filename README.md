@@ -14,7 +14,11 @@ data, historic Discord attachments or existing private local credential files.
 ## Santa survival leaderboard
 
 The separate AEM mini-game uses member-authenticated `POST /api/santa/runs`
-with `{key}` and `POST /api/santa/results` with `{key,elapsedMs}`. No request may
+with `{key,rulesVersion:2}` and `POST /api/santa/results` with
+`{key,elapsedMs,rulesVersion:2}`. Missing/old rules return `SANTA_RULES_CHANGED`
+with hard-refresh guidance rather than adding scores from the old game.
+The three-minute release resets only Santa runs/bests, once, after a protected
+database backup; it does not migrate or delete XP/quiz data. No request may
 choose its user or guild. Schema 24 adds one current/recent run and one personal
 best per guild/member, with indexed expiry and ranking lookups; XP, rewards and
 quiz data are unchanged. Starts prune at most 100 expired runs.

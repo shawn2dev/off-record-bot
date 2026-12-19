@@ -1,6 +1,7 @@
 import { XpApiError } from './xp-api-errors.js';
 
 export const SANTA_RUN_TTL_MS = 24 * 60 * 60 * 1000;
+export const SANTA_RULES_VERSION = 2;
 const CLOCK_TOLERANCE_MS = 1000;
 const activeScores = `
   FROM xp_santa_bests s JOIN xp_members m USING(guild_id,user_id)

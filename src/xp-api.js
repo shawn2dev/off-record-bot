@@ -20,7 +20,7 @@ import { readXpApiConfig } from './xp-api-config.js';
 import { ROLE_PERMISSION_CATALOG } from './xp-role-policy.js';
 import { xpDataEpoch } from './xp-data-epoch.js';
 import { XpManagedEmbeds } from './xp-managed-embeds.js';
-import { XpSantaGame } from './xp-santa.js';
+import { SANTA_RULES_VERSION, XpSantaGame } from './xp-santa.js';
 import {
   HOSTING_CHUNK_BYTES,
   hostingChunkPath,
@@ -675,9 +675,12 @@ export class XpApi {
       const finish = path === '/api/santa/results';
       assertBody(
         body,
-        finish ? ['key', 'elapsedMs'] : ['key'],
+        finish ? ['key', 'elapsedMs', 'rulesVersion'] : ['key', 'rulesVersion'],
         finish ? ['key', 'elapsedMs'] : ['key'],
       );
+      if (body.rulesVersion !== SANTA_RULES_VERSION) {
+        throw new XpApiError('SANTA_RULES_CHANGED', 409);
+      }
       requireKey(body);
       return finish
         ? this.santa.finish(guildId, actor.userId, body.key, body.elapsedMs)

@@ -1052,19 +1052,21 @@ describe('Authenticated HTTP API', () => {
         body: JSON.stringify(body),
       });
     expect(
-      (await post('/api/santa/runs', { key: 'run' }, null)).status,
+      (await post('/api/santa/runs', { key: 'run', rulesVersion: 2 }, null))
+        .status,
     ).to.equal(401);
     store.rememberMemberNames(GUILD, [
       { userId: USER, displayName: '서버 별명' },
     ]);
-    expect((await post('/api/santa/runs', { key: 'run' })).status).to.equal(
-      200,
-    );
+    expect(
+      (await post('/api/santa/runs', { key: 'run', rulesVersion: 2 })).status,
+    ).to.equal(200);
     expect(
       (
         await post('/api/santa/results?guildId=other', {
           key: 'run',
           elapsedMs: 0,
+          rulesVersion: 2,
         })
       ).status,
     ).to.equal(400);
@@ -1073,16 +1075,24 @@ describe('Authenticated HTTP API', () => {
         await post('/api/santa/results', {
           key: 'run',
           elapsedMs: 0,
+          rulesVersion: 2,
           userId: XP_OWNER_ID,
         })
       ).status,
     ).to.equal(400);
     expect(
-      (await post('/api/santa/results', { key: 'run', elapsedMs: '0' })).status,
+      (
+        await post('/api/santa/results', {
+          key: 'run',
+          elapsedMs: '0',
+          rulesVersion: 2,
+        })
+      ).status,
     ).to.equal(400);
     const saved = await post('/api/santa/results', {
       key: 'run',
       elapsedMs: 0,
+      rulesVersion: 2,
     });
     expect(saved.status).to.equal(200);
     expect(saved.headers.get('Cache-Control')).to.include('no-store');
@@ -1095,16 +1105,54 @@ describe('Authenticated HTTP API', () => {
       rank: 1,
     });
     expect(
-      (await post('/api/santa/results', { key: 'run', elapsedMs: 0 })).status,
+      (
+        await post('/api/santa/results', {
+          key: 'run',
+          elapsedMs: 0,
+          rulesVersion: 2,
+        })
+      ).status,
     ).to.equal(200);
     expect(
-      (await post('/api/santa/results', { key: 'run', elapsedMs: 1 })).status,
+      (
+        await post('/api/santa/results', {
+          key: 'run',
+          elapsedMs: 1,
+          rulesVersion: 2,
+        })
+      ).status,
     ).to.equal(409);
     membership = null;
-    expect((await post('/api/santa/runs', { key: 'blocked' })).status).to.equal(
-      403,
-    );
+    expect(
+      (await post('/api/santa/runs', { key: 'blocked', rulesVersion: 2 }))
+        .status,
+    ).to.equal(403);
     expect(calls).to.deep.equal([]);
+  });
+
+  it('rejects missing and old Santa rules on starts and results before touching records', async () => {
+    for (const path of ['/api/santa/runs', '/api/santa/results']) {
+      for (const rules of [{}, { rulesVersion: 1 }]) {
+        const response = await request(base, config, token, path, {
+          method: 'POST',
+          body: JSON.stringify({
+            key: 'outdated',
+            ...(path.endsWith('results') ? { elapsedMs: 0 } : {}),
+            ...rules,
+          }),
+        });
+        expect(response.status).to.equal(409);
+        expect((await response.json()).error.code).to.equal(
+          'SANTA_RULES_CHANGED',
+        );
+      }
+    }
+    for (const table of ['xp_santa_runs', 'xp_santa_bests']) {
+      expect(
+        store.database.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()
+          .count,
+      ).to.equal(0);
+    }
   });
 
   it('renews through an origin-checked, uncached endpoint without accepting cookies or access tokens as renewal credentials', async () => {

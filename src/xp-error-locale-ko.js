@@ -1,4 +1,6 @@
 export const XP_ERRORS_KO = Object.freeze({
+  SANTA_RULES_CHANGED:
+    '게임 규칙이 변경되었습니다. 브라우저에서 강력 새로고침(Windows: Ctrl+Shift+R, Mac: Cmd+Shift+R) 후 다시 시작해 주세요.',
   SANTA_RUN_EXPIRED:
     '게임 기록 등록 시간이 만료되었거나 다른 게임을 시작했습니다. 다시 도전해 주세요.',
   SANTA_SCORE_INVALID:
