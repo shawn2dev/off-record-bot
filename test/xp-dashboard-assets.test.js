@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { afterEach, beforeEach, describe, it } from 'mocha';
 import { execFileSync } from 'node:child_process';
+import { Buffer } from 'node:buffer';
 import {
   mkdirSync,
   mkdtempSync,
@@ -21,6 +22,8 @@ const script = fileURLToPath(
 const fixture = {
   'dashboard.html':
     '<link rel="stylesheet" href="/widgets/off-record/off-record.css"><script type="module" src="/scripts/off-record-standalone.js"></script>',
+  'santa.html':
+    '<link rel="stylesheet" href="/widgets/santa-game/santa-game.css"><script type="module" src="/scripts/off-record-santa-standalone.js"></script>',
   'scripts/off-record-auth.js':
     "import { APP_PATH } from './off-record-config.js';\nimport ApiError from './off-record-error.js';",
   'scripts/off-record-config.js':
@@ -34,7 +37,19 @@ const fixture = {
   'scripts/off-record-locale.js': 'export default {};',
   'scripts/off-record-standalone.js':
     "import './off-record-auth.js';\nimport('./off-record-dashboard.js');",
+  'scripts/off-record-santa-standalone.js':
+    "import './off-record-auth.js';\nimport './off-record-santa-page.js';",
+  'scripts/off-record-santa-page.js': "import('./off-record-santa-game.js');",
+  'scripts/off-record-santa-game.js':
+    "import './off-record-santa-engine.js';\nimport './off-record-santa-audio.js';\nimport './off-record-santa-media.js';",
+  'scripts/off-record-santa-engine.js': 'export default class SantaGame {}',
+  'scripts/off-record-santa-audio.js': 'export default class SantaAudio {}',
+  'scripts/off-record-santa-media.js':
+    "export default new URL('../widgets/santa-game/santa.jpg', import.meta.url).href;",
   'widgets/off-record/off-record.css': '.off-record { display: block; }',
+  'widgets/santa-game/santa-game.css':
+    '@import url("../off-record/off-record.css");',
+  'widgets/santa-game/santa.jpg': Buffer.from([255, 216, 255, 0, 128, 254]),
 };
 
 describe('Dashboard asset versioning', () => {
@@ -75,7 +90,9 @@ describe('Dashboard asset versioning', () => {
       `/widgets/off-record/off-record.css?v=${current}`,
     );
     for (const [file, content] of Object.entries(fixture)) {
-      expect(readFileSync(join(source, file), 'utf8')).to.equal(content);
+      expect(
+        readFileSync(join(source, file)).equals(Buffer.from(content)),
+      ).to.equal(true);
       if (!file.endsWith('.js')) continue;
       const imports = [
         ...content.matchAll(
@@ -96,9 +113,45 @@ describe('Dashboard asset versioning', () => {
         'scripts',
         'widgets',
         'widgets/off-record',
+        'widgets/santa-game',
         ...Object.keys(fixture),
         'scripts/off-record-profile-emblems.js',
       ].sort(),
+    );
+  });
+
+  it('versions both shells, lazy game imports and shared CSS together while preserving image bytes', () => {
+    build();
+    const first = version();
+    expect(read('santa.html')).to.include(
+      `/scripts/off-record-santa-standalone.js?v=${first}`,
+    );
+    expect(read('santa.html')).to.include(
+      `/widgets/santa-game/santa-game.css?v=${first}`,
+    );
+    expect(read('widgets/santa-game/santa-game.css')).to.include(
+      `../off-record/off-record.css?v=${first}`,
+    );
+    expect(
+      readFileSync(join(output, 'widgets/santa-game/santa.jpg')).equals(
+        fixture['widgets/santa-game/santa.jpg'],
+      ),
+    ).to.equal(true);
+    writeFileSync(
+      join(source, 'scripts/off-record-santa-engine.js'),
+      'export default class UpdatedSantaGame {}',
+    );
+    build();
+    const changed = version();
+    expect(changed).not.to.equal(first);
+    expect(read('santa.html')).to.include(
+      `/scripts/off-record-santa-standalone.js?v=${changed}`,
+    );
+    expect(read('scripts/off-record-santa-page.js')).to.include(
+      `./off-record-santa-game.js?v=${changed}`,
+    );
+    expect(read('scripts/off-record-santa-game.js')).to.include(
+      `./off-record-santa-engine.js?v=${changed}`,
     );
   });
 

@@ -1760,9 +1760,15 @@ do not replace the default account used by the API/VPC Worker.
 `deploy/dashboard/wrangler.toml` retains the retired Worker configuration in the
 original account; deploying it must keep public and preview URLs disabled.
 Routine frontend updates deploy only the official public configuration.
-The asset packager copies only the standalone app shell, app modules and CSS.
-It adds the same content-derived version query to the shell's app/CSS URLs
-and every internal module import. Any packaged source change rotates the whole
+The same Worker also serves the member-only Santa game at `/events/santa`,
+using a separate `santa.html` shell and the existing game/member-gate modules.
+Keep the AEM game entry point and canonical dashboard URL unchanged; privately
+allow the full Cloudflare game return URL in `XP_DASHBOARD_ALLOWED_URLS`.
+The existing dashboard CORS origin already covers this path.
+The asset packager copies only both standalone shells, allowlisted app/game
+modules, CSS and the Santa JPEG. Binary image bytes are preserved.
+It adds the same content-derived version query to both shells' app/CSS URLs,
+every internal module import and local stylesheet imports. Any packaged source change rotates the whole
 graph, so a browser cannot reuse an old proxy-cached login configuration with
 the current app. A previously cached HTML page may still require one hard reload.
 Source files and public configuration are not modified by packaging.

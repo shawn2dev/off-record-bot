@@ -83,6 +83,14 @@ describe('Privacy-preserving dashboard Worker', () => {
       '/scripts/off-record-profile-emblems.js',
       '/scripts/off-record-standalone.js',
       '/widgets/off-record/off-record.css',
+      '/scripts/off-record-santa-standalone.js',
+      '/scripts/off-record-santa-page.js',
+      '/scripts/off-record-santa-game.js',
+      '/scripts/off-record-santa-engine.js',
+      '/scripts/off-record-santa-audio.js',
+      '/scripts/off-record-santa-media.js',
+      '/widgets/santa-game/santa-game.css',
+      '/widgets/santa-game/santa.jpg',
     ]) {
       const response = await worker.fetch(request(path, { method: 'HEAD' }), {
         ASSETS: { fetch },
@@ -90,7 +98,31 @@ describe('Privacy-preserving dashboard Worker', () => {
       expect(response.status).to.equal(200);
       expect(fetch.lastCall.args[0].method).to.equal('HEAD');
     }
-    expect(fetch.callCount).to.equal(9);
+    expect(fetch.callCount).to.equal(17);
+  });
+
+  it('serves the separate game shell for GET and HEAD without forwarding OAuth data to asset storage', async () => {
+    const fetch = sinon.stub().resolves(new Response(null));
+    for (const method of ['GET', 'HEAD']) {
+      const response = await worker.fetch(
+        request('/events/santa?offrecord_code=one-use', {
+          method,
+          headers: { Cookie: 'private-cookie' },
+        }),
+        { ASSETS: { fetch } },
+      );
+      expect(fetch.lastCall.args[0].url).to.equal(`${origin}/santa.html`);
+      expect(fetch.lastCall.args[0].method).to.equal(method);
+      expect([...fetch.lastCall.args[0].headers]).to.deep.equal([]);
+      expect(response.status).to.equal(200);
+      expect(response.headers.get('Content-Type')).to.equal(
+        'text/html; charset=utf-8',
+      );
+      expect(response.headers.get('Cache-Control')).to.equal('no-store');
+      expect(response.headers.get('Content-Security-Policy')).to.include(
+        "script-src 'self'",
+      );
+    }
   });
 
   it('serves versioned app modules without forwarding version or callback parameters to asset storage', async () => {
@@ -121,6 +153,7 @@ describe('Privacy-preserving dashboard Worker', () => {
       '/scripts/aem.js',
       '/scripts/scripts.js',
       '/dashboard.html',
+      '/santa.html',
       '/dashboard',
       '/dashboard/',
       '/api/me',

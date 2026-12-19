@@ -25,6 +25,7 @@ if (process.argv.includes('--generate-profile-emblems')) {
 }
 const files = [
   'dashboard.html',
+  'santa.html',
   'scripts/off-record-auth.js',
   'scripts/off-record-config.js',
   'scripts/off-record-core.js',
@@ -33,15 +34,23 @@ const files = [
   'scripts/off-record-locale.js',
   emblemFile,
   'scripts/off-record-standalone.js',
+  'scripts/off-record-santa-standalone.js',
+  'scripts/off-record-santa-page.js',
+  'scripts/off-record-santa-game.js',
+  'scripts/off-record-santa-engine.js',
+  'scripts/off-record-santa-audio.js',
+  'scripts/off-record-santa-media.js',
   'widgets/off-record/off-record.css',
+  'widgets/santa-game/santa-game.css',
+  'widgets/santa-game/santa.jpg',
 ];
 const contents = new Map();
 const hash = createHash('sha256');
 for (const file of files) {
   if (!(await stat(join(source, file))).isFile())
     throw new Error(`Missing dashboard source asset: ${file}`);
-  const content = await readFile(join(source, file), 'utf8');
-  if (file === emblemFile && content !== emblemModule)
+  const content = await readFile(join(source, file));
+  if (file === emblemFile && content.toString('utf8') !== emblemModule)
     throw new Error(
       'Profile emblems are stale. Run npm run dashboard:build -- --generate-profile-emblems.',
     );
@@ -59,17 +68,29 @@ function assetReference(file, reference) {
 
 function versioned(file, content) {
   if (file.endsWith('.html'))
-    return content.replace(
-      /(\b(?:src|href)=)(['"])([^'"]+)\2/g,
-      (_, prefix, quote, reference) =>
-        `${prefix}${quote}${assetReference(file, reference)}${quote}`,
-    );
+    return content
+      .toString('utf8')
+      .replace(
+        /(\b(?:src|href)=)(['"])([^'"]+)\2/g,
+        (_, prefix, quote, reference) =>
+          `${prefix}${quote}${assetReference(file, reference)}${quote}`,
+      );
   if (file.endsWith('.js'))
-    return content.replace(
-      /(\bfrom\s+|\bimport\s*(?:\(\s*)?)(['"])([^'"]+)\2/g,
-      (_, prefix, quote, reference) =>
-        `${prefix}${quote}${assetReference(file, reference)}${quote}`,
-    );
+    return content
+      .toString('utf8')
+      .replace(
+        /(\bfrom\s+|\bimport\s*(?:\(\s*)?)(['"])([^'"]+)\2/g,
+        (_, prefix, quote, reference) =>
+          `${prefix}${quote}${assetReference(file, reference)}${quote}`,
+      );
+  if (file.endsWith('.css'))
+    return content
+      .toString('utf8')
+      .replace(
+        /(\burl\(\s*)(['"])([^'"]+)\2(\s*\))/g,
+        (_, prefix, quote, reference, suffix) =>
+          `${prefix}${quote}${assetReference(file, reference)}${quote}${suffix}`,
+      );
   return content;
 }
 

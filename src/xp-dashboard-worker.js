@@ -1,5 +1,6 @@
 const paths = new Set([
   '/',
+  '/events/santa',
   '/widgets/off-record/off-record.css',
   '/scripts/off-record-auth.js',
   '/scripts/off-record-config.js',
@@ -9,6 +10,14 @@ const paths = new Set([
   '/scripts/off-record-locale.js',
   '/scripts/off-record-profile-emblems.js',
   '/scripts/off-record-standalone.js',
+  '/scripts/off-record-santa-standalone.js',
+  '/scripts/off-record-santa-page.js',
+  '/scripts/off-record-santa-game.js',
+  '/scripts/off-record-santa-engine.js',
+  '/scripts/off-record-santa-audio.js',
+  '/scripts/off-record-santa-media.js',
+  '/widgets/santa-game/santa-game.css',
+  '/widgets/santa-game/santa.jpg',
 ]);
 const policy = [
   "default-src 'none'",
@@ -56,7 +65,9 @@ export default {
       return protect(new Response(null, { status: 503 }));
     }
     const dashboard = url.pathname === '/';
+    const santa = url.pathname === '/events/santa';
     if (dashboard) url.pathname = '/dashboard.html';
+    if (santa) url.pathname = '/santa.html';
     url.search = '';
     try {
       const response = await env.ASSETS.fetch(
@@ -70,7 +81,7 @@ export default {
         return protect(new Response(null, { status: 503 }));
       }
       const result = protect(response);
-      if (dashboard)
+      if (dashboard || santa)
         result.headers.set('Content-Type', 'text/html; charset=utf-8');
       return result;
     } catch (error) {
