@@ -150,6 +150,245 @@ describe('Persistent public quizzes', () => {
       token: 'private-test-interaction-token',
     });
 
+  const openQuiz = async (id, ownerId = userId) => {
+    let response;
+    const interaction = {
+      id,
+      guildId,
+      user: { id: ownerId },
+      commandName: '퀴즈',
+      isChatInputCommand: () => true,
+      isButton: () => false,
+      isModalSubmit: () => false,
+      deferReply: async () => {
+        interaction.deferred = true;
+      },
+      editReply: async (body) => {
+        response = body;
+        return { id: messageId };
+      },
+      reply: async (body) => {
+        response = body;
+      },
+    };
+    await handleXpInteraction(
+      interaction,
+      store,
+      { active: true },
+      () => false,
+      economy,
+    );
+    return response;
+  };
+
+  it('defaults repeat endings to off and validates optional booleans without rewriting legacy settings', () => {
+    const value = config(1);
+    configure(value);
+    const before = store.database
+      .prepare("SELECT * FROM xp_settings WHERE guild_id=? AND section='quiz'")
+      .get(guildId);
+    const legacy = { ...value };
+    delete legacy.showEndingForCompleted;
+    store.database
+      .prepare(
+        "UPDATE xp_settings SET value_json=? WHERE guild_id=? AND section='quiz'",
+      )
+      .run(JSON.stringify(legacy), guildId);
+    const stored = store.database
+      .prepare("SELECT * FROM xp_settings WHERE guild_id=? AND section='quiz'")
+      .get(guildId);
+    assert.equal(defaultXpSettings('quiz').showEndingForCompleted, false);
+    assert.equal(
+      store.settings(guildId, 'quiz').value.showEndingForCompleted,
+      false,
+    );
+    assert.equal(store.settings(guildId, 'quiz').version, before.version);
+    assert.deepEqual(
+      store.database
+        .prepare(
+          "SELECT * FROM xp_settings WHERE guild_id=? AND section='quiz'",
+        )
+        .get(guildId),
+      stored,
+    );
+    for (const showEndingForCompleted of [true, false])
+      assert.equal(
+        validateXpSettings('quiz', { showEndingForCompleted }, legacy)
+          .showEndingForCompleted,
+        showEndingForCompleted,
+      );
+    for (const showEndingForCompleted of [null, 0, 'true', {}])
+      assert.throws(
+        () => validateXpSettings('quiz', { showEndingForCompleted }, legacy),
+        { code: 'INVALID_SETTINGS' },
+      );
+  });
+
+  it('shows the current ending to completed members even during cooldown and after restart without another attempt, reward or completion log', async () => {
+    configure({ ...config(1), rewardXp: 0, rewardRoleIds: [] });
+    finish(economy.quiz.start(userId, 'first-completion'));
+    configure({
+      showEndingForCompleted: true,
+      ending: {
+        content: '다시 오셨군요!',
+        imageUrl: 'https://images.example.test/latest.png',
+      },
+    });
+    const snapshot = () =>
+      [
+        'xp_quiz_sessions',
+        'xp_quiz_progress',
+        'xp_quiz_rewards',
+        'xp_quiz_completions',
+        'xp_log_deliveries',
+        'xp_members',
+        'xp_jobs',
+      ].map((table) =>
+        store.database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(),
+      );
+    const before = snapshot();
+    let refreshes = 0;
+    economy.trusted = async (id) => {
+      assert.equal(id, userId);
+      refreshes += 1;
+    };
+    for (const id of ['repeat', 'repeat', 'repeat-second']) {
+      const body = await openQuiz(id);
+      assert.equal(body.embeds[0].description, '다시 오셨군요!');
+      assert.equal(
+        body.embeds[0].image.url,
+        'https://images.example.test/latest.png',
+      );
+      assert.equal(body.embeds[0].title, undefined);
+      assert.equal(body.embeds[0].footer, undefined);
+      assert.deepEqual(body.components, []);
+      assert.deepEqual(body.allowedMentions, { parse: [] });
+      assert.deepEqual(snapshot(), before);
+    }
+    assert.equal(refreshes, 3);
+    await economy.close();
+    store.close();
+    store = new XpStore(join(directory, 'quiz.sqlite'));
+    economy = createEconomy();
+    const body = await openQuiz('after-restart');
+    assert.equal(body.embeds[0].description, '다시 오셨군요!');
+    assert.equal(
+      store.database.prepare('SELECT attempts FROM xp_quiz_progress').get()
+        .attempts,
+      1,
+    );
+    assert.equal(
+      store.database
+        .prepare('SELECT COUNT(*) AS n FROM xp_quiz_completions')
+        .get().n,
+      1,
+    );
+    assert.equal(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_quiz_rewards').get()
+        .n,
+      0,
+    );
+  });
+
+  it('starts quizzes normally when the switch is off or the member has no full completion in this guild', async () => {
+    configure(config(2));
+    finish(economy.quiz.start(userId, 'completed'));
+    const blocked = await openQuiz('cooldown-still-applies');
+    assert.equal(blocked.flags, MessageFlags.Ephemeral);
+    assert.match(blocked.content, /1분에 한 번/);
+    now += 60000;
+    const repeated = await openQuiz('normal-repeat');
+    assert.equal(repeated.embeds[0].description, '문제 1');
+    assert.equal(repeated.components.length, 1);
+    configure({ showEndingForCompleted: true });
+    const active = store.database
+      .prepare(
+        "SELECT * FROM xp_quiz_sessions WHERE request_id='normal-repeat'",
+      )
+      .get();
+    const xp = store.member(guildId, userId).xp_milli;
+    const endingOnly = await openQuiz('ending-preserves-active');
+    assert.equal(endingOnly.embeds[0].description, config().ending.content);
+    assert.deepEqual(
+      store.database
+        .prepare('SELECT * FROM xp_quiz_sessions WHERE id=?')
+        .get(active.id),
+      active,
+    );
+    assert.equal(store.member(guildId, userId).xp_milli, xp);
+    assert.equal(
+      store.database
+        .prepare(
+          'SELECT attempts FROM xp_quiz_progress WHERE guild_id=? AND user_id=?',
+        )
+        .get(guildId, userId).attempts,
+      2,
+    );
+    store.activate(guildId, XP_OWNER_ID, now, 1);
+    store.database
+      .prepare(
+        'INSERT INTO xp_quiz_progress(guild_id,user_id,completed) VALUES(?,?,1)',
+      )
+      .run('999999999999999999', XP_OWNER_ID);
+    const fresh = await openQuiz('other-guild-completion', XP_OWNER_ID);
+    assert.equal(fresh.embeds[0].description, '문제 1');
+    const session = store.database
+      .prepare('SELECT * FROM xp_quiz_sessions WHERE request_id=?')
+      .get('other-guild-completion');
+    economy.quiz.submit(session.id, XP_OWNER_ID, 0, '답 1');
+    for (let attempt = 0; attempt < 3; attempt += 1)
+      economy.quiz.submit(session.id, XP_OWNER_ID, 1, '틀린 답', null, attempt);
+    now += 60000;
+    const afterFailure = await openQuiz('failed-is-not-completed', XP_OWNER_ID);
+    assert.equal(afterFailure.embeds[0].description, '문제 1');
+    assert.equal(hasCompletedQuiz(store, guildId, XP_OWNER_ID), false);
+  });
+
+  it('retains live membership and disabled-command checks and rechecks settings after member refresh', async () => {
+    configure(config(1));
+    finish(economy.quiz.start(userId, 'completed'));
+    configure({ showEndingForCompleted: true });
+    memberJoinedAt = 2;
+    const denied = await openQuiz('stale-membership');
+    assert.equal(denied.embeds, undefined);
+    assert.equal(
+      store.database.prepare('SELECT attempts FROM xp_quiz_progress').get()
+        .attempts,
+      1,
+    );
+    memberJoinedAt = 1;
+    economy.trusted = async () => {
+      configure({ showEndingForCompleted: false });
+    };
+    const changed = await openQuiz('disabled-during-refresh');
+    assert.match(changed.content, /1분에 한 번/);
+    assert.equal(changed.embeds, undefined);
+    configure({ showEndingForCompleted: true });
+    economy.trusted = async () => {
+      configure({
+        ending: {
+          content: '',
+          imageUrl: 'https://images.example.test/new.png',
+        },
+      });
+    };
+    const latest = await openQuiz('changed-during-refresh');
+    assert.equal(latest.embeds[0].description, undefined);
+    assert.equal(
+      latest.embeds[0].image.url,
+      'https://images.example.test/new.png',
+    );
+    configure({ enabled: false });
+    const disabled = await openQuiz('command-disabled');
+    assert.equal(disabled.flags, MessageFlags.Ephemeral);
+    assert.equal(disabled.embeds, undefined);
+    assert.equal(
+      store.database.prepare('SELECT attempts FROM xp_quiz_progress').get()
+        .attempts,
+      1,
+    );
+  });
+
   it('preserves active attempts on rejected starts and expires the one-minute cooldown at the exact boundary across restarts', async () => {
     configure(config(1));
     const first = economy.quiz.start(userId, 'cooldown-first');

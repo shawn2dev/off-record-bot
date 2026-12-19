@@ -121,6 +121,16 @@ quizzes do not consume
 the future reward entitlement. Correct answers and hints are excluded from
 settings audit records; never put secrets in quiz content.
 
+Dashboard **Quiz > Ending > 완주한 회원에게 엔딩 바로 표시** optionally
+shows the current ending when an already-qualified member invokes `/퀴즈`.
+`showEndingForCompleted` defaults to `false`; absent legacy values also mean off,
+without rewriting settings or upgrading the schema. When enabled, the same-guild
+full-completion flag is checked before start cooldown and again after normal live
+membership verification. Ending-only replies bypass the start cooldown, have no
+question controls, and do not start/cancel sessions, increment attempts, pay
+rewards, or add completion records/logs. Turning it off restores ordinary starts
+and cooldowns. Disabled quizzes and paused bots remain unavailable.
+
 Select a **quiz/minigame reward log** channel in log settings to enqueue a non-pinging
 Discord log in the same completion transaction. Every all-correct quiz completion
 produces a **퀴즈 완수** log and history row, including practice and repeated

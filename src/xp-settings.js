@@ -85,6 +85,7 @@ const defaults = {
   forumrewards: { enabled: false, adminRoleIds: [], forums: [] },
   quiz: {
     enabled: false,
+    showEndingForCompleted: false,
     questions: [],
     ending: { content: XP_KO.quiz.endingDefault },
     hintLimit: 3,

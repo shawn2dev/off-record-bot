@@ -210,6 +210,8 @@ export class XpStore {
     }
     if (section === 'quiz' && !Object.hasOwn(value, 'ending'))
       value.ending = fallback.ending;
+    if (section === 'quiz' && !Object.hasOwn(value, 'showEndingForCompleted'))
+      value.showEndingForCompleted = fallback.showEndingForCompleted;
     if (section === 'games') {
       value.slots = unifiedSlotSettings(value.slots);
       for (const config of Object.values(value)) delete config.cooldownSeconds;

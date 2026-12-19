@@ -91,6 +91,8 @@ const validImage = (value) =>
 export function validQuizSettings(value) {
   return (
     typeof value.enabled === 'boolean' &&
+    (!Object.hasOwn(value, 'showEndingForCompleted') ||
+      typeof value.showEndingForCompleted === 'boolean') &&
     Number.isSafeInteger(value.hintLimit) &&
     value.hintLimit >= 0 &&
     value.hintLimit <= QUIZ_LIMITS.questions &&
@@ -234,6 +236,17 @@ export function quizHintReply(hint, now) {
   };
 }
 
+function quizEndingReply(ending = { content: XP_KO.quiz.endingDefault }) {
+  const embed = new EmbedBuilder().setColor(0x49dccf);
+  if (ending.content) embed.setDescription(ending.content);
+  if (ending.imageUrl) embed.setImage(ending.imageUrl);
+  return {
+    embeds: [embed.toJSON()],
+    components: [],
+    allowedMentions: { parse: [] },
+  };
+}
+
 export function quizReply(session) {
   const snapshot = JSON.parse(session.snapshot_json);
   const hints = JSON.parse(session.hinted_json);
@@ -243,9 +256,7 @@ export function quizReply(session) {
   if (session.reward_state === 'failed') {
     embed.setDescription(XP_KO.quiz.failed);
   } else if (completed) {
-    const ending = snapshot.ending ?? { content: XP_KO.quiz.endingDefault };
-    if (ending.content) embed.setDescription(ending.content);
-    if (ending.imageUrl) embed.setImage(ending.imageUrl);
+    return quizEndingReply(snapshot.ending);
   } else {
     const question = snapshot.questions[session.position];
     embed
@@ -795,11 +806,25 @@ export class XpQuiz {
       this.users.add(interaction.user.id);
       locked = true;
       assertXpDiscordEpoch(this.db, this.guildId, interaction);
-      this.settings();
+      const config = this.settings();
       if (interaction.isChatInputCommand()) {
-        this.assertCooldown(interaction.user.id, interaction.id);
+        if (
+          !config.value.showEndingForCompleted ||
+          !hasCompletedQuiz(this.store, this.guildId, interaction.user.id)
+        )
+          this.assertCooldown(interaction.user.id, interaction.id);
         await interaction.deferReply();
         await this.economy.trusted(interaction.user.id);
+        const current = this.settings();
+        if (
+          current.value.showEndingForCompleted &&
+          hasCompletedQuiz(this.store, this.guildId, interaction.user.id)
+        ) {
+          captureXpLogMessage(
+            await interaction.editReply(quizEndingReply(current.value.ending)),
+          );
+          return;
+        }
         const session = this.start(interaction.user.id, interaction.id);
         const message = await interaction.editReply(quizReply(session));
         captureXpLogMessage(message);
