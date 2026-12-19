@@ -41,7 +41,7 @@ export function quizCommand() {
     .toJSON();
 }
 const sessionMs = 30 * 60000;
-const cooldownMs = 3 * 60000;
+const cooldownMs = 60000;
 const questionAttempts = 3;
 const normalize = (value) =>
   value

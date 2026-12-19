@@ -148,15 +148,15 @@ describe('Persistent public quizzes', () => {
       token: 'private-test-interaction-token',
     });
 
-  it('preserves active attempts on rejected starts and expires the three-minute cooldown at the exact boundary across restarts', async () => {
+  it('preserves active attempts on rejected starts and expires the one-minute cooldown at the exact boundary across restarts', async () => {
     configure(config(1));
     const first = economy.quiz.start(userId, 'cooldown-first');
     assert.equal(economy.quiz.start(userId, 'cooldown-first').id, first.id);
-    for (const elapsed of [0, 119000, 179999]) {
+    for (const elapsed of [0, 59000, 59999]) {
       now = first.created_at + elapsed;
       assert.throws(() => economy.quiz.start(userId, `blocked-${elapsed}`), {
         code: 'QUIZ_COOLDOWN',
-        retryAfter: 180000 - elapsed,
+        retryAfter: 60000 - elapsed,
       });
       assert.deepEqual(economy.quiz.get(first.id, userId), first);
       assert.equal(
@@ -178,7 +178,7 @@ describe('Persistent public quizzes', () => {
     now += 1;
     const next = economy.quiz.start(userId, 'cooldown-next');
     assert.notEqual(next.id, first.id);
-    assert.equal(next.created_at - first.created_at, 180000);
+    assert.equal(next.created_at - first.created_at, 60000);
     assert.equal(finish(next).reward_state, 'already');
   });
 
@@ -208,7 +208,7 @@ describe('Persistent public quizzes', () => {
     store.activate(guildId, userId, now, 2);
     assert.throws(() => economy.quiz.start(userId, 'rejoined-too-soon'), {
       code: 'QUIZ_COOLDOWN',
-      retryAfter: 180000,
+      retryAfter: 60000,
     });
   });
 
@@ -1312,8 +1312,8 @@ describe('Persistent public quizzes', () => {
       economy,
     );
     assert.equal(response.flags, MessageFlags.Ephemeral);
-    assert.match(response.content, /3분에 한 번/);
-    assert.match(response.content, /남은 시간: 2분 59초/);
+    assert.match(response.content, /1분에 한 번/);
+    assert.match(response.content, /남은 시간: 0분 59초/);
     assert.deepEqual(economy.quiz.get(first.id, userId), first);
     assert.equal(
       store.database.prepare('SELECT COUNT(*) AS n FROM xp_quiz_sessions').get()

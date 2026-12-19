@@ -16,7 +16,7 @@ export const XP_ERRORS_KO = Object.freeze({
     '종료되었거나 이전 문제의 화면입니다. 최신 화면을 사용하거나 /퀴즈로 다시 시작해 주세요.',
   QUIZ_CHANGED: '퀴즈 설정이 변경되었습니다. /퀴즈로 다시 시작해 주세요.',
   QUIZ_BUSY: '이전 퀴즈 요청을 처리 중입니다. 잠시 후 다시 눌러 주세요.',
-  QUIZ_COOLDOWN: '퀴즈는 3분에 한 번씩만 사용할 수 있습니다.',
+  QUIZ_COOLDOWN: '퀴즈는 1분에 한 번씩만 사용할 수 있습니다.',
   QUIZ_ANSWER: '정답을 1~100자로 입력해 주세요.',
   QUIZ_HINT_USED: '이 문제의 힌트는 이미 사용했습니다.',
   QUIZ_HINT_LIMIT: '이번 퀴즈에서 사용할 수 있는 힌트를 모두 사용했습니다.',

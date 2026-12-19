@@ -86,7 +86,7 @@ the retry revision so replayed submissions cannot consume another retry.
 Discord cannot open a new modal in response to a modal submission; the member
 uses the existing answer button to retry. Attempts expire after 30 minutes.
 Starting again or changing settings invalidates the previous attempt.
-Starts are limited to once every three minutes per guild/member, including after
+Starts are limited to once every minute per guild/member, including after
 completion, settings changes, member leave/rejoin or process restarts. Rejected
 starts privately report the remaining time without changing or cancelling the
 current attempt or extending the cooldown. Duplicate request IDs remain idempotent.
