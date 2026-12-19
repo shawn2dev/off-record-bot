@@ -174,22 +174,22 @@ describe('Santa survival records', () => {
     }
   });
 
-  it('awards only the first new three-minute success and preserves the claim on identical replays and later wins', () => {
+  it('awards only the first new two-minute success and preserves the claim on identical replays and later wins', () => {
     const finish = (id, elapsed) => {
       game.start(guild, user, id);
       now += elapsed;
       return game.finish(guild, user, id, elapsed);
     };
-    expect(finish('failure', 179999).reward).to.equal(null);
+    expect(finish('failure', 119999).reward).to.equal(null);
     expect(store.member(guild, user).xp_milli).to.equal(0);
-    const first = finish('first-success', 180000);
+    const first = finish('first-success', 120000);
     expect(first.reward).to.deep.equal({
       state: 'awarded',
       xp: SANTA_REWARD_XP,
       roleId: SANTA_REWARD_ROLE_ID,
       rolePending: true,
     });
-    expect(game.finish(guild, user, 'first-success', 180000)).to.deep.equal(
+    expect(game.finish(guild, user, 'first-success', 120000)).to.deep.equal(
       first,
     );
     expect(finish('second-success', 240000).reward.state).to.equal('already');

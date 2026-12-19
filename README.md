@@ -14,8 +14,8 @@ data, historic Discord attachments or existing private local credential files.
 ## Santa survival leaderboard and first-success rewards
 
 The separate AEM mini-game uses member-authenticated `POST /api/santa/runs`
-with `{key,rulesVersion:2}` and `POST /api/santa/results` with
-`{key,elapsedMs,rulesVersion:2}`. Missing/old rules return `SANTA_RULES_CHANGED`
+with `{key,rulesVersion:3}` and `POST /api/santa/results` with
+`{key,elapsedMs,rulesVersion:3}`. Missing/old rules return `SANTA_RULES_CHANGED`
 with hard-refresh guidance rather than adding scores from the old game.
 The three-minute release resets only Santa runs/bests, once, after a protected
 database backup; it does not migrate or delete XP/quiz data. No request may
@@ -36,12 +36,15 @@ Existing member-name enrichment supplies server nicknames without per-row
 Discord requests. Each round adds two API requests, live membership checks and
 small transactional SQLite writes, but no per-frame traffic or game simulation.
 Schema 25 adds `xp_santa_rewards` without altering XP, settings or rankings.
-Each member's first new result at or above 180,000 ms after the update receives
+Each member's first new result at or above 120,000 ms after the update receives
 1,225 XP and role `1583495223873376358`. Existing winners may earn it on a new
 success; historical finished-run replays are not retroactively rewarded.
 The result, lifetime reward claim, XP ledger (`santa_reward`) and role job
 commit in the same transaction. Identical retries return the same award, and
 subsequent successful runs report `already` without paying again.
+The two-minute threshold update preserves all existing runs, rankings and
+reward claims; only the success/reward cutoff changes. Rule version 3 rejects
+old three-minute clients before they can submit mismatched results.
 The existing role queue retries initial delivery failures. A durable delivery
 acknowledgment prevents later member events, restarts or wins from restoring a
 role manually removed after successful delivery. This role is reserved from

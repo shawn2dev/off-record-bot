@@ -1052,21 +1052,21 @@ describe('Authenticated HTTP API', () => {
         body: JSON.stringify(body),
       });
     expect(
-      (await post('/api/santa/runs', { key: 'run', rulesVersion: 2 }, null))
+      (await post('/api/santa/runs', { key: 'run', rulesVersion: 3 }, null))
         .status,
     ).to.equal(401);
     store.rememberMemberNames(GUILD, [
       { userId: USER, displayName: '서버 별명' },
     ]);
     expect(
-      (await post('/api/santa/runs', { key: 'run', rulesVersion: 2 })).status,
+      (await post('/api/santa/runs', { key: 'run', rulesVersion: 3 })).status,
     ).to.equal(200);
     expect(
       (
         await post('/api/santa/results?guildId=other', {
           key: 'run',
           elapsedMs: 0,
-          rulesVersion: 2,
+          rulesVersion: 3,
         })
       ).status,
     ).to.equal(400);
@@ -1075,7 +1075,7 @@ describe('Authenticated HTTP API', () => {
         await post('/api/santa/results', {
           key: 'run',
           elapsedMs: 0,
-          rulesVersion: 2,
+          rulesVersion: 3,
           userId: XP_OWNER_ID,
         })
       ).status,
@@ -1085,14 +1085,14 @@ describe('Authenticated HTTP API', () => {
         await post('/api/santa/results', {
           key: 'run',
           elapsedMs: '0',
-          rulesVersion: 2,
+          rulesVersion: 3,
         })
       ).status,
     ).to.equal(400);
     const saved = await post('/api/santa/results', {
       key: 'run',
       elapsedMs: 0,
-      rulesVersion: 2,
+      rulesVersion: 3,
     });
     expect(saved.status).to.equal(200);
     expect(saved.headers.get('Cache-Control')).to.include('no-store');
@@ -1109,7 +1109,7 @@ describe('Authenticated HTTP API', () => {
         await post('/api/santa/results', {
           key: 'run',
           elapsedMs: 0,
-          rulesVersion: 2,
+          rulesVersion: 3,
         })
       ).status,
     ).to.equal(200);
@@ -1118,13 +1118,13 @@ describe('Authenticated HTTP API', () => {
         await post('/api/santa/results', {
           key: 'run',
           elapsedMs: 1,
-          rulesVersion: 2,
+          rulesVersion: 3,
         })
       ).status,
     ).to.equal(409);
     membership = null;
     expect(
-      (await post('/api/santa/runs', { key: 'blocked', rulesVersion: 2 }))
+      (await post('/api/santa/runs', { key: 'blocked', rulesVersion: 3 }))
         .status,
     ).to.equal(403);
     expect(calls).to.deep.equal([]);
@@ -1132,7 +1132,7 @@ describe('Authenticated HTTP API', () => {
 
   it('rejects missing and old Santa rules on starts and results before touching records', async () => {
     for (const path of ['/api/santa/runs', '/api/santa/results']) {
-      for (const rules of [{}, { rulesVersion: 1 }]) {
+      for (const rules of [{}, { rulesVersion: 1 }, { rulesVersion: 2 }]) {
         const response = await request(base, config, token, path, {
           method: 'POST',
           body: JSON.stringify({
@@ -1163,17 +1163,17 @@ describe('Authenticated HTTP API', () => {
     const post = (path, body) =>
       request(base, config, token, path, {
         method: 'POST',
-        body: JSON.stringify({ ...body, rulesVersion: 2 }),
+        body: JSON.stringify({ ...body, rulesVersion: 3 }),
       });
     await post('/api/santa/runs', { key: 'first-reward' });
     store.database
       .prepare(
-        'UPDATE xp_santa_runs SET started_at=started_at-180000 WHERE guild_id=? AND user_id=?',
+        'UPDATE xp_santa_runs SET started_at=started_at-120000 WHERE guild_id=? AND user_id=?',
       )
       .run(GUILD, USER);
     const results = await Promise.all([
-      post('/api/santa/results', { key: 'first-reward', elapsedMs: 180000 }),
-      post('/api/santa/results', { key: 'first-reward', elapsedMs: 180000 }),
+      post('/api/santa/results', { key: 'first-reward', elapsedMs: 120000 }),
+      post('/api/santa/results', { key: 'first-reward', elapsedMs: 120000 }),
     ]);
     for (const response of results) {
       expect(response.status).to.equal(200);
@@ -1189,12 +1189,12 @@ describe('Authenticated HTTP API', () => {
     await post('/api/santa/runs', { key: 'second-reward' });
     store.database
       .prepare(
-        'UPDATE xp_santa_runs SET started_at=started_at-180000 WHERE guild_id=? AND user_id=?',
+        'UPDATE xp_santa_runs SET started_at=started_at-120000 WHERE guild_id=? AND user_id=?',
       )
       .run(GUILD, USER);
     const second = await post('/api/santa/results', {
       key: 'second-reward',
-      elapsedMs: 180000,
+      elapsedMs: 120000,
     });
     expect(second.status).to.equal(200);
     expect((await second.json()).reward.state).to.equal('already');

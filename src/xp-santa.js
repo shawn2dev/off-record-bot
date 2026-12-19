@@ -2,8 +2,8 @@ import { XpApiError } from './xp-api-errors.js';
 import { enqueueLevelRoles } from './xp-level-roles.js';
 
 export const SANTA_RUN_TTL_MS = 24 * 60 * 60 * 1000;
-export const SANTA_RULES_VERSION = 2;
-export const SANTA_SUCCESS_MS = 180000;
+export const SANTA_RULES_VERSION = 3;
+export const SANTA_SUCCESS_MS = 120000;
 export const SANTA_REWARD_XP = 1225;
 export const SANTA_REWARD_ROLE_ID = '1583495223873376358';
 const CLOCK_TOLERANCE_MS = 1000;
