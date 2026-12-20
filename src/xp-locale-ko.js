@@ -59,6 +59,26 @@ export const XP_KO = Object.freeze({
     '활동·게임 전적 기간(1~30일)입니다. 생략하면 활동 7일·게임 전체를 표시합니다.',
   profileViewMemberDescription:
     '프로필을 확인할 회원입니다. 생략하면 본인 프로필을 표시합니다.',
+  santaReview: Object.freeze({
+    title: '산타 미니게임 의심 패턴 감지',
+    disclaimer:
+      '자동화가 확정된 것은 아닙니다. 리플레이를 확인해 주세요. 보상 취소나 자동 제재는 하지 않았습니다.',
+    member: '회원',
+    time: '생존 시간',
+    seconds: '초',
+    attempts: '누적 도전 횟수',
+    signals: '검토할 패턴',
+    replay: '관리자 리플레이',
+    open: '리플레이 열기',
+    reasons: Object.freeze({
+      REGULAR_INPUT:
+        '30초 이상에 걸쳐 입력 변경 간격의 95% 이상이 동일합니다(키보드 입력 40회 이상).',
+      REPEATED_SEQUENCE:
+        '동일한 방향·간격 조합이 30초 이상에 걸쳐 8회 이상 반복됩니다.',
+      REPEATED_TRACE:
+        '같은 회원의 서로 다른 게임에서 동일한 입력 기록이 3회 이상 제출되었습니다.',
+    }),
+  }),
   profileCard: Object.freeze({
     title: 'Recording...',
     subtitle: '오늘의 일탈, 경험치로 기록 중',

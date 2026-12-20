@@ -87,6 +87,7 @@ describe('Privacy-preserving dashboard Worker', () => {
       '/scripts/off-record-santa-page.js',
       '/scripts/off-record-santa-game.js',
       '/scripts/off-record-santa-engine.js',
+      '/scripts/off-record-santa-replay.js',
       '/scripts/off-record-santa-audio.js',
       '/scripts/off-record-santa-media.js',
       '/widgets/santa-game/santa-game.css',
@@ -100,7 +101,7 @@ describe('Privacy-preserving dashboard Worker', () => {
       expect(response.status).to.equal(200);
       expect(fetch.lastCall.args[0].method).to.equal('HEAD');
     }
-    expect(fetch.callCount).to.equal(19);
+    expect(fetch.callCount).to.equal(20);
   });
 
   it('serves the separate game shell for GET and HEAD without forwarding OAuth data to asset storage', async () => {

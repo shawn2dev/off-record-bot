@@ -4,6 +4,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import sinon from 'sinon';
 import { XpStore } from '../src/xp-store.js';
+import { withReplayFixture } from './santa-replay-fixture.js';
 import { XpEconomy } from '../src/xp-economy.js';
 import {
   XpLogs,
@@ -153,11 +154,13 @@ describe('Durable configured Discord logs', () => {
 
   it('logs first Santa and quiz rewards through the same channel without duplicates or notifications on later wins', async () => {
     await configure({ quiz: channelId });
-    const game = new XpSantaGame({
-      store,
-      clock: () => now,
-      logs: economy.logs,
-    });
+    const game = withReplayFixture(
+      new XpSantaGame({
+        store,
+        clock: () => now,
+        logs: economy.logs,
+      }),
+    );
     game.start(guildId, alice, 'failure');
     game.finish(guildId, alice, 'failure', 0);
     expect(records()).to.have.length(0);
@@ -213,11 +216,13 @@ describe('Durable configured Discord logs', () => {
   });
 
   it('does not replay old Santa reward logs when its shared channel is enabled later', async () => {
-    const game = new XpSantaGame({
-      store,
-      clock: () => now,
-      logs: economy.logs,
-    });
+    const game = withReplayFixture(
+      new XpSantaGame({
+        store,
+        clock: () => now,
+        logs: economy.logs,
+      }),
+    );
     game.start(guildId, alice, 'old-success');
     now += 120000;
     game.finish(guildId, alice, 'old-success', 120000);
@@ -237,11 +242,13 @@ describe('Durable configured Discord logs', () => {
 
   it('rolls back the Santa payout and queued role when logging fails, then safely retries once', async () => {
     await configure({ quiz: channelId });
-    const game = new XpSantaGame({
-      store,
-      clock: () => now,
-      logs: economy.logs,
-    });
+    const game = withReplayFixture(
+      new XpSantaGame({
+        store,
+        clock: () => now,
+        logs: economy.logs,
+      }),
+    );
     game.start(guildId, alice, 'retry');
     now += 120000;
     const balance = store.member(guildId, alice).xp_milli;
@@ -1018,7 +1025,7 @@ describe('Durable configured Discord logs', () => {
     migrateXpDatabase(store.database);
     expect(
       store.database.prepare('PRAGMA user_version').get().user_version,
-    ).to.equal(27);
+    ).to.equal(28);
     expect(snapshot()).to.deep.equal(before);
     expect(records()).to.have.length(0);
   });

@@ -8,8 +8,10 @@ import { join } from 'node:path';
 import { Buffer } from 'node:buffer';
 import { Readable } from 'node:stream';
 import { EventEmitter } from 'node:events';
+import { request as httpRequest } from 'node:http';
 import { XpStore } from '../src/xp-store.js';
 import { XpLogs } from '../src/xp-logs.js';
+import { emptySantaReplay } from './santa-replay-fixture.js';
 import { XpAuth } from '../src/xp-auth.js';
 import { readXpApiConfig, startXpApi, XpApi } from '../src/xp-api.js';
 import { readXpDashboardUrl } from '../src/xp-api-config.js';
@@ -1056,24 +1058,30 @@ describe('Authenticated HTTP API', () => {
     const post = (path, body, credential = token) =>
       request(base, config, credential, path, {
         method: 'POST',
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          ...body,
+          ...(path === '/api/santa/results' &&
+          typeof body.elapsedMs === 'number'
+            ? { replay: emptySantaReplay(body.elapsedMs) }
+            : {}),
+        }),
       });
     expect(
-      (await post('/api/santa/runs', { key: 'run', rulesVersion: 3 }, null))
+      (await post('/api/santa/runs', { key: 'run', rulesVersion: 4 }, null))
         .status,
     ).to.equal(401);
     store.rememberMemberNames(GUILD, [
       { userId: USER, displayName: '서버 별명' },
     ]);
     expect(
-      (await post('/api/santa/runs', { key: 'run', rulesVersion: 3 })).status,
+      (await post('/api/santa/runs', { key: 'run', rulesVersion: 4 })).status,
     ).to.equal(200);
     expect(
       (
         await post('/api/santa/results?guildId=other', {
           key: 'run',
           elapsedMs: 0,
-          rulesVersion: 3,
+          rulesVersion: 4,
         })
       ).status,
     ).to.equal(400);
@@ -1082,7 +1090,7 @@ describe('Authenticated HTTP API', () => {
         await post('/api/santa/results', {
           key: 'run',
           elapsedMs: 0,
-          rulesVersion: 3,
+          rulesVersion: 4,
           userId: XP_OWNER_ID,
         })
       ).status,
@@ -1092,14 +1100,14 @@ describe('Authenticated HTTP API', () => {
         await post('/api/santa/results', {
           key: 'run',
           elapsedMs: '0',
-          rulesVersion: 3,
+          rulesVersion: 4,
         })
       ).status,
     ).to.equal(400);
     const saved = await post('/api/santa/results', {
       key: 'run',
       elapsedMs: 0,
-      rulesVersion: 3,
+      rulesVersion: 4,
     });
     expect(saved.status).to.equal(200);
     expect(saved.headers.get('Cache-Control')).to.include('no-store');
@@ -1116,7 +1124,7 @@ describe('Authenticated HTTP API', () => {
         await post('/api/santa/results', {
           key: 'run',
           elapsedMs: 0,
-          rulesVersion: 3,
+          rulesVersion: 4,
         })
       ).status,
     ).to.equal(200);
@@ -1125,16 +1133,66 @@ describe('Authenticated HTTP API', () => {
         await post('/api/santa/results', {
           key: 'run',
           elapsedMs: 1,
-          rulesVersion: 3,
+          rulesVersion: 4,
         })
       ).status,
     ).to.equal(409);
     membership = null;
     expect(
-      (await post('/api/santa/runs', { key: 'blocked', rulesVersion: 3 }))
+      (await post('/api/santa/runs', { key: 'blocked', rulesVersion: 4 }))
         .status,
     ).to.equal(403);
     expect(calls).to.deep.equal([]);
+  });
+
+  it('enforces the exact one-MiB replay body boundary without raising other API body limits', async () => {
+    for (const [path, size, status] of [
+      ['/api/santa/results', 1048576, 400],
+      ['/api/santa/results', 1048577, 413],
+      ['/api/santa/runs', 32769, 413],
+    ]) {
+      const body = {
+        key: 'limit-test',
+        elapsedMs: 0,
+        rulesVersion: 4,
+        replay: emptySantaReplay(0),
+        padding: '',
+      };
+      body.padding = 'a'.repeat(size - JSON.stringify(body).length);
+      const text = JSON.stringify(body);
+      expect(Buffer.byteLength(text)).to.equal(size);
+      const limit = path === '/api/santa/results' ? 1048576 : 32768;
+      const response =
+        size <= limit
+          ? await request(base, config, token, path, {
+              method: 'POST',
+              body: text,
+            })
+          : await new Promise((resolve, reject) => {
+              const outgoing = httpRequest(
+                `${base}${path}`,
+                {
+                  method: 'POST',
+                  headers: {
+                    Origin: new URL(config.dashboardUrl).origin,
+                    Authorization: `Bearer ${token}`,
+                    'Content-Type': 'application/json',
+                    'Content-Length': String(size),
+                  },
+                },
+                (incoming) => {
+                  incoming.resume();
+                  resolve({ status: incoming.statusCode });
+                },
+              );
+              outgoing.on('error', reject);
+              outgoing.end();
+            });
+      expect(response.status).to.equal(status);
+    }
+    expect(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_santa_runs').get().n,
+    ).to.equal(0);
   });
 
   it('gates Santa starts and owned results until the member completes a quiz, including direct API requests', async () => {
@@ -1146,7 +1204,7 @@ describe('Authenticated HTTP API', () => {
     const post = (path, body) =>
       request(base, config, token, path, {
         method: 'POST',
-        body: JSON.stringify({ ...body, rulesVersion: 3 }),
+        body: JSON.stringify({ ...body, rulesVersion: 4 }),
       });
     const denied = await post('/api/santa/runs', { key: 'blocked' });
     expect(denied.status).to.equal(403);
@@ -1185,7 +1243,12 @@ describe('Authenticated HTTP API', () => {
 
   it('rejects missing and old Santa rules on starts and results before touching records', async () => {
     for (const path of ['/api/santa/runs', '/api/santa/results']) {
-      for (const rules of [{}, { rulesVersion: 1 }, { rulesVersion: 2 }]) {
+      for (const rules of [
+        {},
+        { rulesVersion: 1 },
+        { rulesVersion: 2 },
+        { rulesVersion: 3 },
+      ]) {
         const response = await request(base, config, token, path, {
           method: 'POST',
           body: JSON.stringify({
@@ -1216,7 +1279,13 @@ describe('Authenticated HTTP API', () => {
     const post = (path, body) =>
       request(base, config, token, path, {
         method: 'POST',
-        body: JSON.stringify({ ...body, rulesVersion: 3 }),
+        body: JSON.stringify({
+          ...body,
+          rulesVersion: 4,
+          ...(path === '/api/santa/results'
+            ? { replay: emptySantaReplay(body.elapsedMs) }
+            : {}),
+        }),
       });
     await post('/api/santa/runs', { key: 'first-reward' });
     store.database

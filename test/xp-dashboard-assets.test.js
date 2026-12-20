@@ -43,6 +43,8 @@ const fixture = {
   'scripts/off-record-santa-game.js':
     "import './off-record-santa-engine.js';\nimport './off-record-santa-audio.js';\nimport './off-record-santa-media.js';",
   'scripts/off-record-santa-engine.js': 'export default class SantaGame {}',
+  'scripts/off-record-santa-replay.js':
+    "import './off-record-santa-engine.js';\nexport class SantaRecorder {}",
   'scripts/off-record-santa-audio.js': 'export default class SantaAudio {}',
   'scripts/off-record-santa-media.js':
     "export default { portrait: new URL('../widgets/santa-game/portrait.jpg', import.meta.url).href, success: new URL('../widgets/santa-game/success.jpg', import.meta.url).href, failure: new URL('../widgets/santa-game/failure.jpg', import.meta.url).href };",

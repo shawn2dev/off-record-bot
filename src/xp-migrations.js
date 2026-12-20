@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 27;
+const SCHEMA_VERSION = 28;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -800,6 +800,37 @@ export function migrateXpDatabase(database, onBalanceRounded) {
           SELECT rowid,guild_id,user_id,xp,role_ids_json,awarded_at
           FROM xp_quiz_rewards;
       `);
+    if (version < 28) {
+      if (
+        !database
+          .prepare('PRAGMA table_info(xp_santa_runs)')
+          .all()
+          .some((column) => column.name === 'seed')
+      )
+        database.exec('ALTER TABLE xp_santa_runs ADD COLUMN seed INTEGER;');
+      if (
+        !database
+          .prepare('PRAGMA table_info(xp_santa_rewards)')
+          .all()
+          .some((column) => column.name === 'replay_id')
+      )
+        database.exec(
+          'ALTER TABLE xp_santa_rewards ADD COLUMN replay_id TEXT;',
+        );
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_santa_replays (
+          id TEXT PRIMARY KEY,guild_id TEXT NOT NULL,user_id TEXT NOT NULL,run_id TEXT NOT NULL,
+          seed INTEGER NOT NULL,rules_version INTEGER NOT NULL,ticks INTEGER NOT NULL,
+          elapsed_ms INTEGER NOT NULL,input_gzip BLOB NOT NULL,input_hash TEXT NOT NULL,
+          signals_json TEXT NOT NULL,attempts INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,
+          UNIQUE(guild_id,user_id,run_id)
+        );
+        CREATE INDEX IF NOT EXISTS xp_santa_replay_expiry ON xp_santa_replays(expires_at);
+        CREATE INDEX IF NOT EXISTS xp_santa_replay_hash
+          ON xp_santa_replays(guild_id,user_id,input_hash,created_at);
+      `);
+    }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {
     database.exec('ROLLBACK');

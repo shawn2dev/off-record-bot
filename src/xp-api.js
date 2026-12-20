@@ -22,6 +22,7 @@ import { xpDataEpoch } from './xp-data-epoch.js';
 import { XpManagedEmbeds } from './xp-managed-embeds.js';
 import { SANTA_RULES_VERSION, XpSantaGame } from './xp-santa.js';
 import { hasCompletedQuiz } from './xp-quiz.js';
+import { SANTA_REPLAY_BODY_LIMIT } from './xp-santa-replay.js';
 import {
   HOSTING_CHUNK_BYTES,
   hostingChunkPath,
@@ -526,11 +527,13 @@ export class XpApi {
       if (ownerHosting && session.user.id !== XP_OWNER_ID)
         throw new XpApiError('FORBIDDEN', 403);
       const bodyLimit =
-        url.pathname === '/api/embeds/emojis' && request.method === 'POST'
-          ? 360448
-          : url.pathname.startsWith('/api/embeds/')
-            ? 131072
-            : BODY_LIMIT;
+        url.pathname === '/api/santa/results' && request.method === 'POST'
+          ? SANTA_REPLAY_BODY_LIMIT
+          : url.pathname === '/api/embeds/emojis' && request.method === 'POST'
+            ? 360448
+            : url.pathname.startsWith('/api/embeds/')
+              ? 131072
+              : BODY_LIMIT;
       let body =
         write && !ownerHosting
           ? await readJson(request, false, bodyLimit)
@@ -670,13 +673,22 @@ export class XpApi {
     const execute = (action, input = {}) =>
       this.economy.execute(action, actor.userId, input);
     const path = url.pathname;
+    const replay = /^\/api\/santa\/replays\/([a-f0-9]{32})$/.exec(path);
+    if (replay) {
+      requirePermission('quiz.manage');
+      assertQuery(url, []);
+      if (method !== 'GET') throw new XpApiError('METHOD_NOT_ALLOWED', 405);
+      return this.santa.replay(guildId, replay[1]);
+    }
     if (path === '/api/santa/runs' || path === '/api/santa/results') {
       assertQuery(url, []);
       if (method !== 'POST') throw new XpApiError('METHOD_NOT_ALLOWED', 405);
       const finish = path === '/api/santa/results';
       assertBody(
         body,
-        finish ? ['key', 'elapsedMs', 'rulesVersion'] : ['key', 'rulesVersion'],
+        finish
+          ? ['key', 'elapsedMs', 'rulesVersion', 'replay']
+          : ['key', 'rulesVersion'],
         finish ? ['key', 'elapsedMs'] : ['key'],
       );
       if (body.rulesVersion !== SANTA_RULES_VERSION) {
@@ -684,7 +696,13 @@ export class XpApi {
       }
       requireKey(body);
       const result = finish
-        ? this.santa.finish(guildId, actor.userId, body.key, body.elapsedMs)
+        ? this.santa.finish(
+            guildId,
+            actor.userId,
+            body.key,
+            body.elapsedMs,
+            body.replay,
+          )
         : this.santa.start(guildId, actor.userId, body.key);
       if (result.reward?.state === 'awarded') {
         const roles = await this.discord.roles({ cached: true });
@@ -1324,6 +1342,7 @@ export async function startXpApi(options) {
       api.auth.cleanup();
       api.limits.cleanup();
       api.hosting?.cleanup();
+      api.santa.cleanup();
     } catch (error) {
       recordXpDiagnostic(
         api.store,

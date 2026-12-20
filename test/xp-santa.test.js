@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { XpStore } from '../src/xp-store.js';
 import { XpLogs } from '../src/xp-logs.js';
+import { withReplayFixture } from './santa-replay-fixture.js';
 import {
   XpSantaGame,
   SANTA_RUN_TTL_MS,
@@ -23,15 +24,17 @@ describe('Santa survival records', () => {
       )
       .run(guildId, id);
   const createGame = (target = store) =>
-    new XpSantaGame({
-      store: target,
-      clock: () => now,
-      logs: new XpLogs(target, {
-        guildId: guild,
+    withReplayFixture(
+      new XpSantaGame({
+        store: target,
         clock: () => now,
-        discord: {},
+        logs: new XpLogs(target, {
+          guildId: guild,
+          clock: () => now,
+          discord: {},
+        }),
       }),
-    });
+    );
   beforeEach(() => {
     store = new XpStore(':memory:');
     now = 1000000;
@@ -287,7 +290,7 @@ describe('Santa survival records', () => {
       disk = new XpStore(path);
       expect(
         disk.database.prepare('PRAGMA user_version').get().user_version,
-      ).to.equal(27);
+      ).to.equal(28);
       expect(disk.profile(guild, user)).to.deep.equal(profile);
       createGame(disk).start(guild, user, 'persistent');
       disk.close();
@@ -381,7 +384,9 @@ describe('Santa survival records', () => {
         .prepare('INSERT INTO xp_santa_bests VALUES(?,?,?,?)')
         .run(guild, user, 240000, now);
       disk.database
-        .prepare('INSERT INTO xp_santa_runs VALUES(?,?,?,?,?,?,?)')
+        .prepare(
+          'INSERT INTO xp_santa_runs(guild_id,user_id,id,started_at,expires_at,elapsed_ms,finished_at) VALUES(?,?,?,?,?,?,?)',
+        )
         .run(
           guild,
           user,
@@ -396,9 +401,10 @@ describe('Santa survival records', () => {
       disk = new XpStore(path);
       const updated = createGame(disk);
       expect(disk.profile(guild, user)).to.deep.equal(profile);
-      expect(
-        updated.finish(guild, user, 'old-success', 240000).reward,
-      ).to.equal(null);
+      failsWith(
+        () => updated.finish(guild, user, 'old-success', 240000),
+        'SANTA_RULES_CHANGED',
+      );
       expect(updated.rankings(guild, user).own.elapsedMs).to.equal(240000);
       updated.start(guild, user, 'new-success');
       now += 180000;

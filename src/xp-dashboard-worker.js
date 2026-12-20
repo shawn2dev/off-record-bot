@@ -14,6 +14,7 @@ const paths = new Set([
   '/scripts/off-record-santa-page.js',
   '/scripts/off-record-santa-game.js',
   '/scripts/off-record-santa-engine.js',
+  '/scripts/off-record-santa-replay.js',
   '/scripts/off-record-santa-audio.js',
   '/scripts/off-record-santa-media.js',
   '/widgets/santa-game/santa-game.css',

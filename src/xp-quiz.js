@@ -436,15 +436,16 @@ export class XpQuiz {
         `WITH rewards AS (
           SELECT c.id*2 AS id,c.user_id AS userId,c.xp AS amountXp,
             c.role_ids_json AS roleIdsJson,c.completed_at AS createdAt,'quiz' AS kind,
-            COALESCE(p.attempts,0) AS attempts
+            COALESCE(p.attempts,0) AS attempts,NULL AS replayId,NULL AS replayExpiresAt
           FROM xp_quiz_completions c LEFT JOIN xp_quiz_progress p
             USING(guild_id,user_id) WHERE c.guild_id=?
           UNION ALL
           SELECT s.rowid*2+1 AS id,s.user_id AS userId,? AS amountXp,
             ? AS roleIdsJson,s.awarded_at AS createdAt,'santa' AS kind,
-            COALESCE(a.count,0) AS attempts
+            COALESCE(a.count,0) AS attempts,s.replay_id AS replayId,r.expires_at AS replayExpiresAt
           FROM xp_santa_rewards s LEFT JOIN xp_santa_attempts a
-            USING(guild_id,user_id) WHERE s.guild_id=?
+            USING(guild_id,user_id) LEFT JOIN xp_santa_replays r
+            ON r.id=s.replay_id AND r.guild_id=s.guild_id WHERE s.guild_id=?
         )
         SELECT r.* FROM rewards r LEFT JOIN xp_member_names n
           ON n.guild_id=? AND n.user_id=r.userId
@@ -460,10 +461,13 @@ export class XpQuiz {
         ...params,
         limit + 1,
       );
-    const items = rows.slice(0, limit).map(({ roleIdsJson, ...row }) => ({
-      ...row,
-      rewardRoleIds: JSON.parse(roleIdsJson),
-    }));
+    const items = rows
+      .slice(0, limit)
+      .map(({ roleIdsJson, replayId, replayExpiresAt, ...row }) => ({
+        ...row,
+        ...(row.kind === 'santa' ? { replayId, replayExpiresAt } : {}),
+        rewardRoleIds: JSON.parse(roleIdsJson),
+      }));
     return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
   }
 

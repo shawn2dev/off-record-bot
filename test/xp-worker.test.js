@@ -35,6 +35,30 @@ const environment = (fetch) => ({
 describe('Private XP Worker gateway', () => {
   afterEach(() => sinon.restore());
 
+  it('allows a one-MiB replay body only on the exact Santa result POST route', async () => {
+    const upstream = sinon
+      .stub()
+      .callsFake(async () => Response.json({ accepted: true }));
+    for (const [path, method, length, status] of [
+      ['/api/santa/results', 'POST', 1048576, 200],
+      ['/api/santa/results', 'POST', 1048577, 413],
+      ['/api/santa/results', 'PUT', 32769, 413],
+      ['/api/santa/results/other', 'POST', 32769, 413],
+      ['/api/santa/runs', 'POST', 32769, 413],
+      ['/api/quiz/rewards', 'POST', 32769, 413],
+    ]) {
+      const response = await worker.fetch(
+        request(path, {
+          method,
+          headers: { 'Content-Length': String(length) },
+        }),
+        environment(upstream),
+      );
+      expect(response.status).to.equal(status);
+    }
+    expect(upstream.callCount).to.equal(1);
+  });
+
   it('admits larger Discord embed documents only within the managed-embed API cap', async () => {
     const upstream = sinon
       .stub()

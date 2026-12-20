@@ -1,4 +1,8 @@
 export const XP_ERRORS_KO = Object.freeze({
+  SANTA_REPLAY_INVALID:
+    '리플레이 입력 기록이 올바르지 않습니다. 새로고침 후 다시 도전해 주세요.',
+  SANTA_REPLAY_EXPIRED:
+    '리플레이가 없거나 30일 보관 기간이 지나 만료되었습니다.',
   SANTA_ROLE_CONFLICT:
     '산타 첫 성공 보상 역할은 레벨·포럼·퀴즈 보상, 상점 상품 또는 관리자 역할과 함께 사용할 수 없습니다.',
   SANTA_ROLE_UNAVAILABLE:

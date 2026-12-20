@@ -249,6 +249,15 @@ export class XpLogs {
 
   enqueueNotice(eventKey, channelId, body) {
     if (!snowflake(channelId)) return;
+    this.enqueueChannel(FORUM_NOTICE_KIND, eventKey, channelId, body);
+  }
+
+  enqueueChannel(kind, eventKey, channelId, body) {
+    if (
+      !snowflake(channelId) ||
+      ![...XP_LOG_KINDS, FORUM_NOTICE_KIND].includes(kind)
+    )
+      throw new XpError('LOG_CHANNEL');
     this.db
       .prepare(
         `INSERT OR IGNORE INTO xp_log_deliveries
@@ -257,7 +266,7 @@ export class XpLogs {
       )
       .run(
         this.guildId,
-        FORUM_NOTICE_KIND,
+        kind,
         eventKey,
         channelId,
         JSON.stringify(body),

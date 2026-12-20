@@ -14,8 +14,8 @@ data, historic Discord attachments or existing private local credential files.
 ## Santa survival leaderboard and first-success rewards
 
 The separate AEM mini-game uses member-authenticated `POST /api/santa/runs`
-with `{key,rulesVersion:3}` and `POST /api/santa/results` with
-`{key,elapsedMs,rulesVersion:3}`. Missing/old rules return `SANTA_RULES_CHANGED`
+with `{key,rulesVersion:4}` and `POST /api/santa/results` with
+`{key,elapsedMs,rulesVersion:4,replay:{ticks,input}}`. Missing/old rules return `SANTA_RULES_CHANGED`
 with hard-refresh guidance rather than adding scores from the old game.
 The three-minute release resets only Santa runs/bests, once, after a protected
 database backup; it does not migrate or delete XP/quiz data. No request may
@@ -35,6 +35,32 @@ Exact ties share a rank and retain stable first-achieved/user ordering.
 Existing member-name enrichment supplies server nicknames without per-row
 Discord requests. Each round adds two API requests, live membership checks and
 small transactional SQLite writes, but no per-frame traffic or game simulation.
+Schema 28 issues a stable server-generated uint32 random seed on each start.
+Every completed round, including failures, stores gzip-compressed changes to the
+actual fixed-60-Hz keyboard/mobile input and its seed for 30 days. The simulation
+ends successfully at 36,000 ticks (ten minutes); the first-success threshold
+remains two minutes. The result route alone allows a 1 MiB JSON body, bounded
+gzip expansion to 576,000 bytes and at most one 16-byte input record per tick.
+Logical input hashes preserve idempotency across different gzip encodings.
+An indexed minute cleanup deletes at most 100 expired replay rows per pass,
+without deleting personal bests or lifetime reward claims.
+
+`GET /api/santa/replays/:id` requires live same-guild membership and `quiz.manage`
+(including the owner); replay URLs use `/events/santa#replay=<id>` and never
+start rounds, submit scores or grant rewards. Missing/expired replays return 410.
+Shared quiz reward history points to the original rewarded round, with explicit
+expired/historical states. Historical runs cannot be reconstructed.
+Regular keyboard input intervals, repeated keyboard sequences and a third
+identical substantial input trace enqueue a no-ping summary and administrator
+replay link in guild `1448354755012333713`, channel `1448365460973289494`.
+These conservative signals are not proof of automation and do not cancel
+rewards or punish players. Replay validation is not authoritative collision
+simulation; the browser viewer explicitly flags a result that fails to reproduce.
+Reports use the existing durable quiz-log queue/retries but an independent fixed
+channel, atomically with replay storage. Recording adds bounded end-of-round
+compression, transfer/storage and indexed analysis, not ongoing uploads.
+Deploy schema 28 and both API body-limit layers before publishing the version-4
+client and its new allowlisted replay module.
 Schema 25 adds `xp_santa_rewards` without altering XP, settings or rankings.
 Each member's first new result at or above 120,000 ms after the update receives
 1,225 XP and role `1583495223873376358`. Existing winners may earn it on a new
