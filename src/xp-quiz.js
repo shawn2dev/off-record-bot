@@ -22,6 +22,7 @@ import { enqueueLevelRoles } from './xp-level-roles.js';
 import { captureXpLogMessage } from './xp-logs.js';
 import { validEmbedUrl } from './xp-managed-embeds.js';
 import { SANTA_REWARD_XP, SANTA_REWARD_ROLE_ID } from './xp-santa.js';
+import { SANTA_REPLAY_RETENTION_MS } from './xp-santa-replay.js';
 import { XpApiError } from './xp-api-errors.js';
 
 export function hasCompletedQuiz(store, guildId, userId) {
@@ -442,10 +443,15 @@ export class XpQuiz {
           UNION ALL
           SELECT s.rowid*2+1 AS id,s.user_id AS userId,? AS amountXp,
             ? AS roleIdsJson,s.awarded_at AS createdAt,'santa' AS kind,
-            COALESCE(a.count,0) AS attempts,s.replay_id AS replayId,r.expires_at AS replayExpiresAt
+            COALESCE(a.count,0) AS attempts,r.id AS replayId,r.expires_at AS replayExpiresAt
           FROM xp_santa_rewards s LEFT JOIN xp_santa_attempts a
+            USING(guild_id,user_id) LEFT JOIN xp_santa_bests b
             USING(guild_id,user_id) LEFT JOIN xp_santa_replays r
-            ON r.id=s.replay_id AND r.guild_id=s.guild_id WHERE s.guild_id=?
+            ON r.id=(SELECT id FROM xp_santa_replays INDEXED BY xp_santa_replay_expiry
+              WHERE guild_id=s.guild_id AND user_id=s.user_id
+                AND elapsed_ms=b.elapsed_ms AND created_at=b.achieved_at
+                AND expires_at=b.achieved_at+?
+              ORDER BY rowid LIMIT 1) WHERE s.guild_id=?
         )
         SELECT r.* FROM rewards r LEFT JOIN xp_member_names n
           ON n.guild_id=? AND n.user_id=r.userId
@@ -456,6 +462,7 @@ export class XpQuiz {
         this.guildId,
         SANTA_REWARD_XP,
         JSON.stringify([SANTA_REWARD_ROLE_ID]),
+        SANTA_REPLAY_RETENTION_MS,
         this.guildId,
         this.guildId,
         ...params,

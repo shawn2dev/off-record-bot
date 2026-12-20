@@ -6,6 +6,7 @@ import { XpStore } from '../src/xp-store.js';
 import { XpLogs } from '../src/xp-logs.js';
 import { XpSantaGame } from '../src/xp-santa.js';
 import { XpApi } from '../src/xp-api.js';
+import { XpQuiz } from '../src/xp-quiz.js';
 import {
   readSantaReplay,
   santaReplaySignals,
@@ -44,6 +45,90 @@ describe('Seeded Santa replay records', () => {
     game = new XpSantaGame({ store, clock: () => now, logs });
   });
   afterEach(() => store.close());
+
+  it('links reward history to the personal best instead of the first payout, preserving ties and payout metadata', () => {
+    const history = new XpQuiz({
+      store,
+      db: store.database,
+      guildId,
+      clock: () => now,
+    });
+    const finish = (id, elapsedMs) => {
+      game.start(guildId, userId, id);
+      now += elapsedMs;
+      game.finish(guildId, userId, id, elapsedMs, emptySantaReplay(elapsedMs));
+      return store.database
+        .prepare(
+          'SELECT * FROM xp_santa_replays WHERE guild_id=? AND user_id=? AND run_id=?',
+        )
+        .get(guildId, userId, id);
+    };
+    const first = finish('first-payout', 120000);
+    const before = history.rewards().items[0];
+    assert.equal(before.replayId, first.id);
+    const best = finish('highest', 180000);
+    finish('lower', 130000);
+    finish('tied', 180000);
+    const after = history.rewards().items;
+    assert.equal(after.length, 1);
+    assert.deepEqual(after[0], {
+      ...before,
+      attempts: 4,
+      replayId: best.id,
+      replayExpiresAt: best.expires_at,
+    });
+    assert.equal(game.replay(guildId, after[0].replayId).elapsedMs, 180000);
+    assert.equal(
+      store.database
+        .prepare('SELECT run_id,replay_id FROM xp_santa_rewards')
+        .get().run_id,
+      'first-payout',
+    );
+    assert.equal(
+      store.database.prepare('SELECT replay_id FROM xp_santa_rewards').get()
+        .replay_id,
+      first.id,
+    );
+    assert.equal(store.member(guildId, userId).xp_milli, 1225000);
+  });
+
+  it('never substitutes a lower replay for an expired or unrecorded best and leaves reward history readable', () => {
+    const history = new XpQuiz({
+      store,
+      db: store.database,
+      guildId,
+      clock: () => now,
+    });
+    for (const [id, elapsedMs] of [
+      ['first-payout', 120000],
+      ['highest', 180000],
+      ['lower', 130000],
+    ]) {
+      game.start(guildId, userId, id);
+      now += elapsedMs;
+      game.finish(guildId, userId, id, elapsedMs, emptySantaReplay(elapsedMs));
+    }
+    const best = store.database
+      .prepare("SELECT * FROM xp_santa_replays WHERE run_id='highest'")
+      .get();
+    now = best.expires_at;
+    assert.equal(history.rewards().items[0].replayId, best.id);
+    assert.equal(history.rewards().items[0].replayExpiresAt, now);
+    game.cleanup();
+    assert.equal(
+      store.database.prepare('SELECT COUNT(*) AS n FROM xp_santa_replays').get()
+        .n,
+      1,
+    );
+    assert.equal(history.rewards().items[0].replayId, null);
+    assert.equal(history.rewards().items[0].amountXp, 1225);
+    assert.equal(game.rankings(guildId, userId).own.elapsedMs, 180000);
+    store.database
+      .prepare('UPDATE xp_santa_bests SET elapsed_ms=600000,achieved_at=?')
+      .run(now - SANTA_REPLAY_RETENTION_MS * 2);
+    assert.equal(history.rewards().items[0].replayId, null);
+    assert.equal(store.member(guildId, userId).xp_milli, 1225000);
+  });
 
   it('keeps a start seed stable on retries and saves failed and successful replays without duplicating rewards', () => {
     const first = game.start(guildId, userId, 'failure');

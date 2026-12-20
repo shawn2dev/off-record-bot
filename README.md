@@ -48,8 +48,10 @@ without deleting personal bests or lifetime reward claims.
 `GET /api/santa/replays/:id` requires live same-guild membership and `quiz.manage`
 (including the owner); replay URLs use `/events/santa#replay=<id>` and never
 start rounds, submit scores or grant rewards. Missing/expired replays return 410.
-Shared quiz reward history points to the original rewarded round, with explicit
-expired/historical states. Historical runs cannot be reconstructed.
+Shared quiz reward history links to each member's highest personal-best round,
+not the first rewarded round; ties retain the first-achieved best. Payout amounts,
+timestamps and lifetime claims are unchanged. Missing or expired best replays
+are not replaced with lower scores. Historical runs cannot be reconstructed.
 Regular keyboard input intervals, repeated keyboard sequences and a third
 identical substantial input trace enqueue a no-ping summary and administrator
 replay link in guild `1448354755012333713`, channel `1448365460973289494`.
