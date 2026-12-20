@@ -935,6 +935,37 @@ describe('Unified recording profile', () => {
       }
   });
 
+  it('renders every decorative and styled character in the reported Christmas role without missing-glyph boxes', async function () {
+    this.timeout(15000);
+    const name = 'ꔛ 𝑴𝒆𝒓𝒓𝒚 𝑵𝒂𝒖𝒈𝒉𝒕𝒚 𝑪𝒉𝒓𝒊𝒔𝒕𝒎𝒂𝒔 .ᐟ';
+    const data = snapshot();
+    data.representative.name = name;
+    const svg = profileSvg(data);
+    const family = /font-family="([^"]+)"/.exec(svg)[1];
+    const glyphSvg = (font, character) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" font-family="${font}"><text x="30" y="90" font-size="70" font-weight="700">${character}</text></svg>`;
+    const missing = await service.render(glyphSvg(family, '\u{10ffff}'));
+    for (const [font, characters] of [
+      ['Noto Sans Vai', 'ꔛ'],
+      ['Noto Sans Math', '𝑴𝒆𝒓𝒚𝑵𝒂𝒖𝒈𝒉𝒕𝑪𝒊𝒔𝒎'],
+      ['Noto Sans Canadian Aboriginal', 'ᐟ'],
+    ])
+      for (const character of characters) {
+        const actual = await service.render(glyphSvg(family, character));
+        const expected = await service.render(glyphSvg(font, character));
+        expect(
+          actual.equals(missing),
+          `Missing glyph for ${character}`,
+        ).to.equal(false);
+        expect(actual.equals(expected), `Fallback for ${character}`).to.equal(
+          true,
+        );
+      }
+    const image = PNG.sync.read(await service.render(svg));
+    expect(image.width).to.equal(900);
+    expect(image.height).to.be.greaterThan(1370);
+  });
+
   it('evicts expired and excess cards and rejects invalid target levels and period bounds', async () => {
     let clock = now,
       renders = 0;

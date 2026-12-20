@@ -16,6 +16,7 @@ const fonts = [
   'NotoSansSinhala.ttf',
   'NotoSansArabic.ttf',
   'NotoSansCanadianAboriginal.ttf',
+  'NotoSansVai.ttf',
   'Cinzel.ttf',
 ].map((name) =>
   fileURLToPath(new URL(`../assets/profile/${name}`, import.meta.url)),

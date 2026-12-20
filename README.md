@@ -1644,9 +1644,11 @@ Rendering uses `@resvg/resvg-js` and bundled SIL OFL Noto Sans KR (static weight
 500), Noto Sans Math, Noto Sans Symbols, Noto Sans Symbols 2, Noto Emoji and
 JetBrains Mono (bold) and Cinzel Bold fonts;
 mathematical styled letters and symbols use the bundled fallback fonts.
-Additional Noto Sans, Tibetan, Egyptian Hieroglyphs, Sinhala, Arabic and Canadian
+Additional Noto Sans, Tibetan, Egyptian Hieroglyphs, Sinhala, Arabic, Vai and Canadian
 Aboriginal fonts cover decorative role-name characters such as `༞`, `𓂃`, `ෆ`
-and `ᐟ` without changing role names. These Noto fonts share the bundled
+and `ᐟ` without changing role names. Noto Sans Vai also covers `ꔛ`; the
+91,692-byte font is bundled from the official Noto Fonts repository, retaining
+styled mathematical letters and other existing fallbacks. These Noto fonts share the bundled
 `assets/profile/OFL-Symbols1.txt` license. Cinzel uses `OFL-Cinzel.txt`.
 New fonts are loaded only in the
 isolated renderer; final-image caching and process recycling remain unchanged.
