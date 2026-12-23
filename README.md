@@ -40,6 +40,7 @@ inspect the real role order and complete or refund the operation on the same
 page. Interrupted operations become review items on restart. Refunds never
 restore XP erased by an account reset. Rankings contain clickable owner/role
 mentions without notifications.
+Personal-only owners can also open the shared-role ranking.
 
 Schema 29 adds only `xp_personal_role_moves` and its pending, cooldown and
 terminal-history indexes. Existing tables and balances are unchanged.

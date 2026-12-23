@@ -140,17 +140,20 @@ export async function personalRolePanel(service, context, roleId) {
       ),
     ),
   );
-  if (owner.sharedRoleId)
-    components.push(
-      row(
-        ...['promote', 'give', 'remove', 'ranking'].map((action) =>
-          button(
-            copy[action],
-            custom(action, owner.userId, owner.sharedRoleId),
-          ),
-        ),
+  const sharedControls = owner.sharedRoleId
+    ? ['promote', 'give', 'remove'].map((action) =>
+        button(copy[action], custom(action, owner.userId, owner.sharedRoleId)),
+      )
+    : [];
+  components.push(
+    row(
+      ...sharedControls,
+      button(
+        copy.ranking,
+        custom('ranking', owner.userId, owner.personalRoleId),
       ),
-    );
+    ),
+  );
   return payload(copy.help, components, [
     {
       title: copy.title,

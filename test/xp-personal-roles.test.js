@@ -602,6 +602,40 @@ describe('Personal and shared role management', () => {
     );
   });
 
+  it('lets personal-only owners view the shared ranking without exposing shared-role mutations', async () => {
+    await save({
+      owners: [
+        { ...configuration().owners[0], sharedRoleId: null, maxRecipients: 0 },
+      ],
+    });
+    const initial = interaction();
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      initial,
+      { active: true },
+      () => false,
+    );
+    const controls = initial.response.components.flatMap(
+      (component) => component.components,
+    );
+    assert.equal(
+      controls.some((control) => control.label === XP_KO.personalRoles.ranking),
+      true,
+    );
+    assert.equal(
+      controls.some((control) => control.label === XP_KO.personalRoles.give),
+      false,
+    );
+    const ranking = interaction(`xppr:ranking:${alice}:${personal}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      ranking,
+      { active: true },
+      () => false,
+    );
+    assert.match(ranking.response.content, new RegExp(`<@&${shared}>`));
+  });
+
   it('contains failed error replies instead of leaking an unhandled rejection', async () => {
     const initial = interaction(undefined, {
       user: { id: bob },
