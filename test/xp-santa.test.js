@@ -290,7 +290,7 @@ describe('Santa survival records', () => {
       disk = new XpStore(path);
       expect(
         disk.database.prepare('PRAGMA user_version').get().user_version,
-      ).to.equal(29);
+      ).to.equal(30);
       expect(disk.profile(guild, user)).to.deep.equal(profile);
       createGame(disk).start(guild, user, 'persistent');
       disk.close();

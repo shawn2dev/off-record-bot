@@ -463,6 +463,8 @@ export class XpEconomy {
         return this.orders(actor, input);
       case 'products.save':
         return this.saveProduct(actor, input);
+      case 'products.remove':
+        return this.removeProduct(actor, input);
       case 'products.reorder':
         return this.reorderProducts(actor, input);
       case 'purchase':
@@ -756,7 +758,7 @@ export class XpEconomy {
         ? []
         : this.db
             .prepare(
-              `SELECT * FROM xp_products WHERE guild_id = ?
+              `SELECT * FROM xp_products WHERE guild_id = ? AND removed_at IS NULL
       AND (? = 1 OR enabled = 1) AND (? IS NULL OR id = ?)
       AND (? IS NULL OR category_id = ?)
       ${
@@ -956,7 +958,9 @@ export class XpEconomy {
       this.assertCategory(product.categoryId);
       const previous = id
         ? this.db
-            .prepare('SELECT * FROM xp_products WHERE guild_id = ? AND id = ?')
+            .prepare(
+              'SELECT * FROM xp_products WHERE guild_id = ? AND id = ? AND removed_at IS NULL',
+            )
             .get(this.guildId, id)
         : null;
       if ((id && !previous) || (previous?.version ?? 0) !== input.version)
@@ -1043,6 +1047,37 @@ export class XpEconomy {
       fail('INVALID_CATEGORY');
   }
 
+  removeProduct(actor, input) {
+    this.allowed(actor, 'shop.manage');
+    const id = cursor(input.id);
+    if (!id || !integer(input.version)) fail('INVALID_PRODUCT');
+    return this.request('products.remove', actor, input, () => {
+      this.allowed(actor, 'shop.manage');
+      const previous = this.db
+        .prepare(
+          'SELECT * FROM xp_products WHERE guild_id = ? AND id = ? AND removed_at IS NULL',
+        )
+        .get(this.guildId, id);
+      if (!previous || previous.version !== input.version)
+        fail('PRODUCT_CONFLICT');
+      const removedAt = this.clock();
+      this.db
+        .prepare(
+          'UPDATE xp_products SET enabled = 0, version = version + 1, removed_at = ?, updated_at = ? WHERE guild_id = ? AND id = ?',
+        )
+        .run(removedAt, removedAt, this.guildId, id);
+      this.audit(actor.userId, 'product.remove', {
+        before: productShape(previous),
+        removedAt,
+      });
+      return {
+        productId: String(id),
+        removed: true,
+        version: previous.version + 1,
+      };
+    });
+  }
+
   async reorderProducts(actor, input) {
     this.allowed(actor, 'shop.manage');
     if (
@@ -1069,7 +1104,7 @@ export class XpEconomy {
     return this.request('products.reorder', actor, input, () => {
       const rows = this.db
         .prepare(
-          'SELECT id, version, sort_order, category_id FROM xp_products WHERE guild_id = ? ORDER BY sort_order, id',
+          'SELECT id, version, sort_order, category_id FROM xp_products WHERE guild_id = ? AND removed_at IS NULL ORDER BY sort_order, id',
         )
         .all(this.guildId);
       const byId = new Map(rows.map((row) => [String(row.id), row]));
@@ -1134,7 +1169,9 @@ export class XpEconomy {
       if (!this.store.settings(this.guildId, 'shop').value.enabled)
         fail('DISABLED');
       const row = this.db
-        .prepare('SELECT * FROM xp_products WHERE guild_id = ? AND id = ?')
+        .prepare(
+          'SELECT * FROM xp_products WHERE guild_id = ? AND id = ? AND removed_at IS NULL',
+        )
         .get(this.guildId, productId);
       if (!row?.enabled) fail('PRODUCT_UNAVAILABLE');
       if (row.version !== input.version) fail('PRODUCT_CONFLICT');

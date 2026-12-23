@@ -2695,6 +2695,42 @@ describe('Authenticated HTTP API', () => {
     ).to.equal(413);
   });
 
+  it('routes versioned product removal only for authorized shop managers with an idempotency key', async () => {
+    const path = '/api/products/1';
+    const body = { version: 2, key: random() };
+    const remove = (value = body) =>
+      request(base, config, token, path, {
+        method: 'DELETE',
+        body: JSON.stringify(value),
+      });
+    expect((await remove()).status).to.equal(403);
+    const adminRole = '333333333333333333';
+    store.updateSettings(
+      GUILD,
+      'access',
+      {
+        adminRoles: { [adminRole]: ['shop.manage'] },
+      },
+      0,
+      owner,
+      Date.now(),
+    );
+    membership.roleIds = [adminRole];
+    token = (await login(running.api.auth, config)).accessToken;
+    expect((await remove({ version: 2 })).status).to.equal(400);
+    expect((await remove({ ...body, actorId: XP_OWNER_ID })).status).to.equal(
+      400,
+    );
+    expect((await remove()).status).to.equal(200);
+    expect(calls).to.deep.equal([
+      {
+        action: 'products.remove',
+        userId: USER,
+        input: { ...body, id: '1' },
+      },
+    ]);
+  });
+
   it('guards administrator actions and ignores forged actor fields', async () => {
     for (const path of [
       '/api/shop?manage=true',

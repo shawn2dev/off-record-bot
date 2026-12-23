@@ -219,7 +219,7 @@ describe('Personal and shared role management', () => {
     migrateXpDatabase(store.database);
     assert.equal(
       store.database.prepare('PRAGMA user_version').get().user_version,
-      29,
+      30,
     );
     tables.forEach((table, index) => {
       assert.deepEqual(

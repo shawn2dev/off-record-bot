@@ -1182,6 +1182,16 @@ export class XpApi {
         return execute('products.save', { ...body, id: product[1] });
       }
     }
+    if (method === 'DELETE') {
+      const product = /^\/api\/products\/([A-Za-z0-9_-]{1,80})$/.exec(path);
+      if (product) {
+        requirePermission('shop.manage');
+        assertQuery(url, []);
+        assertBody(body, ['version', 'key'], ['version', 'key']);
+        requireKey(body);
+        return execute('products.remove', { ...body, id: product[1] });
+      }
+    }
     if (method === 'POST') {
       assertQuery(url, []);
       if (path === '/api/personalroles/review') {

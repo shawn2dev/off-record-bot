@@ -15,6 +15,7 @@ import {
   PermissionsBitField,
 } from 'discord.js';
 import { XpStore } from '../src/xp-store.js';
+import { migrateXpDatabase } from '../src/xp-migrations.js';
 import { XpEconomy } from '../src/xp-economy.js';
 import {
   XP_OWNER_ID,
@@ -206,6 +207,150 @@ describe('XP economy transactions and durable recovery', () => {
       { userId: owner, roleIds: [] },
       now,
     );
+
+  it('migrates schema 29 without changing any existing product, purchase or other table values', async () => {
+    const saved = await product();
+    await credit(alice);
+    await economy.execute('purchase', alice, {
+      productId: saved.product.id,
+      version: saved.product.version,
+      key: randomUUID(),
+    });
+    const db = store.database;
+    db.exec(
+      'ALTER TABLE xp_products DROP COLUMN removed_at; PRAGMA user_version=29;',
+    );
+    const snapshots = db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
+      )
+      .all()
+      .map(({ name }) => ({
+        name,
+        columns: db
+          .prepare(`PRAGMA table_info("${name}")`)
+          .all()
+          .map(({ name: column }) => `"${column}"`),
+        rows: db.prepare(`SELECT * FROM "${name}"`).all(),
+      }));
+    migrateXpDatabase(db);
+    expect(db.prepare('PRAGMA user_version').get().user_version).to.equal(30);
+    for (const { name, columns, rows } of snapshots)
+      expect(
+        db.prepare(`SELECT ${columns.join(',')} FROM "${name}"`).all(),
+        name,
+      ).to.deep.equal(rows);
+    expect(
+      db.prepare('SELECT removed_at FROM xp_products').get().removed_at,
+    ).to.equal(null);
+    migrateXpDatabase(db);
+  });
+
+  it('removes products idempotently while retaining purchase history, granted roles and reserved role identities', async () => {
+    const saved = await product();
+    await credit(alice);
+    await economy.execute('purchase', alice, {
+      productId: saved.product.id,
+      version: saved.product.version,
+      key: randomUUID(),
+    });
+    const tables = ['xp_orders', 'xp_entitlements', 'xp_ledger', 'xp_members'];
+    const before = tables.map((table) =>
+      store.database.prepare(`SELECT * FROM ${table}`).all(),
+    );
+    const input = {
+      id: saved.product.id,
+      version: saved.product.version,
+      key: randomUUID(),
+    };
+    const removed = await economy.execute('products.remove', owner, input);
+    expect(
+      await economy.execute('products.remove', owner, input),
+    ).to.deep.equal(removed);
+    for (const [index, table] of tables.entries())
+      expect(
+        store.database.prepare(`SELECT * FROM ${table}`).all(),
+        table,
+      ).to.deep.equal(before[index]);
+    expect(members.get(alice).roleIds).to.include(roleId);
+    expect(
+      (await economy.execute('shop.list', owner, { manage: true })).items,
+    ).to.deep.equal([]);
+    expect((await economy.execute('shop.list', bob)).items).to.deep.equal([]);
+    expect((await economy.execute('shop.menu', bob)).items).to.deep.equal([]);
+    expect(
+      store.database
+        .prepare(
+          "SELECT COUNT(*) AS n FROM xp_audit WHERE action='product.remove'",
+        )
+        .get().n,
+    ).to.equal(1);
+    await rejects(
+      economy.execute('purchase', bob, {
+        productId: saved.product.id,
+        version: saved.product.version,
+        key: randomUUID(),
+      }),
+      'PRODUCT_UNAVAILABLE',
+    );
+    await rejects(
+      product({}, { id: saved.product.id, version: removed.version }),
+      'PRODUCT_CONFLICT',
+    );
+    await rejects(product(), 'DUPLICATE_ROLE');
+    await rejects(
+      economy.execute('products.reorder', owner, {
+        items: [{ id: saved.product.id, version: removed.version }],
+        key: randomUUID(),
+      }),
+      'PRODUCT_CONFLICT',
+    );
+    const remaining = await product({ roleId: adminRoleId });
+    const reordered = await economy.execute('products.reorder', owner, {
+      items: [{ id: remaining.product.id, version: remaining.product.version }],
+      key: randomUUID(),
+    });
+    expect(reordered.items.map(({ id }) => id)).to.deep.equal([
+      remaining.product.id,
+    ]);
+  });
+
+  it('checks product removal permissions and versions and still fulfills previously charged pending purchases', async () => {
+    const saved = await product();
+    const input = {
+      id: saved.product.id,
+      version: saved.product.version,
+      key: randomUUID(),
+    };
+    await rejects(
+      economy.execute('products.remove', alice, input),
+      'FORBIDDEN',
+    );
+    await rejects(
+      economy.execute('products.remove', owner, {
+        ...input,
+        version: input.version + 1,
+      }),
+      'PRODUCT_CONFLICT',
+    );
+    await credit(alice);
+    const processing = sinon.stub(economy, 'processOrder').resolves();
+    const purchase = await economy.execute('purchase', alice, {
+      productId: saved.product.id,
+      version: saved.product.version,
+      key: randomUUID(),
+    });
+    processing.restore();
+    const pending = store.database.prepare('SELECT * FROM xp_orders').get();
+    expect(pending.state).to.equal('pending');
+    await economy.execute('products.remove', owner, input);
+    expect(
+      store.database.prepare('SELECT * FROM xp_orders').get(),
+    ).to.deep.equal(pending);
+    await economy.processOrder(purchase.order.id);
+    expect(economy.order(purchase.order.id).state).to.equal('completed');
+    expect(members.get(alice).roleIds).to.include(roleId);
+  });
 
   it('allows owner-unblocked mention roles and reblocks registration, purchases and both shop interfaces without spending XP', async () => {
     roles[0].permissionBits = String(PermissionFlagsBits.MentionEveryone);

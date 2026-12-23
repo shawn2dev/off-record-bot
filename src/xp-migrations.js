@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 29;
+const SCHEMA_VERSION = 30;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -847,6 +847,14 @@ export function migrateXpDatabase(database, onBalanceRounded) {
           ON xp_personal_role_moves(guild_id,user_id,state,completed_at DESC);
         CREATE INDEX IF NOT EXISTS xp_personal_role_history ON xp_personal_role_moves(completed_at);
       `);
+    if (
+      version < 30 &&
+      !database
+        .prepare('PRAGMA table_info(xp_products)')
+        .all()
+        .some((column) => column.name === 'removed_at')
+    )
+      database.exec('ALTER TABLE xp_products ADD COLUMN removed_at INTEGER;');
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {
     database.exec('ROLLBACK');

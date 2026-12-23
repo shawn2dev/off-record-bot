@@ -15,10 +15,12 @@ data, historic Discord attachments or existing private local credential files.
 
 `/갠역관리` is private and requires both dashboard registration and eligibility
 role `1522533166554943628`. Delegate `personalroles.manage` for the dashboard's
-command-settings page. Register a human guild member's personal role and,
+standalone **서버 운영 → 갠역 관리** page. Register a human guild member's personal role and,
 optionally, shared role with a 0–1000 recipient limit. Registration does not
 grant or remove roles. Empty allowed-channel settings permit every guild
-channel; an allowed parent channel also permits its threads.
+channel; an allowed parent channel also permits its threads. The dashboard uses
+multi-channel checkboxes and a nickname-based registration table with explicit
+editing. Its personal-role choices exclude the shared-role interval.
 
 Owners can edit either role's name, one color or two-color gradient, and a
 PNG/JPEG/WebP icon, or clear the icon. Gradients and icons require the
@@ -800,6 +802,15 @@ and stale versions are rejected.
 Any order permanently locks its product's role, even after refund.
 Roles blocked by the current permission policy, managed roles, above-bot roles
 and delegated administrator roles cannot be sold.
+Schema 30 adds nullable `xp_products.removed_at`. The saved-product editor's
+**상품 제거** action calls `DELETE /api/products/:id` with `{version,key}` and
+requires `shop.manage`. Removal atomically disables and hides the product from
+both shops, management lists and reorder snapshots, increments its version and
+records an idempotent audit entry. Existing orders, purchase snapshots,
+entitlements, granted roles and XP remain unchanged; already charged pending
+orders still finish normally. Removed products cannot be edited or purchased.
+Removal preserves the historical role reservation rather than repurposing it.
+
 Each registered product reserves its role within the guild, including disabled
 products. Creation and role changes reject another product's role inside the
 same write transaction, while editing a product may retain its own role.
