@@ -1054,6 +1054,66 @@ describe('Authenticated HTTP API', () => {
       redirect: 'manual',
     });
 
+  it('delegates personal-role settings, channels and review independently from logs and other role management', async () => {
+    const roleId = '456789012345678901';
+    const path = '/api/settings/personalroles';
+    expect((await request(base, config, token, path)).status).to.equal(403);
+    store.updateSettings(
+      GUILD,
+      'access',
+      {
+        adminRoles: { [roleId]: ['personalroles.manage'] },
+      },
+      store.settings(GUILD, 'access').version,
+      owner,
+      Date.now(),
+    );
+    membership.roleIds = [roleId];
+    token = (await login(running.api.auth, config)).accessToken;
+    running.api.discord.channels = async () => [
+      { id: roleId, name: 'channel', sendable: true },
+    ];
+    expect((await request(base, config, token, path)).status).to.equal(200);
+    expect(
+      (await request(base, config, token, '/api/channels')).status,
+    ).to.equal(200);
+    expect(
+      (await request(base, config, token, '/api/personalroles/moves')).status,
+    ).to.equal(200);
+    expect(calls.at(-1).action).to.equal('personalroles.status');
+    expect((await request(base, config, token, '/api/logs')).status).to.equal(
+      403,
+    );
+    const body = { requestId: '123456789012345678', resolution: 'refund' };
+    expect(
+      (
+        await request(base, config, token, '/api/personalroles/review', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        })
+      ).status,
+    ).to.equal(200);
+    expect(calls.at(-1).action).to.equal('personalroles.review');
+    expect(
+      (
+        await request(base, config, token, '/api/personalroles/review', {
+          method: 'POST',
+          body: JSON.stringify({ ...body, userId: USER }),
+        })
+      ).status,
+    ).to.equal(400);
+    expect(
+      (
+        await request(
+          base,
+          config,
+          token,
+          '/api/personalroles/moves?userId=other',
+        )
+      ).status,
+    ).to.equal(400);
+  });
+
   it('accepts only authenticated member-owned Santa starts and results and returns named personal-best rankings', async () => {
     const post = (path, body, credential = token) =>
       request(base, config, credential, path, {

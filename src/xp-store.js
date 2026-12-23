@@ -44,6 +44,7 @@ import { cancelMemberPvp } from './xp-pvp.js';
 import { quizRewardRoleIds, quizSettingsAudit } from './xp-quiz.js';
 import { SANTA_REWARD_ROLE_ID } from './xp-santa.js';
 import { archiveXpHistory, HISTORY_BATCH_INTERVAL_MS } from './xp-history.js';
+import { validatePersonalRoleRegistration } from './xp-personal-roles.js';
 
 // Rapid level changes (e.g. consecutive games) collapse into one nickname/role update.
 export const LEVEL_JOB_DELAY_MS = 20000;
@@ -342,6 +343,27 @@ export class XpStore {
                 : ['raffle', 'casinoban'].includes(section)
                   ? value.adminRoleIds
                   : [];
+      const personalRoleIds = this.settings(guildId, 'personalroles')
+        .value.owners.flatMap((owner) => [
+          owner.personalRoleId,
+          owner.sharedRoleId,
+        ])
+        .filter(Boolean);
+      if (conflictingRoles.some((roleId) => personalRoleIds.includes(roleId)))
+        throw new XpError('PERSONAL_ROLE_CONFLICT');
+      if (section === 'personalroles') {
+        const roleIds = value.owners
+          .flatMap((owner) => [owner.personalRoleId, owner.sharedRoleId])
+          .filter(Boolean);
+        if (roleIds.includes(SANTA_REWARD_ROLE_ID))
+          throw new XpError('SANTA_ROLE_CONFLICT');
+        validatePersonalRoleRegistration(
+          this,
+          guildId,
+          value,
+          actor.roles ?? [],
+        );
+      }
       if (conflictingRoles.includes(SANTA_REWARD_ROLE_ID))
         throw new XpError('SANTA_ROLE_CONFLICT');
       if (section === 'quiz') {
@@ -831,6 +853,7 @@ export class XpStore {
         'game_bet',
         'game_payout',
         'casino_release',
+        'personal_role_promotion',
         'raffle_reserve',
         'raffle',
         'forum_reward',
@@ -844,6 +867,7 @@ export class XpStore {
         'purchase',
         'game_bet',
         'casino_release',
+        'personal_role_promotion',
         'raffle_reserve',
         'forum_revoke',
       ].includes(kind)

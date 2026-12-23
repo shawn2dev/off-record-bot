@@ -217,6 +217,107 @@ function fixture(store) {
 }
 
 describe('Trusted Discord economy adapter', () => {
+  it('counts all shared-role holders including bots without changing ordinary human-only member lists', async () => {
+    const { discord } = fixture();
+    expect(await discord.personalRoleMembers(roleId)).to.have.length(2);
+    expect(
+      (await discord.personalRoleMembers(roleId)).map((member) => member.bot),
+    ).to.deep.equal([false, true]);
+    expect(await discord.members(roleId)).to.have.length(1);
+  });
+
+  it('keeps the personal-role exception scoped and rechecks dangerous permissions before grants', async () => {
+    const store = new XpStore(':memory:');
+    try {
+      const { discord, role } = fixture(store);
+      store.updateSettings(
+        guildId,
+        'personalroles',
+        {
+          owners: [
+            {
+              userId,
+              personalRoleId: roleId,
+              sharedRoleId: null,
+              maxRecipients: 0,
+            },
+          ],
+        },
+        0,
+        { userId: XP_OWNER_ID, roleIds: [], roles: await discord.roles() },
+        Date.now(),
+      );
+      const safeRole = (await discord.roles()).find(
+        (item) => item.id === roleId,
+      );
+      let caught;
+      try {
+        await discord.addRole(userId, roleId, { role: safeRole });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught?.code).to.equal('UNSAFE_ROLE');
+      const guard = sinon.spy();
+      await discord.addRole(userId, roleId, {
+        role: safeRole,
+        personalRole: true,
+        guard,
+      });
+      expect(guard.calledOnce).to.equal(true);
+      role.permissions = permissions(PermissionFlagsBits.Administrator);
+      try {
+        await discord.addRole(userId, roleId, {
+          role: safeRole,
+          personalRole: true,
+        });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught?.code).to.equal('UNSAFE_ROLE');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('sends exact guarded color/icon patches and an absolute two-role position swap', async () => {
+    const store = new XpStore(':memory:');
+    try {
+      const { discord, role, guild, client } = fixture(store);
+      const above = { ...role, id: unsafeId, position: 3 };
+      guild.roles.fetch = async () =>
+        new Map([
+          [role.id, role],
+          [above.id, above],
+        ]);
+      guild.members.me.roles.highest.comparePositionTo = () => 1;
+      const sent = [];
+      client.rest.patch = async (route, { body }) => {
+        sent.push({ route, body });
+      };
+      const body = {
+        colors: { primary_color: 1, secondary_color: 2, tertiary_color: null },
+        icon: null,
+      };
+      await discord.editPersonalRole(roleId, body, { guard: () => {} });
+      expect(sent[0]).to.deep.equal({
+        route: `/guilds/${guildId}/roles/${roleId}`,
+        body,
+      });
+      const guard = sinon.spy();
+      await discord.promotePersonalRole(roleId, unsafeId, { guard });
+      expect(guard.calledTwice).to.equal(true);
+      expect(sent[1]).to.deep.equal({
+        route: `/guilds/${guildId}/roles`,
+        body: [
+          { id: roleId, position: 3 },
+          { id: unsafeId, position: 2 },
+        ],
+      });
+    } finally {
+      store.close();
+    }
+  });
+
   it('preserves author-only mention notifications and silent role tags in forum notices sent to Discord', async () => {
     const { discord, client } = fixture();
     let sent;
@@ -987,6 +1088,8 @@ describe('Trusted Discord economy adapter', () => {
         id: roleId,
         name: '역할',
         color: 0,
+        iconAvailable: false,
+        gradientAvailable: false,
         position: 2,
         managed: false,
         permissionBits: '0',
@@ -997,6 +1100,8 @@ describe('Trusted Discord economy adapter', () => {
         id: unsafeId,
         name: '관리',
         color: 0,
+        iconAvailable: false,
+        gradientAvailable: false,
         position: 1,
         managed: false,
         permissionBits: String(PermissionFlagsBits.ManageRoles),

@@ -1,0 +1,667 @@
+import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
+import { beforeEach, afterEach, describe, it } from 'mocha';
+import sinon from 'sinon';
+import { XpStore } from '../src/xp-store.js';
+import { XpEconomy } from '../src/xp-economy.js';
+import { XpError } from '../src/xp-errors.js';
+import { migrateXpDatabase } from '../src/xp-migrations.js';
+import { XP_OWNER_ID } from '../src/xp-settings.js';
+import { XP_KO } from '../src/xp-locale-ko.js';
+import {
+  PERSONAL_ROLE_ACCESS_ID,
+  SHARED_ROLE_UPPER_ID,
+  SHARED_ROLE_LOWER_ID,
+  PERSONAL_ROLE_COOLDOWN_MS,
+  XpPersonalRoles,
+  validPersonalRoleSettings,
+  sharedRoleRange,
+} from '../src/xp-personal-roles.js';
+import {
+  handlePersonalRoleInteraction,
+  personalRoleIcon,
+  personalRoleModal,
+} from '../src/xp-personal-roles-ui.js';
+
+const guildId = '111111111111111111';
+const alice = '222222222222222222';
+const bob = '333333333333333333';
+const personal = '444444444444444444';
+const shared = '555555555555555555';
+const above = '666666666666666666';
+const bot = '777777777777777777';
+const channel = '888888888888888888';
+const configuration = () => ({
+  owners: [
+    {
+      userId: alice,
+      personalRoleId: personal,
+      sharedRoleId: shared,
+      maxRecipients: 2,
+    },
+  ],
+  channelIds: [],
+  promotionCostXp: 25000,
+});
+const safe = (id, position) => ({
+  id,
+  position,
+  name: id,
+  color: 0,
+  permissionBits: '0',
+  manageable: true,
+  managed: false,
+  iconAvailable: true,
+  gradientAvailable: true,
+});
+const rejected = (operation, message) => assert.rejects(operation, { message });
+
+describe('Personal and shared role management', () => {
+  let store, economy, roles, members, discord, now, sequence, calls;
+  const request = () =>
+    String(((BigInt(now) - 1420070400000n) << 22n) + BigInt(++sequence));
+  const save = (patch) =>
+    economy.execute('settings.update', XP_OWNER_ID, {
+      section: 'personalroles',
+      version: store.settings(guildId, 'personalroles').version,
+      patch,
+    });
+  const authorize = () => economy.personalRoles.authorize(alice, channel);
+  const balance = () => store.member(guildId, alice).xp_milli;
+  const interaction = (customId, extra = {}) => ({
+    id: request(),
+    guildId,
+    channelId: channel,
+    user: { id: alice },
+    member: { roles: [PERSONAL_ROLE_ACCESS_ID] },
+    channel: {},
+    commandName: XP_KO.personalRoles.command,
+    customId,
+    isChatInputCommand: () => !customId,
+    isButton: () => Boolean(customId),
+    async deferReply(value) {
+      this.deferred = true;
+      this.deferValue = value;
+    },
+    async editReply(value) {
+      this.response = value;
+    },
+    async reply(value) {
+      this.replied = true;
+      this.response = value;
+    },
+    async showModal(value) {
+      this.modal = value;
+    },
+    ...extra,
+  });
+  beforeEach(async () => {
+    now = Date.UTC(2026, 11, 23);
+    sequence = 0;
+    store = new XpStore(':memory:');
+    members = new Map(
+      [XP_OWNER_ID, alice, bob, bot].map((userId) => [
+        userId,
+        {
+          userId,
+          roleIds: userId === alice ? [PERSONAL_ROLE_ACCESS_ID] : [],
+          bot: userId === bot,
+          joinedAt: 1,
+          displayName: userId,
+          manageable: true,
+        },
+      ]),
+    );
+    for (const userId of members.keys())
+      store.activate(guildId, userId, now, 1);
+    roles = [
+      safe(SHARED_ROLE_UPPER_ID, 20),
+      safe(above, 19),
+      safe(shared, 18),
+      safe(SHARED_ROLE_LOWER_ID, 10),
+      safe(personal, 5),
+    ];
+    calls = [];
+    discord = {
+      async member(userId) {
+        return structuredClone(members.get(userId) ?? null);
+      },
+      async roles() {
+        return structuredClone(roles);
+      },
+      async channels() {
+        return [{ id: channel, sendable: true }];
+      },
+      async personalRoleMembers(roleId) {
+        return [...members.values()].filter((member) =>
+          member.roleIds.includes(roleId),
+        );
+      },
+      async addRole(userId, roleId, expected) {
+        expected.guard();
+        calls.push(['give', userId, roleId]);
+        members.get(userId).roleIds.push(roleId);
+      },
+      async removeRole(userId, roleId, expected) {
+        expected.guard();
+        calls.push(['remove', userId, roleId]);
+        members.get(userId).roleIds = members
+          .get(userId)
+          .roleIds.filter((id) => id !== roleId);
+      },
+      async editPersonalRole(roleId, patch, expected) {
+        expected.guard();
+        calls.push(['edit', roleId, patch]);
+        Object.assign(
+          roles.find((role) => role.id === roleId),
+          patch,
+        );
+      },
+      async promotePersonalRole(roleId, aboveId, expected) {
+        expected.guard(roles);
+        calls.push(['promote', roleId, aboveId]);
+        const role = roles.find((item) => item.id === roleId);
+        const neighbor = roles.find((item) => item.id === aboveId);
+        [role.position, neighbor.position] = [neighbor.position, role.position];
+      },
+    };
+    economy = new XpEconomy(store, { guildId, discord, clock: () => now });
+    store.transaction(() =>
+      store.applyXp(guildId, alice, 100000000, {
+        kind: 'adjust',
+        key: 'seed',
+        timestamp: now,
+      }),
+    );
+    await save(configuration());
+    sinon.stub(console, 'warn');
+  });
+  afterEach(async () => {
+    sinon.restore();
+    await economy.close();
+    store.close();
+  });
+
+  it('requires both registration and eligibility and honors channel parents', async () => {
+    await rejected(
+      economy.personalRoles.authorize(bob, channel),
+      'PERSONAL_ROLE_OWNER_ONLY',
+    );
+    members.get(alice).roleIds = [];
+    await rejected(authorize(), 'PERSONAL_ROLE_ACCESS');
+    members.get(alice).roleIds = [PERSONAL_ROLE_ACCESS_ID];
+    await save({ channelIds: [channel] });
+    await rejected(
+      economy.personalRoles.authorize(alice, bob),
+      'PERSONAL_ROLE_CHANNEL',
+    );
+    assert.equal(
+      (await economy.personalRoles.authorize(alice, bob, channel)).owner.userId,
+      alice,
+    );
+  });
+
+  it('migrates schema 28 by adding only an empty move table and preserves every existing table row', () => {
+    store.database.exec(`
+      DROP TABLE xp_personal_role_moves;
+      DELETE FROM xp_settings WHERE section='personalroles';
+      PRAGMA user_version=28;
+    `);
+    const tables = store.database
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
+      )
+      .all()
+      .map(({ name }) => name);
+    const before = tables.map((table) =>
+      store.database.prepare(`SELECT * FROM "${table}"`).all(),
+    );
+    migrateXpDatabase(store.database);
+    assert.equal(
+      store.database.prepare('PRAGMA user_version').get().user_version,
+      29,
+    );
+    tables.forEach((table, index) => {
+      assert.deepEqual(
+        store.database.prepare(`SELECT * FROM "${table}"`).all(),
+        before[index],
+        table,
+      );
+    });
+    assert.equal(
+      store.database
+        .prepare('SELECT count(*) AS n FROM xp_personal_role_moves')
+        .get().n,
+      0,
+    );
+    const plan = store.database
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT rowid FROM xp_personal_role_moves WHERE completed_at<? LIMIT 500',
+      )
+      .all(now)
+      .map(({ detail }) => detail)
+      .join(' ');
+    assert.match(plan, /xp_personal_role_history/);
+    migrateXpDatabase(store.database);
+    assert.deepEqual(store.settings(guildId, 'personalroles').value, {
+      owners: [],
+      channelIds: [],
+      promotionCostXp: 25000,
+    });
+  });
+
+  it('rejects duplicate owners, role aliases and invalid bounds or quotas', async () => {
+    const invalid = configuration();
+    invalid.owners.push({ ...invalid.owners[0], userId: bob });
+    assert.equal(validPersonalRoleSettings(invalid), false);
+    for (const maxRecipients of [-1, 1.5, 1001])
+      assert.equal(
+        validPersonalRoleSettings({
+          ...configuration(),
+          owners: [{ ...configuration().owners[0], maxRecipients }],
+        }),
+        false,
+      );
+    await rejected(
+      save({
+        owners: [
+          {
+            ...configuration().owners[0],
+            sharedRoleId: above,
+            personalRoleId: SHARED_ROLE_UPPER_ID,
+          },
+        ],
+      }),
+      'INVALID_SETTINGS',
+    );
+    roles.find((role) => role.id === shared).position = 21;
+    await rejected(save(configuration()), 'PERSONAL_ROLE_BOUNDARIES');
+  });
+
+  it('rejects role-policy conflicts in both directions and checks real members', async () => {
+    await rejected(
+      economy.execute('settings.update', XP_OWNER_ID, {
+        section: 'access',
+        version: store.settings(guildId, 'access').version,
+        patch: { adminRoles: { [shared]: ['personalroles.manage'] } },
+      }),
+      'PERSONAL_ROLE_CONFLICT',
+    );
+    await rejected(
+      save({ owners: [{ ...configuration().owners[0], userId: above }] }),
+      'INVALID_MEMBER',
+    );
+    await rejected(
+      save({ owners: [{ ...configuration().owners[0], userId: bot }] }),
+      'INVALID_MEMBER',
+    );
+  });
+
+  it('edits both roles, clears the second color and guards feature support', async () => {
+    for (const roleId of [personal, shared])
+      await economy.personalRoles.edit(await authorize(), roleId, {
+        name: ' new role ',
+      });
+    assert.deepEqual(
+      calls.map((call) => call[1]),
+      [personal, shared],
+    );
+    assert.equal(calls[0][2].name, 'new role');
+    const colors = {
+      primary_color: 0x112233,
+      secondary_color: 0x445566,
+      tertiary_color: null,
+    };
+    roles.find((role) => role.id === personal).gradientAvailable = false;
+    await rejected(
+      economy.personalRoles.edit(await authorize(), personal, { colors }),
+      'PERSONAL_ROLE_GRADIENT',
+    );
+    await economy.personalRoles.edit(await authorize(), personal, {
+      colors: { ...colors, secondary_color: null },
+    });
+    roles.find((role) => role.id === personal).iconAvailable = false;
+    await rejected(
+      economy.personalRoles.edit(await authorize(), personal, { icon: null }),
+      'PERSONAL_ROLE_ICON_FEATURE',
+    );
+    await rejected(
+      economy.personalRoles.edit(await authorize(), personal, {
+        permissions: '8',
+      }),
+      'INVALID_TRANSACTION',
+    );
+  });
+
+  it('rejects revoked eligibility or changed registrations while a control is in flight', async () => {
+    const context = await authorize();
+    store.observeMemberRoles(guildId, alice, [], now + 1);
+    await rejected(
+      economy.personalRoles.edit(context, personal, { name: 'no' }),
+      'PERSONAL_ROLE_STALE',
+    );
+    now += 2;
+    const fresh = await authorize();
+    await save({ promotionCostXp: 26000 });
+    await rejected(
+      economy.personalRoles.edit(fresh, personal, { name: 'no' }),
+      'PERSONAL_ROLE_STALE',
+    );
+    assert.equal(calls.length, 0);
+  });
+
+  it('counts manual grants and bots, excludes owner, and allows idempotent and over-cap removal', async () => {
+    members.get(alice).roleIds.push(shared);
+    members.get(bot).roleIds.push(shared);
+    await save({
+      owners: [{ ...configuration().owners[0], maxRecipients: 1 }],
+    });
+    await rejected(
+      economy.personalRoles.share(await authorize(), bob, false),
+      'PERSONAL_ROLE_LIMIT',
+    );
+    members.get(bob).roleIds.push(shared);
+    assert.deepEqual(
+      await economy.personalRoles.share(await authorize(), bob, false),
+      { changed: false },
+    );
+    assert.deepEqual(
+      await economy.personalRoles.share(await authorize(), bob, true),
+      { changed: true },
+    );
+    await save({
+      owners: [{ ...configuration().owners[0], maxRecipients: 2 }],
+    });
+    await economy.personalRoles.share(await authorize(), bob, false);
+    assert.deepEqual(
+      calls.map((call) => call[0]),
+      ['remove', 'give'],
+    );
+    await rejected(
+      economy.personalRoles.share(await authorize(), bot, true),
+      'INVALID_MEMBER',
+    );
+    await rejected(
+      economy.personalRoles.share(await authorize(), alice, false),
+      'INVALID_MEMBER',
+    );
+  });
+
+  it('serializes grants so concurrent requests cannot exceed the quota', async () => {
+    const context = await authorize();
+    let finish;
+    const original = discord.personalRoleMembers;
+    discord.personalRoleMembers = async (...args) => {
+      await new Promise((resolve) => {
+        finish = resolve;
+      });
+      return original(...args);
+    };
+    const pending = economy.personalRoles.share(context, bob, false);
+    await Promise.resolve();
+    await Promise.resolve();
+    await rejected(
+      economy.personalRoles.share(context, bob, false),
+      'PERSONAL_ROLE_BUSY',
+    );
+    finish();
+    await pending;
+    assert.equal(calls.length, 1);
+  });
+
+  it('charges exactly 25000 XP once for one adjacent move and keeps the upper boundary', async () => {
+    const id = request();
+    const context = await authorize();
+    assert.equal(
+      (await economy.personalRoles.promote(context, id, 25000)).state,
+      'completed',
+    );
+    assert.equal(balance(), 75000000);
+    assert.deepEqual(calls, [['promote', shared, above]]);
+    await economy.personalRoles.promote(context, id, 25000);
+    assert.equal(balance(), 75000000);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(
+      await economy.personalRoles.promote(await authorize(), request(), 25000),
+      { highest: true },
+    );
+    assert.equal(balance(), 75000000);
+    assert.equal(sharedRoleRange(roles)[0].id, shared);
+  });
+
+  it('does not charge for the highest role or a stale quoted cost', async () => {
+    await rejected(
+      economy.personalRoles.promote(await authorize(), request(), 1),
+      'PERSONAL_ROLE_STALE',
+    );
+    roles.find((role) => role.id === shared).position = 19;
+    roles.find((role) => role.id === above).position = 18;
+    assert.deepEqual(
+      await economy.personalRoles.promote(await authorize(), request(), 25000),
+      { highest: true },
+    );
+    assert.equal(balance(), 100000000);
+    assert.equal(calls.length, 0);
+    assert.equal(
+      store.database
+        .prepare('SELECT count(*) AS n FROM xp_personal_role_moves')
+        .get().n,
+      0,
+    );
+  });
+
+  it('enforces the 12-hour success cooldown with the exact boundary', async () => {
+    await economy.personalRoles.promote(await authorize(), request(), 25000);
+    roles.find((role) => role.id === shared).position = 18;
+    roles.find((role) => role.id === above).position = 19;
+    now += PERSONAL_ROLE_COOLDOWN_MS - 1;
+    await rejected(
+      economy.personalRoles.promote(await authorize(), request(), 25000),
+      'PERSONAL_ROLE_COOLDOWN',
+    );
+    now += 1;
+    await economy.personalRoles.promote(await authorize(), request(), 25000);
+    assert.equal(balance(), 50000000);
+  });
+
+  it('refunds definite hierarchy or guard failures without starting the cooldown', async () => {
+    discord.promotePersonalRole = async () => {
+      throw Object.assign(new Error('forbidden'), { status: 403 });
+    };
+    await assert.rejects(
+      economy.personalRoles.promote(await authorize(), request(), 25000),
+    );
+    assert.equal(balance(), 100000000);
+    assert.equal(
+      store.database.prepare('SELECT state FROM xp_personal_role_moves').get()
+        .state,
+      'refunded',
+    );
+    discord.promotePersonalRole = async (_roleId, _above, expected) => {
+      roles.find((role) => role.id === shared).position = 21;
+      expected.guard(roles);
+    };
+    await rejected(
+      economy.personalRoles.promote(await authorize(), request(), 25000),
+      'PERSONAL_ROLE_STALE',
+    );
+    assert.equal(balance(), 100000000);
+  });
+
+  it('keeps transport uncertainty durable, blocks repeat charges and requires administrator review', async () => {
+    const id = request();
+    discord.promotePersonalRole = async () => {
+      throw new Error('connection lost');
+    };
+    await rejected(
+      economy.personalRoles.promote(await authorize(), id, 25000),
+      'PERSONAL_ROLE_PENDING',
+    );
+    assert.equal(balance(), 75000000);
+    await rejected(
+      economy.personalRoles.promote(await authorize(), request(), 25000),
+      'PERSONAL_ROLE_PENDING',
+    );
+    await rejected(save({ owners: [] }), 'PERSONAL_ROLE_PENDING');
+    await rejected(
+      economy.execute('personalroles.review', alice, {
+        requestId: id,
+        resolution: 'refund',
+      }),
+      'FORBIDDEN',
+    );
+    const pending = await economy.execute('personalroles.status', XP_OWNER_ID);
+    assert.equal(pending.items[0].requestId, id);
+    await economy.execute('personalroles.review', XP_OWNER_ID, {
+      requestId: id,
+      resolution: 'refund',
+    });
+    assert.equal(balance(), 100000000);
+    await rejected(
+      economy.execute('personalroles.review', XP_OWNER_ID, {
+        requestId: id,
+        resolution: 'refund',
+      }),
+      'PERSONAL_ROLE_STALE',
+    );
+  });
+
+  it('recovers interrupted moves and does not restore XP erased by an account reset', async () => {
+    const id = request();
+    discord.promotePersonalRole = async () => {
+      throw new Error('connection lost');
+    };
+    await rejected(
+      economy.personalRoles.promote(await authorize(), id, 25000),
+      'PERSONAL_ROLE_PENDING',
+    );
+    store.database
+      .prepare("UPDATE xp_personal_role_moves SET state='pending'")
+      .run();
+    economy.personalRoles = new XpPersonalRoles(economy);
+    assert.equal(economy.personalRoles.move(id).state, 'review');
+    store.database
+      .prepare(
+        'UPDATE xp_members SET xp_milli=0,reset_version=reset_version+1 WHERE user_id=?',
+      )
+      .run(alice);
+    const result = await economy.execute('personalroles.review', XP_OWNER_ID, {
+      requestId: id,
+      resolution: 'refund',
+    });
+    assert.equal(result.state, 'refund_forfeited');
+    assert.equal(balance(), 0);
+  });
+
+  it('renders private owner-bound controls, modal uploads and clickable rankings', async () => {
+    const initial = interaction();
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      initial,
+      { active: true },
+      () => false,
+    );
+    assert.equal(initial.deferValue.flags, 64);
+    assert.equal(
+      initial.response.components[0].components[0].options.length,
+      2,
+    );
+    const modal = interaction(`xppr:icon:${alice}:${personal}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      modal,
+      { active: true },
+      () => false,
+    );
+    assert.equal(modal.deferred, undefined);
+    assert.equal(modal.modal.components[0].component.type, 19);
+    const ranking = interaction(`xppr:ranking:${alice}:${shared}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      ranking,
+      { active: true },
+      () => false,
+    );
+    assert.equal(
+      ranking.response.content,
+      `1위: ${XP_KO.personalRoles.unregisteredOwner} - <@&${above}>\n2위: <@${alice}> - <@&${shared}>`,
+    );
+    assert.deepEqual(ranking.response.allowedMentions, { parse: [] });
+    const forged = interaction(`xppr:name:${bob}:${personal}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      forged,
+      { active: true },
+      () => false,
+    );
+    assert.equal(forged.response.content, XP_KO.errors.PERSONAL_ROLE_STALE);
+    assert.equal(forged.modal, undefined);
+    assert.equal(
+      personalRoleModal('color', alice, shared).components.length,
+      2,
+    );
+  });
+
+  it('contains failed error replies instead of leaking an unhandled rejection', async () => {
+    const initial = interaction(undefined, {
+      user: { id: bob },
+      async editReply() {
+        throw new XpError('UNAVAILABLE');
+      },
+    });
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      initial,
+      { active: true },
+      () => false,
+    );
+    assert.equal(
+      store.database
+        .prepare(
+          "SELECT count(*) AS n FROM xp_audit WHERE action='diagnostic.interaction'",
+        )
+        .get().n,
+      2,
+    );
+  });
+});
+
+describe('Personal role icon downloads', () => {
+  const attachment = {
+    size: 24,
+    url: 'https://cdn.discordapp.com/attachments/111111111111111111/222222222222222222/image.png?ex=example',
+  };
+  it('only fetches bounded Discord attachments and validates the actual image signature', async () => {
+    const png = Buffer.concat([
+      Buffer.from('89504e470d0a1a0a', 'hex'),
+      Buffer.alloc(16),
+    ]);
+    const fetcher = sinon.stub().resolves(new Response(png));
+    assert.match(
+      await personalRoleIcon(attachment, fetcher),
+      /^data:image\/png;base64,/,
+    );
+    assert.equal(fetcher.firstCall.args[1].redirect, 'error');
+    for (const url of [
+      'https://example.com/image.png',
+      'http://cdn.discordapp.com/attachments/x',
+      'https://cdn.discordapp.com.evil.example/attachments/x',
+    ])
+      await rejected(
+        personalRoleIcon({ ...attachment, url }, fetcher),
+        'PERSONAL_ROLE_ICON',
+      );
+    assert.equal(fetcher.callCount, 1);
+    await rejected(
+      personalRoleIcon(attachment, async () => new Response('not an image')),
+      'PERSONAL_ROLE_ICON',
+    );
+    await rejected(
+      personalRoleIcon(
+        attachment,
+        async () => new Response(Buffer.alloc(262145)),
+      ),
+      'PERSONAL_ROLE_ICON',
+    );
+  });
+});

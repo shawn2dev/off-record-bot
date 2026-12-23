@@ -523,6 +523,7 @@ describe('XP commands and configuration', () => {
       '돌림판',
       '홀짝',
       '주사위',
+      '갠역관리',
     ]);
     for (const command of commands) {
       expect(command.description).to.match(/[가-힣]/u);

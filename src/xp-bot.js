@@ -47,6 +47,11 @@ import { WHEEL_ANIMATION_MS } from './xp-wheel-image.js';
 import { XpError } from './xp-errors.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { isQuizInteraction, quizCommand } from './xp-quiz.js';
+import {
+  personalRoleCommand,
+  isPersonalRoleInteraction,
+  handlePersonalRoleInteraction,
+} from './xp-personal-roles-ui.js';
 import { XpEconomy } from './xp-economy.js';
 import {
   XpProfile,
@@ -218,6 +223,7 @@ export function xpCommands({ quizEnabled = false } = {}) {
       command.toJSON(),
     ),
     ...economyCommands(),
+    personalRoleCommand(),
     ...(quizEnabled ? [quizCommand()] : []),
   ];
 }
@@ -456,6 +462,22 @@ async function executeXpInteraction(
   profile = null,
 ) {
   const startedAt = Date.now();
+  if (isPersonalRoleInteraction(interaction)) {
+    setXpLogSourceVisibility(true);
+    if (!economy) {
+      await interaction.reply({
+        content: XP_KO.errors.UNAVAILABLE,
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    return handlePersonalRoleInteraction(
+      economy.personalRoles,
+      interaction,
+      tracker,
+      isStopping,
+    );
+  }
   if (isQuizInteraction(interaction)) {
     setXpLogSourceVisibility(false);
     if (!economy) {

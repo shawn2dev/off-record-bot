@@ -32,6 +32,49 @@ const wholeXpNumber = (value) => {
 };
 
 export const XP_KO = Object.freeze({
+  personalRoles: Object.freeze({
+    command: '갠역관리',
+    description: '내 개인역할과 나눔역할을 관리합니다.',
+    title: '갠역 관리',
+    personal: '개인역할',
+    shared: '나눔역할',
+    choose: '편집할 역할',
+    name: '이름 변경',
+    color: '색상 변경',
+    icon: '아이콘 변경',
+    clearIcon: '아이콘 제거',
+    give: '나눔역할 지급',
+    remove: '나눔역할 제거',
+    ranking: '나눔역 순위',
+    promote: '나눔역 순서 상승',
+    confirm: '순서 상승 확인',
+    cancel: '취소',
+    next: '다음',
+    previous: '이전',
+    nameInput: '새 역할 이름',
+    primary: '첫 번째 색상 (#RRGGBB)',
+    secondary: '두 번째 색상 (그라데이션 · 선택)',
+    iconInput: 'PNG·JPEG·WebP · 256 KiB 이하',
+    target: '나눔역할을 지급하거나 제거할 회원을 선택해 주세요.',
+    saved: '역할을 변경했습니다.',
+    unchanged: '이미 요청한 상태입니다.',
+    given: '나눔역할을 지급했습니다.',
+    removed: '나눔역할을 제거했습니다.',
+    highest: '이미 최고 순위입니다. 경험치를 차감하지 않았습니다.',
+    emptyRanking: '등록된 나눔역할이 없습니다.',
+    unregisteredOwner: '미등록 주인',
+    help: '이름·색상·아이콘을 변경할 역할을 선택해 주세요. 색상을 두 개 입력하면 그라데이션이 적용됩니다.',
+    details: (roleId, maxRecipients, cost) =>
+      `편집 중: <@&${roleId}>\n나눔 한도: 주인 제외 ${numberValue(maxRecipients)}명\n순서 상승: ${numberValue(cost)}xp · 성공 후 12시간에 한 번`,
+    promotionConfirm: (cost) =>
+      `나눔역할 순서를 한 칸 올릴까요?\n성공하면 ${numberValue(cost)}xp를 사용하며, 12시간 뒤 다시 사용할 수 있습니다.`,
+    promoted: (cost) =>
+      `나눔역할 순서를 한 칸 올렸습니다. ${numberValue(cost)}xp를 사용했습니다.`,
+    cooldown: (minutes) =>
+      `순서 상승은 성공 후 12시간에 한 번 가능합니다. 약 ${numberValue(minutes)}분 뒤 다시 시도해 주세요.`,
+    rankingEntry: ({ rank, userId, roleId }) =>
+      `${rank}위: ${userId ? `<@${userId}>` : XP_KO.personalRoles.unregisteredOwner} - <@&${roleId}>`,
+  }),
   quiz: Object.freeze({
     command: '퀴즈',
     description: '퀴즈에 도전하고 전부 정답이면 한 번만 보상을 받습니다.',

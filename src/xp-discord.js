@@ -218,6 +218,9 @@ export function createXpDiscord(client, guildId, store) {
       id: role.id,
       name: role.name,
       color: role.color ?? 0,
+      iconAvailable: currentGuild.features?.includes('ROLE_ICONS') === true,
+      gradientAvailable:
+        currentGuild.features?.includes('ENHANCED_ROLE_COLORS') === true,
       position: role.position,
       managed: role.managed,
       permissionBits: role.permissions.bitfield.toString(),
@@ -686,6 +689,9 @@ export function createXpDiscord(client, guildId, store) {
       );
     },
     async addRole(userId, roleId, expected = {}) {
+      const currentRole = expected.personalRole
+        ? (await this.roles()).find((role) => role.id === roleId)
+        : expected.role;
       await bounded(async (signal) => {
         const member = await guild()
           .members.fetch({
@@ -701,7 +707,10 @@ export function createXpDiscord(client, guildId, store) {
           throw new XpError('STALE_MEMBER');
         signal.throwIfAborted();
         expected.guard?.();
-        if (expected.role) assertSafeShopRole(expected.role, guildId, store);
+        if (expected.role)
+          assertSafeShopRole(currentRole, guildId, store, {
+            allowPersonalRole: expected.personalRole === true,
+          });
         await client.rest
           .put(Routes.guildMemberRole(guildId, userId, roleId), {
             signal,
@@ -710,6 +719,9 @@ export function createXpDiscord(client, guildId, store) {
       });
     },
     async removeRole(userId, roleId, expected = {}) {
+      const currentRole = expected.personalRole
+        ? (await this.roles()).find((role) => role.id === roleId)
+        : expected.role;
       await bounded(async (signal) => {
         const member = await guild()
           .members.fetch({ user: userId, force: true, cache: false })
@@ -721,7 +733,10 @@ export function createXpDiscord(client, guildId, store) {
           throw new XpError('STALE_MEMBER');
         signal.throwIfAborted();
         expected.guard?.();
-        if (expected.role) assertSafeShopRole(expected.role, guildId, store);
+        if (expected.role)
+          assertSafeShopRole(currentRole, guildId, store, {
+            allowPersonalRole: expected.personalRole === true,
+          });
         await client.rest
           .delete(Routes.guildMemberRole(guildId, userId, roleId), { signal })
           .finally(() => invalidateReadCache(userId));
@@ -749,6 +764,49 @@ export function createXpDiscord(client, guildId, store) {
           })
           .finally(() => invalidateReadCache(userId));
       });
+    },
+    async personalRoleMembers(roleId) {
+      const members = await bounded(() =>
+        guild().members.fetch({ withPresences: false, time: 4000 }),
+      );
+      return [...members.values()]
+        .filter((member) => member.roles.cache.has(roleId))
+        .map(normalizeDiscordMember);
+    },
+    async editPersonalRole(roleId, body, expected) {
+      assertSafeShopRole(
+        (await this.roles()).find((role) => role.id === roleId),
+        guildId,
+        store,
+        { allowPersonalRole: true },
+      );
+      await bounded(async (signal) => {
+        expected.guard();
+        await client.rest.patch(Routes.guildRole(guildId, roleId), {
+          body,
+          signal,
+        });
+      });
+      invalidateReadCache();
+    },
+    async promotePersonalRole(roleId, aboveId, expected) {
+      const roles = await this.roles();
+      const role = roles.find((item) => item.id === roleId);
+      const above = roles.find((item) => item.id === aboveId);
+      if (!role?.manageable || !above?.manageable)
+        throw new XpError('UNSAFE_ROLE');
+      expected.guard(roles);
+      await bounded(async (signal) => {
+        expected.guard(roles);
+        await client.rest.patch(Routes.guildRoles(guildId), {
+          body: [
+            { id: roleId, position: above.position },
+            { id: aboveId, position: role.position },
+          ],
+          signal,
+        });
+      });
+      invalidateReadCache();
     },
   };
 }

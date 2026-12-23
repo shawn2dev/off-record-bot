@@ -29,6 +29,7 @@ import { XpBotControl } from './xp-bot-control.js';
 import { assertXpRequestEpoch } from './xp-data-epoch.js';
 import { assertXpRequestAge } from './xp-history.js';
 import { XpCasinoBan } from './xp-casino-ban.js';
+import { XpPersonalRoles } from './xp-personal-roles.js';
 
 const fail = (code) => {
   throw new XpError(code);
@@ -49,6 +50,7 @@ const readActions = new Set([
   'game.odds',
   'game.records',
   'casinoban.list',
+  'personalroles.status',
 ]);
 const xpActions = new Set([
   'purchase',
@@ -198,6 +200,7 @@ export class XpEconomy {
     });
     this.forum = new XpForumRewards(this);
     this.quiz = new XpQuiz(this);
+    this.personalRoles = new XpPersonalRoles(this);
   }
 
   assertAvailable() {
@@ -496,6 +499,10 @@ export class XpEconomy {
         return this.summary(actor);
       case 'settings.update':
         return this.updateSettings(actor, input);
+      case 'personalroles.status':
+        return this.personalRoles.status(actor);
+      case 'personalroles.review':
+        return this.personalRoles.review(actor, input);
       default:
         fail('INVALID_ACTION');
     }
@@ -610,6 +617,36 @@ export class XpEconomy {
 
   async updateSettings(actor, input) {
     this.allowed(actor, `${input.section}.manage`);
+    if (input.section === 'personalroles') {
+      const current = this.store.settings(this.guildId, 'personalroles');
+      const value = validateXpSettings(
+        'personalroles',
+        input.patch,
+        current.value,
+      );
+      const previous = new Set(
+        current.value.owners.map((owner) => owner.userId),
+      );
+      const added = value.owners.filter((owner) => !previous.has(owner.userId));
+      for (let index = 0; index < added.length; index += 5)
+        await Promise.all(
+          added
+            .slice(index, index + 5)
+            .map((owner) => this.trusted(owner.userId)),
+        );
+      const channels = value.channelIds.length
+        ? await this.discord.channels()
+        : [];
+      if (
+        value.channelIds.some(
+          (channelId) =>
+            !channels.some(
+              (channel) => channel.id === channelId && channel.sendable,
+            ),
+        )
+      )
+        fail('PERSONAL_ROLE_CHANNEL');
+    }
     if (input.section === 'logs') {
       const value = validateXpSettings(
         'logs',

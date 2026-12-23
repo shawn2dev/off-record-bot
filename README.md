@@ -11,6 +11,47 @@ user-approval commands have been removed from this repository. Local source
 removal does not delete independently deployed applications, remote secrets/KV
 data, historic Discord attachments or existing private local credential files.
 
+## Personal and shared role management
+
+`/갠역관리` is private and requires both dashboard registration and eligibility
+role `1522533166554943628`. Delegate `personalroles.manage` for the dashboard's
+command-settings page. Register a human guild member's personal role and,
+optionally, shared role with a 0–1000 recipient limit. Registration does not
+grant or remove roles. Empty allowed-channel settings permit every guild
+channel; an allowed parent channel also permits its threads.
+
+Owners can edit either role's name, one color or two-color gradient, and a
+PNG/JPEG/WebP icon, or clear the icon. Gradients and icons require the
+corresponding Discord guild features. Uploads are restricted to bounded Discord
+CDN attachments, at most 256 KiB, with image-signature validation.
+Shared-role giving/removal counts all actual holders, including manual grants
+and bots, excluding the owner. Bot mutations are serialized. Membership is
+fetched only when the owner acts; there is no new periodic Discord polling.
+Administrator changes can still race with a manual quota count.
+
+Shared roles must remain exclusively between upper marker
+`1575755637856403456` and lower marker `1559964813814272020`.
+Promotion swaps with the immediately preceding role inside that range.
+Its default cost is 25,000 XP, configurable in the dashboard, with a successful
+promotion cooldown of exactly 12 hours per owner. The highest role and definite
+API failures consume neither XP nor cooldown. Uncertain API outcomes retain a
+durable pending charge rather than retrying the movement: administrators must
+inspect the real role order and complete or refund the operation on the same
+page. Interrupted operations become review items on restart. Refunds never
+restore XP erased by an account reset. Rankings contain clickable owner/role
+mentions without notifications.
+
+Schema 29 adds only `xp_personal_role_moves` and its pending, cooldown and
+terminal-history indexes. Existing tables and balances are unchanged.
+Terminal records use the existing bounded 30-day history cleanup; unresolved
+records remain available for review. Registered roles cannot also be shop,
+reward or administrator roles. Action-time work adds fresh Discord member/role
+requests and settings/audit writes; promotions additionally write a debit and
+durable outcome, while icons download at most 256 KiB without image decoding.
+Deploy the backend and re-register guild slash commands before publishing the
+dashboard. Review endpoints are `GET /api/personalroles/moves` and
+`POST /api/personalroles/review` with `{requestId,resolution:"complete"|"refund"}`.
+
 ## Santa survival leaderboard and first-success rewards
 
 The separate AEM mini-game uses member-authenticated `POST /api/santa/runs`

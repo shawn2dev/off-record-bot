@@ -22,6 +22,8 @@ export const XP_DIAGNOSTIC_SOURCES = Object.freeze([
   'log',
   'forum',
   'quiz',
+  'personalroles',
+  'moves',
   'runtime',
 ]);
 const levels = ['info', 'notice', 'warning', 'error'];

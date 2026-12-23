@@ -291,6 +291,10 @@ export function archiveXpHistory(database, timestamp) {
   remove(database, 'xp_audit', audit);
   const snowflake = BigInt(Math.max(0, cutoff - 1420070400000)) << 22n;
   const filters = {
+    xp_personal_role_moves: [
+      "completed_at<? AND state IN ('completed','refunded','refund_forfeited')",
+      cutoff,
+    ],
     xp_requests: ['created_at<?', cutoff],
     xp_jobs: ["created_at<? AND state IN ('completed','cancelled')", cutoff],
     xp_interaction_requests: ['created_at<?', cutoff],

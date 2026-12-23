@@ -42,6 +42,7 @@ const settingsSections = [
   'levelroles',
   'forumrewards',
   'quiz',
+  'personalroles',
   'games',
   'raffle',
   'casinoban',
@@ -951,8 +952,14 @@ export class XpApi {
       }
       if (path === '/api/channels') {
         assertQuery(url, []);
-        requirePermission('logs.manage');
+        if (!permissions.includes('personalroles.manage'))
+          requirePermission('logs.manage');
         return { items: await this.discord.channels({ cached: true }) };
+      }
+      if (path === '/api/personalroles/moves') {
+        assertQuery(url, []);
+        requirePermission('personalroles.manage');
+        return execute('personalroles.status');
       }
       if (path === '/api/forums') {
         assertQuery(url, []);
@@ -1177,6 +1184,15 @@ export class XpApi {
     }
     if (method === 'POST') {
       assertQuery(url, []);
+      if (path === '/api/personalroles/review') {
+        requirePermission('personalroles.manage');
+        assertBody(
+          body,
+          ['requestId', 'resolution'],
+          ['requestId', 'resolution'],
+        );
+        return execute('personalroles.review', body);
+      }
       if (path === '/api/products/reorder') {
         requirePermission('shop.manage');
         assertBody(body, ['items', 'key'], ['items', 'key']);

@@ -40,15 +40,28 @@ export function blockedRolePermissions(permissionBits, blocked) {
   return blocked.filter((id) => permissions.has(PermissionFlagsBits[id]));
 }
 
-export function isUnsafeShopRole(role, guildId, store) {
+export function isUnsafeShopRole(
+  role,
+  guildId,
+  store,
+  { allowPersonalRole = false } = {},
+) {
   const blocked = store.settings(guildId, 'rolepolicy').value
     .blockedPermissions;
   const dangerous =
     role?.permissionBits === undefined
       ? role?.dangerous
       : blockedRolePermissions(role.permissionBits, blocked).length > 0;
+  const personal =
+    !allowPersonalRole &&
+    store
+      .settings(guildId, 'personalroles')
+      .value.owners.some((owner) =>
+        [owner.personalRoleId, owner.sharedRoleId].includes(role?.id),
+      );
   return Boolean(
     !role ||
+    personal ||
     role.id === CASINO_BAN_ROLE_ID ||
     role.id === guildId ||
     role.managed ||
@@ -63,7 +76,8 @@ export function isUnsafeShopRole(role, guildId, store) {
   );
 }
 
-export function assertSafeShopRole(role, guildId, store) {
-  if (isUnsafeShopRole(role, guildId, store)) throw new XpError('UNSAFE_ROLE');
+export function assertSafeShopRole(role, guildId, store, options) {
+  if (isUnsafeShopRole(role, guildId, store, options))
+    throw new XpError('UNSAFE_ROLE');
   return role;
 }

@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 28;
+const SCHEMA_VERSION = 29;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -831,6 +831,22 @@ export function migrateXpDatabase(database, onBalanceRounded) {
           ON xp_santa_replays(guild_id,user_id,input_hash,created_at);
       `);
     }
+    if (version < 29)
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_personal_role_moves (
+          guild_id TEXT NOT NULL,request_id TEXT NOT NULL,user_id TEXT NOT NULL,
+          role_id TEXT NOT NULL,above_role_id TEXT NOT NULL,
+          amount_milli INTEGER NOT NULL CHECK(amount_milli>0),
+          reset_version INTEGER NOT NULL,state TEXT NOT NULL
+            CHECK(state IN ('pending','review','completed','refunded','refund_forfeited')),
+          created_at INTEGER NOT NULL,completed_at INTEGER,
+          PRIMARY KEY(guild_id,request_id)
+        );
+        CREATE INDEX IF NOT EXISTS xp_personal_role_pending ON xp_personal_role_moves(guild_id,state);
+        CREATE INDEX IF NOT EXISTS xp_personal_role_cooldown
+          ON xp_personal_role_moves(guild_id,user_id,state,completed_at DESC);
+        CREATE INDEX IF NOT EXISTS xp_personal_role_history ON xp_personal_role_moves(completed_at);
+      `);
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {
     database.exec('ROLLBACK');

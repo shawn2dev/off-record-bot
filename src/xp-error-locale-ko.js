@@ -1,4 +1,32 @@
 export const XP_ERRORS_KO = Object.freeze({
+  PERSONAL_ROLE_OWNER_ONLY:
+    '갠역주인 전용 명령어입니다. 등록은 관리자에게 문의해 주세요.',
+  PERSONAL_ROLE_ACCESS:
+    '갠역관리 이용 역할이 필요합니다. 관리자에게 문의해 주세요.',
+  PERSONAL_ROLE_CHANNEL:
+    '갠역관리 사용 채널이 아니거나 선택한 채널에서 봇이 메시지를 보낼 수 없습니다.',
+  PERSONAL_ROLE_CONFLICT:
+    '다른 기능에서 사용하는 역할, 관리자·기준 역할 또는 중복 역할은 갠역으로 등록할 수 없습니다.',
+  PERSONAL_ROLE_BOUNDARIES:
+    '나눔역할은 지정된 위·아래 기준 역할 사이에 있어야 합니다. 관리자에게 역할 순서를 확인해 달라고 요청해 주세요.',
+  PERSONAL_ROLE_STALE:
+    '설정이나 역할 순서가 바뀌었습니다. /갠역관리를 다시 열어 주세요.',
+  PERSONAL_ROLE_BUSY:
+    '다른 갠역 변경을 처리 중입니다. 잠시 후 다시 시도해 주세요.',
+  PERSONAL_ROLE_NO_SHARED: '등록된 나눔역할이 없습니다.',
+  PERSONAL_ROLE_LIMIT:
+    '나눔 인원 한도에 도달했습니다. 기존 보유자의 역할을 제거한 뒤 다시 시도해 주세요.',
+  PERSONAL_ROLE_NAME: '역할 이름을 1~100자로 입력해 주세요.',
+  PERSONAL_ROLE_COLOR:
+    '색상은 #RRGGBB 형식으로 입력해 주세요. 두 번째 색상은 비워도 됩니다.',
+  PERSONAL_ROLE_GRADIENT:
+    '현재 서버는 그라데이션 역할 색상을 지원하지 않습니다. 서버의 향상된 역할 색상 기능을 확인해 주세요.',
+  PERSONAL_ROLE_ICON_FEATURE:
+    '현재 서버는 역할 아이콘을 지원하지 않습니다. 서버의 역할 아이콘 기능을 확인해 주세요.',
+  PERSONAL_ROLE_ICON:
+    '역할 아이콘은 256 KiB 이하 PNG·JPEG·WebP 파일을 올려 주세요.',
+  PERSONAL_ROLE_PENDING:
+    '이전 순서 상승의 처리 결과를 확인해야 합니다. 중복 차감을 막기 위해 잠시 제한했으며, 관리자가 대시보드 갠역 관리에서 확인할 수 있습니다.',
   SANTA_REPLAY_INVALID:
     '리플레이 입력 기록이 올바르지 않습니다. 새로고침 후 다시 도전해 주세요.',
   SANTA_REPLAY_EXPIRED:
