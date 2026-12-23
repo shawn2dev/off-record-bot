@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, afterEach, describe, it } from 'mocha';
+import sinon from 'sinon';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
 import { verifyXpLedger } from '../src/xp-api-maintenance.js';
@@ -76,6 +77,38 @@ describe('Compacted history and bounded retention', () => {
     await economy.close();
     store.close();
     rmSync(directory, { recursive: true, force: true });
+  });
+
+  it('uses the age range index instead of scanning the member index when no ledger entries have expired', () => {
+    fund(user, 1000, now - day, 'recent');
+    const prepare = sinon.spy(db(), 'prepare');
+    try {
+      tick();
+    } finally {
+      prepare.restore();
+    }
+    const candidateSql = prepare
+      .getCalls()
+      .find((call) =>
+        call.args[0].includes(
+          'SELECT DISTINCT guild_id,user_id FROM xp_ledger',
+        ),
+      ).args[0];
+    const plan = db()
+      .prepare(`EXPLAIN QUERY PLAN ${candidateSql}`)
+      .all(
+        now - HISTORY_RETENTION_MS,
+        Number.MAX_SAFE_INTEGER,
+        HISTORY_BATCH_SIZE,
+      );
+    assert.ok(
+      plan.some((row) =>
+        row.detail.startsWith('SEARCH xp_ledger USING INDEX xp_ledger_history'),
+      ),
+      JSON.stringify(plan),
+    );
+    assert.equal(count('xp_ledger'), 1);
+    assert.equal(store.member(guild, user).xp_milli, 1000);
   });
 
   it('preserves exact lifetime game totals, guild/member scope and weighted fractional profit after repeated compaction and reopening', () => {

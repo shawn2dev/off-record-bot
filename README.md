@@ -1353,6 +1353,10 @@ that window. See the history policy below for ledger, game and audit retention.
 - Keep game rounds, activity details, financial ledger entries, interaction
   requests and replay receipts for the last 30 rolling days. Sweep at most
   500 rows per domain per minute, atomically writing summaries before deletion.
+  Ledger candidate discovery explicitly uses the existing age index:
+  SQLite can otherwise favor the member index for `DISTINCT` and read every live
+  ledger row even when none have expired. This avoids minute-boundary disk stalls
+  without adding indexes, relaxing durability or changing retention/balances.
 - Preserve older game totals and activity in Korean-calendar monthly summaries.
   `/프로필`, `/통계 전체:true` and dashboard lifetime totals combine summaries
   with current details. Existing 1–30-day statistics remain detail-based;
