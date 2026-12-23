@@ -217,23 +217,26 @@ function fixture(store) {
 }
 
 describe('Trusted Discord economy adapter', () => {
-  it('reads current modal colors from the Gateway role cache without REST calls or stale role snapshots', () => {
+  it('reads current modal names and colors from the Gateway role cache without REST calls or stale snapshots', () => {
     const { discord, guild, role, calls } = fixture();
     guild.roles.cache = new Map([[role.id, role]]);
     role.colors = { primaryColor: 0x0012ab, secondaryColor: 0xcd3400 };
     const fetchRoles = sinon.spy(guild.roles, 'fetch');
-    expect(discord.personalRoleColors(roleId)).to.deep.equal({
+    expect(discord.personalRoleAppearance(roleId)).to.deep.equal({
+      name: role.name,
       primaryColor: 0x0012ab,
       secondaryColor: 0xcd3400,
     });
     role.color = 0;
+    role.name = '새 역할 이름';
     delete role.colors;
-    expect(discord.personalRoleColors(roleId)).to.deep.equal({
+    expect(discord.personalRoleAppearance(roleId)).to.deep.equal({
+      name: '새 역할 이름',
       primaryColor: 0,
       secondaryColor: null,
     });
     guild.roles.cache.delete(roleId);
-    expect(() => discord.personalRoleColors(roleId)).to.throw(
+    expect(() => discord.personalRoleAppearance(roleId)).to.throw(
       'PERSONAL_ROLE_STALE',
     );
     expect(fetchRoles.callCount).to.equal(0);

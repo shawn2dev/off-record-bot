@@ -42,7 +42,6 @@ export const XP_KO = Object.freeze({
     name: '이름 변경',
     color: '색상 변경',
     icon: '아이콘 변경',
-    clearIcon: '아이콘 제거',
     give: '나눔역할 지급',
     remove: '나눔역할 제거',
     ranking: '나눔역 순위',
@@ -59,10 +58,10 @@ export const XP_KO = Object.freeze({
     target: '나눔역할을 지급할 회원을 선택해 주세요.',
     removeTarget: '나눔역할을 제거할 회원 선택',
     noRecipients:
-      '제거할 수 있는 나눔역할 보유자가 없습니다. 주인 본인과 봇은 목록에서 제외됩니다.',
+      '제거할 수 있는 나눔역할 보유자가 없습니다. 봇은 목록에서 제외됩니다.',
     recipientId: (userId) => `유저 ID: ${userId}`,
     removalPage: (page, pages, count) =>
-      `현재 나눔역할 보유자 중 제거할 회원을 선택해 주세요. 주인 본인과 봇은 제외됩니다.\n${numberValue(page)} / ${numberValue(pages)}페이지 · ${numberValue(count)}명`,
+      `현재 나눔역할 보유자 중 제거할 회원을 선택해 주세요. 봇은 목록에서 제외됩니다.\n${numberValue(page)} / ${numberValue(pages)}페이지 · ${numberValue(count)}명`,
     saved: '역할을 변경했습니다.',
     unchanged: '이미 요청한 상태입니다.',
     given: '나눔역할을 지급했습니다.',
@@ -72,7 +71,7 @@ export const XP_KO = Object.freeze({
     unregisteredOwner: '미등록 주인',
     help: '이름·색상·아이콘을 변경할 역할을 선택해 주세요. 색상을 두 개 입력하면 그라데이션이 적용됩니다.',
     details: (roleId, maxRecipients, cost) =>
-      `편집 중: <@&${roleId}>\n나눔 한도: 주인 제외 ${numberValue(maxRecipients)}명\n순서 상승: ${numberValue(cost)}xp · 성공 후 12시간에 한 번`,
+      `편집 중: <@&${roleId}>\n나눔 한도: ${numberValue(maxRecipients)}명\n순서 상승: ${numberValue(cost)}xp · 성공 후 12시간에 한 번`,
     promotionConfirm: (cost) =>
       `나눔역할 순서를 한 칸 올릴까요?\n성공하면 ${numberValue(cost)}xp를 사용하며, 12시간 뒤 다시 사용할 수 있습니다.`,
     promoted: (cost) =>

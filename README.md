@@ -13,7 +13,7 @@ data, historic Discord attachments or existing private local credential files.
 
 ## Personal and shared role management
 
-`/갠역관리` is private and requires dashboard registration, not a separate
+`/갠역관리` posts public channel messages and requires dashboard registration, not a separate
 eligibility role. Role `1522533166554943628` is not required. Commands, buttons
 and modal submissions check the current registration; removing it revokes
 access, including existing controls. Delegate `personalroles.manage` for the dashboard's
@@ -23,20 +23,25 @@ grant or remove roles. Empty allowed-channel settings permit every guild
 channel; an allowed parent channel also permits its threads. The dashboard uses
 multi-channel checkboxes and a nickname-based registration table with explicit
 editing. Its personal-role choices exclude the shared-role interval.
+Panels, selection lists, results and errors are public, while controls remain
+bound to the registered owner. Native Discord input/upload modals are visible
+only to their invoker; their submitted results are public.
 
 Owners can edit either role's name, one color or two-color gradient, and a
-PNG/JPEG/WebP icon, or clear the icon. Gradients and icons require the
+PNG/JPEG/WebP icon. Icon removal is not exposed, including through older
+controls. Gradients and icons require the
 corresponding Discord guild features. Uploads are restricted to bounded Discord
 CDN attachments, at most 256 KiB, with image-signature validation.
-Color modals show the current primary/secondary colors as `#RRGGBB`
-placeholders from the Gateway role cache, without a network request before
-opening the modal. Placeholders are not prefilled values; leaving the optional
+Name modals show the current role name, and color modals show the current
+primary/secondary colors as `#RRGGBB` placeholders from the Gateway role cache,
+without a network request before opening either modal. Placeholders are not prefilled values; leaving the optional
 second color empty still clears the gradient.
-Shared-role giving/removal counts all actual holders, including manual grants
-and bots, excluding the owner. Bot mutations are serialized. Membership is
+Shared-role giving/removal counts all actual holders, including the owner,
+manual grants and bots. Owners do not receive the role automatically, but can
+give it to themselves within the same total quota or remove it. Bot mutations are serialized. Membership is
 fetched only when the owner acts; there is no new periodic Discord polling.
 Giving retains Discord's native user picker. Removal lists only current human
-holders other than the owner, using nickname labels and user-ID descriptions,
+holders including the owner when applicable, using nickname labels and user-ID descriptions,
 with 25 entries per page. Opening or paging that list adds an action-time guild
 member fetch and role lookup; submission rechecks actual ownership before
 removing anything. Empty lists provide an explicit message, and manual grants

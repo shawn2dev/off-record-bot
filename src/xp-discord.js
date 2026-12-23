@@ -291,10 +291,11 @@ export function createXpDiscord(client, guildId, store) {
   };
   return {
     invalidateReadCache,
-    personalRoleColors(roleId) {
+    personalRoleAppearance(roleId) {
       const role = guild().roles.cache.get(roleId);
       if (!role) throw new XpError('PERSONAL_ROLE_STALE');
       return {
+        name: role.name,
         primaryColor: role.colors?.primaryColor ?? role.color,
         secondaryColor: role.colors?.secondaryColor ?? null,
       };

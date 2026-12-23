@@ -79,7 +79,7 @@ describe('Personal and shared role management', () => {
     customId,
     isChatInputCommand: () => !customId,
     isButton: () => Boolean(customId),
-    async deferReply(value) {
+    async deferReply(value = {}) {
       this.deferred = true;
       this.deferValue = value;
     },
@@ -129,9 +129,10 @@ describe('Personal and shared role management', () => {
       async roles() {
         return structuredClone(roles);
       },
-      personalRoleColors(roleId) {
+      personalRoleAppearance(roleId) {
         const role = roles.find((item) => item.id === roleId);
         return {
+          name: role.name,
           primaryColor: role.colors?.primaryColor ?? role.color,
           secondaryColor: role.colors?.secondaryColor ?? null,
         };
@@ -356,11 +357,11 @@ describe('Personal and shared role management', () => {
     assert.equal(calls.length, 0);
   });
 
-  it('counts manual grants and bots, excludes owner, and allows idempotent and over-cap removal', async () => {
+  it('counts owners, manual grants and bots in the total quota and permits optional self-assignment', async () => {
     members.get(alice).roleIds.push(shared);
     members.get(bot).roleIds.push(shared);
     await save({
-      owners: [{ ...configuration().owners[0], maxRecipients: 1 }],
+      owners: [{ ...configuration().owners[0], maxRecipients: 2 }],
     });
     await rejected(
       economy.personalRoles.share(await authorize(), bob, false),
@@ -376,7 +377,7 @@ describe('Personal and shared role management', () => {
       { changed: true },
     );
     await save({
-      owners: [{ ...configuration().owners[0], maxRecipients: 2 }],
+      owners: [{ ...configuration().owners[0], maxRecipients: 3 }],
     });
     await economy.personalRoles.share(await authorize(), bob, false);
     assert.deepEqual(
@@ -387,10 +388,17 @@ describe('Personal and shared role management', () => {
       economy.personalRoles.share(await authorize(), bot, true),
       'INVALID_MEMBER',
     );
-    await rejected(
-      economy.personalRoles.share(await authorize(), alice, false),
-      'INVALID_MEMBER',
+    assert.deepEqual(
+      await economy.personalRoles.share(await authorize(), alice, true),
+      { changed: true },
     );
+    assert.deepEqual(
+      await economy.personalRoles.share(await authorize(), alice, false),
+      { changed: true },
+    );
+    const removable = await economy.personalRoles.recipients(await authorize());
+    assert.ok(removable.some((member) => member.userId === alice));
+    assert.ok(removable.every((member) => !member.bot));
   });
 
   it('serializes grants so concurrent requests cannot exceed the quota', async () => {
@@ -559,7 +567,7 @@ describe('Personal and shared role management', () => {
     assert.equal(balance(), 0);
   });
 
-  it('renders private owner-bound controls, modal uploads and clickable rankings', async () => {
+  it('renders public owner-bound controls, modal uploads and clickable rankings', async () => {
     const initial = interaction();
     await handlePersonalRoleInteraction(
       economy.personalRoles,
@@ -567,7 +575,10 @@ describe('Personal and shared role management', () => {
       { active: true },
       () => false,
     );
-    assert.equal(initial.deferValue.flags, 64);
+    assert.equal(initial.deferValue.flags ?? 0, 0);
+    assert.ok(
+      initial.response.embeds[0].description.includes('나눔 한도: 2명'),
+    );
     assert.equal(
       initial.response.components[0].components[0].options.length,
       2,
@@ -643,8 +654,7 @@ describe('Personal and shared role management', () => {
   });
 
   it('only lists current removable holders and preserves the native grant picker', async () => {
-    for (const userId of [alice, bob, bot])
-      members.get(userId).roleIds.push(shared);
+    for (const userId of [bob, bot]) members.get(userId).roleIds.push(shared);
     members.get(bob).displayName = '나눔 보유자';
     const removal = interaction(`xppr:remove:${alice}:${shared}`);
     await handlePersonalRoleInteraction(
@@ -662,7 +672,7 @@ describe('Personal and shared role management', () => {
         value: bob,
       },
     ]);
-    assert.equal(removal.deferValue.flags, 64);
+    assert.equal(removal.deferValue.flags ?? 0, 0);
     const giving = interaction(`xppr:give:${alice}:${shared}`);
     await handlePersonalRoleInteraction(
       economy.personalRoles,
@@ -752,11 +762,27 @@ describe('Personal and shared role management', () => {
     );
   });
 
-  it('shows current role colors as modal placeholders without fetching before opening', async () => {
+  it('shows current role names and colors as modal placeholders without fetching before opening', async () => {
     const selected = roles.find((role) => role.id === personal);
     selected.colors = { primaryColor: 0x0012ab, secondaryColor: 0xcd3400 };
+    selected.name = '현재 역할 이름';
     const rolesLookup = sinon.spy(discord, 'roles');
     const memberLookup = sinon.spy(discord, 'member');
+    const name = interaction(`xppr:name:${alice}:${personal}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      name,
+      { active: true },
+      () => false,
+    );
+    assert.equal(
+      name.modal.components[0].components[0].placeholder,
+      '현재 역할 이름',
+    );
+    assert.equal(
+      Object.hasOwn(name.modal.components[0].components[0], 'value'),
+      false,
+    );
     const open = interaction(`xppr:color:${alice}:${personal}`);
     await handlePersonalRoleInteraction(
       economy.personalRoles,
@@ -789,6 +815,35 @@ describe('Personal and shared role management', () => {
       ),
       ['#000000', XP_KO.personalRoles.colorPlaceholder],
     );
+  });
+
+  it('does not expose icon removal and rejects older removal controls', async () => {
+    const panel = interaction();
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      panel,
+      { active: true },
+      () => false,
+    );
+    const controls = panel.response.components.flatMap(
+      (component) => component.components,
+    );
+    assert.ok(
+      controls.every(
+        (control) =>
+          control.label !== '아이콘 제거' &&
+          !control.custom_id.includes(':clearIcon:'),
+      ),
+    );
+    const old = interaction(`xppr:clearIcon:${alice}:${personal}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      old,
+      { active: true },
+      () => false,
+    );
+    assert.equal(old.response.content, XP_KO.errors.PERSONAL_ROLE_STALE);
+    assert.equal(calls.length, 0);
   });
 
   it('accepts modal submissions without the legacy role and rechecks dashboard registration for every control', async () => {
@@ -824,7 +879,7 @@ describe('Personal and shared role management', () => {
         XP_KO.errors.PERSONAL_ROLE_OWNER_ONLY,
       );
       assert.equal(revoked.modal, undefined);
-      assert.equal(revoked.deferValue?.flags ?? revoked.response.flags, 64);
+      assert.equal(revoked.deferValue?.flags ?? revoked.response.flags ?? 0, 0);
     }
     assert.equal(calls.length, 1);
   });

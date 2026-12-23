@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { MessageFlags, SlashCommandBuilder } from 'discord.js';
+import { SlashCommandBuilder } from 'discord.js';
 import { XpError } from './xp-errors.js';
 import { XP_KO } from './xp-locale-ko.js';
 import { recordXpDiagnostic } from './xp-audit.js';
@@ -65,7 +65,7 @@ function localAccess(service, interaction, tracker, isStopping, roleId) {
   return owner;
 }
 
-export function personalRoleModal(action, userId, roleId, colors) {
+export function personalRoleModal(action, userId, roleId, appearance) {
   const colorPlaceholder = (value) =>
     value === null || value === undefined
       ? copy.colorPlaceholder
@@ -99,21 +99,21 @@ export function personalRoleModal(action, userId, roleId, colors) {
             },
           ]
         : action === 'name'
-          ? [input('name', copy.nameInput, true, 100)]
+          ? [input('name', copy.nameInput, true, 100, appearance?.name)]
           : [
               input(
                 'primary',
                 copy.primary,
                 true,
                 7,
-                colorPlaceholder(colors?.primaryColor),
+                colorPlaceholder(appearance?.primaryColor),
               ),
               input(
                 'secondary',
                 copy.secondary,
                 false,
                 7,
-                colorPlaceholder(colors?.secondaryColor),
+                colorPlaceholder(appearance?.secondaryColor),
               ),
             ],
   };
@@ -144,7 +144,7 @@ export async function personalRolePanel(service, context, roleId) {
     );
   components.push(
     row(
-      ...['name', 'color', 'icon', 'clearIcon'].map((action) =>
+      ...['name', 'color', 'icon'].map((action) =>
         button(copy[action], custom(action, owner.userId, roleId)),
       ),
     ),
@@ -248,8 +248,7 @@ export async function handlePersonalRoleInteraction(
     let roleId = command ? null : match[3];
     const openingModal =
       interaction.isButton?.() && ['name', 'color', 'icon'].includes(action);
-    if (!openingModal)
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    if (!openingModal) await interaction.deferReply();
     const owner = localAccess(
       service,
       interaction,
@@ -264,8 +263,8 @@ export async function handlePersonalRoleInteraction(
           action,
           interaction.user.id,
           roleId,
-          action === 'color'
-            ? service.e.discord.personalRoleColors(roleId)
+          ['name', 'color'].includes(action)
+            ? service.e.discord.personalRoleAppearance(roleId)
             : undefined,
         ),
       );
@@ -281,9 +280,7 @@ export async function handlePersonalRoleInteraction(
       if (action === 'choose') roleId = interaction.values?.[0];
       response = await personalRolePanel(service, context, roleId);
     } else if (
-      ['name-submit', 'color-submit', 'icon-submit', 'clearIcon'].includes(
-        action,
-      )
+      ['name-submit', 'color-submit', 'icon-submit'].includes(action)
     ) {
       let patch;
       if (action === 'name-submit')
@@ -309,12 +306,9 @@ export async function handlePersonalRoleInteraction(
         };
       } else
         patch = {
-          icon:
-            action === 'clearIcon'
-              ? null
-              : await personalRoleIcon(
-                  interaction.fields.getUploadedFiles('icon', true).first(),
-                ),
+          icon: await personalRoleIcon(
+            interaction.fields.getUploadedFiles('icon', true).first(),
+          ),
         };
       await service.edit(context, roleId, patch);
       response = {
@@ -470,8 +464,7 @@ export async function handlePersonalRoleInteraction(
     try {
       if (interaction.deferred || interaction.replied)
         await interaction.editReply(response);
-      else
-        await interaction.reply({ ...response, flags: MessageFlags.Ephemeral });
+      else await interaction.reply(response);
     } catch (replyError) {
       recordXpDiagnostic(
         service.e.store,

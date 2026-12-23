@@ -314,7 +314,7 @@ export class XpPersonalRoles {
     const holders = await this.e.discord.personalRoleMembers(roleId);
     this.guard(context, roleId);
     return holders
-      .filter((member) => !member.bot && member.userId !== context.actor.userId)
+      .filter((member) => !member.bot)
       .sort(
         (a, b) =>
           a.displayName.localeCompare(b.displayName, 'ko') ||
@@ -323,21 +323,20 @@ export class XpPersonalRoles {
   }
 
   async share(context, userId, remove) {
-    if (!id(userId) || userId === context.actor.userId) fail('INVALID_MEMBER');
+    if (!id(userId)) fail('INVALID_MEMBER');
     const roleId = context.owner.sharedRoleId;
     if (!roleId) fail('PERSONAL_ROLE_NO_SHARED');
     return this.locked(context, async () => {
       const role = await this.role(context, roleId);
-      const target = await this.e.trusted(userId);
+      const target =
+        userId === context.actor.userId
+          ? context.actor
+          : await this.e.trusted(userId);
       const holders = await this.e.discord.personalRoleMembers(roleId);
       this.guard(context, roleId);
       const hasRole = holders.some((member) => member.userId === userId);
       if (hasRole === !remove) return { changed: false };
-      if (
-        !remove &&
-        holders.filter((member) => member.userId !== context.actor.userId)
-          .length >= context.owner.maxRecipients
-      )
+      if (!remove && holders.length >= context.owner.maxRecipients)
         fail('PERSONAL_ROLE_LIMIT');
       await this.e.discord[remove ? 'removeRole' : 'addRole'](userId, roleId, {
         joinedAt: target.joinedAt,
