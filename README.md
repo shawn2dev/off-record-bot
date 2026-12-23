@@ -35,6 +35,10 @@ CDN attachments, at most 256 KiB, with image-signature validation.
 Name modals prefill the current role name, and color modals prefill the current
 primary/secondary colors as `#RRGGBB`, retaining those values as placeholders.
 Both use the Gateway role cache without a network request before opening.
+Each opening uses interaction-scoped modal and text-field identifiers to avoid
+reusing client-side drafts. Defaults are rebuilt from the role's current state,
+not the last input; the bot does not persist edit-modal drafts. Existing open
+forms without scoped identifiers can still be submitted.
 Roles without a secondary color keep that field empty; clearing a prefilled
 optional second color removes the gradient.
 Shared-role giving/removal counts all actual holders, including the owner,

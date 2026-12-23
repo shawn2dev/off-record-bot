@@ -26,6 +26,8 @@ const custom = (action, userId, roleId, extra) =>
   ['xppr', action, userId, roleId, extra]
     .filter((part) => part !== undefined)
     .join(':');
+const modalFieldId = (id, instanceId) =>
+  instanceId ? `${id}:${instanceId}` : id;
 
 export function personalRoleCommand() {
   return new SlashCommandBuilder()
@@ -65,7 +67,13 @@ function localAccess(service, interaction, tracker, isStopping, roleId) {
   return owner;
 }
 
-export function personalRoleModal(action, userId, roleId, appearance) {
+export function personalRoleModal(
+  action,
+  userId,
+  roleId,
+  appearance,
+  instanceId,
+) {
   const colorValue = (value) =>
     value === null || value === undefined
       ? ''
@@ -82,7 +90,7 @@ export function personalRoleModal(action, userId, roleId, appearance) {
   ) =>
     row({
       type: 4,
-      custom_id: customId,
+      custom_id: modalFieldId(customId, instanceId),
       label,
       style: 1,
       required,
@@ -91,7 +99,7 @@ export function personalRoleModal(action, userId, roleId, appearance) {
       ...(placeholder === undefined ? {} : { placeholder }),
     });
   return {
-    custom_id: custom(`${action}-submit`, userId, roleId),
+    custom_id: custom(`${action}-submit`, userId, roleId, instanceId),
     title: copy[action],
     components:
       action === 'icon'
@@ -251,7 +259,7 @@ export async function handlePersonalRoleInteraction(
     const command = interaction.isChatInputCommand?.();
     const match = command
       ? null
-      : /^xppr:([A-Za-z-]+):(\d{17,20}):(\d{17,20})(?::(\d{1,10}))?$/.exec(
+      : /^xppr:([A-Za-z-]+):(\d{17,20}):(\d{17,20})(?::(\d{1,10}|m\d{17,20}))?$/.exec(
           interaction.customId ?? '',
         );
     if (!command && (!match || match[2] !== interaction.user.id))
@@ -278,6 +286,7 @@ export async function handlePersonalRoleInteraction(
           ['name', 'color'].includes(action)
             ? service.e.discord.personalRoleAppearance(roleId)
             : undefined,
+          `m${interaction.id}`,
         ),
       );
       return;
@@ -294,13 +303,20 @@ export async function handlePersonalRoleInteraction(
     } else if (
       ['name-submit', 'color-submit', 'icon-submit'].includes(action)
     ) {
+      const instanceId = match[4]?.startsWith('m') ? match[4] : undefined;
       let patch;
       if (action === 'name-submit')
-        patch = { name: interaction.fields.getTextInputValue('name') };
+        patch = {
+          name: interaction.fields.getTextInputValue(
+            modalFieldId('name', instanceId),
+          ),
+        };
       else if (action === 'color-submit') {
-        const primary = interaction.fields.getTextInputValue('primary').trim();
+        const primary = interaction.fields
+          .getTextInputValue(modalFieldId('primary', instanceId))
+          .trim();
         const secondary = interaction.fields
-          .getTextInputValue('secondary')
+          .getTextInputValue(modalFieldId('secondary', instanceId))
           .trim();
         if (
           !/^#?[a-f0-9]{6}$/i.test(primary) ||

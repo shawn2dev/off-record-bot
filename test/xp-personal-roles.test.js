@@ -824,6 +824,108 @@ describe('Personal and shared role management', () => {
     );
   });
 
+  it('uses fresh modal and input identities with the current role name on every opening', async () => {
+    const selected = roles.find((role) => role.id === personal);
+    selected.name = '현재 역할';
+    const first = interaction(`xppr:name:${alice}:${personal}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      first,
+      { active: true },
+      () => false,
+    );
+    first.modal.components[0].components[0].value = '저장하지 않은 입력';
+    selected.name = '실제 변경된 역할';
+    const reopened = interaction(`xppr:name:${alice}:${personal}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      reopened,
+      { active: true },
+      () => false,
+    );
+    const input = reopened.modal.components[0].components[0];
+    assert.notEqual(reopened.modal.custom_id, first.modal.custom_id);
+    assert.notEqual(
+      input.custom_id,
+      first.modal.components[0].components[0].custom_id,
+    );
+    assert.equal(input.value, '실제 변경된 역할');
+    assert.equal(input.placeholder, '실제 변경된 역할');
+    assert.ok(reopened.modal.custom_id.length <= 100);
+    const submitted = interaction(reopened.modal.custom_id, {
+      isButton: () => false,
+      fields: {
+        getTextInputValue: (id) => {
+          assert.equal(id, input.custom_id);
+          return '최종 역할 이름';
+        },
+      },
+    });
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      submitted,
+      { active: true },
+      () => false,
+    );
+    assert.equal(submitted.response.content, XP_KO.personalRoles.saved);
+    assert.deepEqual(calls, [['edit', personal, { name: '최종 역할 이름' }]]);
+  });
+
+  it('reads current colors from uniquely scoped fields when a fresh color modal is submitted', async () => {
+    roles.find((role) => role.id === shared).colors = {
+      primaryColor: 0x0012ab,
+      secondaryColor: 0xcd3400,
+    };
+    const opened = interaction(`xppr:color:${alice}:${shared}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      opened,
+      { active: true },
+      () => false,
+    );
+    const inputs = opened.modal.components.map(
+      (component) => component.components[0],
+    );
+    assert.deepEqual(
+      inputs.map((input) => input.value),
+      ['#0012AB', '#CD3400'],
+    );
+    assert.ok(inputs.every((input) => input.custom_id.includes(opened.id)));
+    const values = new Map(
+      inputs.map((input) => [input.custom_id, input.value]),
+    );
+    values.set(inputs[1].custom_id, '');
+    const submitted = interaction(opened.modal.custom_id, {
+      isButton: () => false,
+      fields: {
+        getTextInputValue: (id) => {
+          assert.ok(values.has(id));
+          return values.get(id);
+        },
+      },
+    });
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      submitted,
+      { active: true },
+      () => false,
+    );
+    assert.equal(submitted.response.content, XP_KO.personalRoles.saved);
+    assert.deepEqual(calls, [
+      [
+        'edit',
+        shared,
+        {
+          colors: {
+            primary_color: 0x0012ab,
+            secondary_color: null,
+            tertiary_color: null,
+          },
+        },
+      ],
+    ]);
+  });
+
   it('does not expose icon removal and rejects older removal controls', async () => {
     const panel = interaction();
     await handlePersonalRoleInteraction(
