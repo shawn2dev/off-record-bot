@@ -13,8 +13,10 @@ data, historic Discord attachments or existing private local credential files.
 
 ## Personal and shared role management
 
-`/갠역관리` is private and requires both dashboard registration and eligibility
-role `1522533166554943628`. Delegate `personalroles.manage` for the dashboard's
+`/갠역관리` is private and requires dashboard registration, not a separate
+eligibility role. Role `1522533166554943628` is not required. Commands, buttons
+and modal submissions check the current registration; removing it revokes
+access, including existing controls. Delegate `personalroles.manage` for the dashboard's
 standalone **서버 운영 → 갠역 관리** page. Register a human guild member's personal role and,
 optionally, shared role with a 0–1000 recipient limit. Registration does not
 grant or remove roles. Empty allowed-channel settings permit every guild
@@ -26,9 +28,19 @@ Owners can edit either role's name, one color or two-color gradient, and a
 PNG/JPEG/WebP icon, or clear the icon. Gradients and icons require the
 corresponding Discord guild features. Uploads are restricted to bounded Discord
 CDN attachments, at most 256 KiB, with image-signature validation.
+Color modals show the current primary/secondary colors as `#RRGGBB`
+placeholders from the Gateway role cache, without a network request before
+opening the modal. Placeholders are not prefilled values; leaving the optional
+second color empty still clears the gradient.
 Shared-role giving/removal counts all actual holders, including manual grants
 and bots, excluding the owner. Bot mutations are serialized. Membership is
 fetched only when the owner acts; there is no new periodic Discord polling.
+Giving retains Discord's native user picker. Removal lists only current human
+holders other than the owner, using nickname labels and user-ID descriptions,
+with 25 entries per page. Opening or paging that list adds an action-time guild
+member fetch and role lookup; submission rechecks actual ownership before
+removing anything. Empty lists provide an explicit message, and manual grants
+above the configured recipient quota remain removable.
 Administrator changes can still race with a manual quota count.
 
 Shared roles must remain exclusively between upper marker

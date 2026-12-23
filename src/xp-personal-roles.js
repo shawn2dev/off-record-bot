@@ -188,8 +188,6 @@ export class XpPersonalRoles {
     this.registration(userId);
     const actor = await this.e.trusted(userId);
     const owner = this.registration(userId);
-    if (!actor.roleIds.includes(PERSONAL_ROLE_ACCESS_ID))
-      fail('PERSONAL_ROLE_ACCESS');
     const settings = this.settings();
     if (
       settings.value.channelIds.length &&
@@ -198,12 +196,6 @@ export class XpPersonalRoles {
       )
     )
       fail('PERSONAL_ROLE_CHANNEL');
-    if (
-      this.e.store.activityRoleStatus(this.e.guildId, userId, [
-        PERSONAL_ROLE_ACCESS_ID,
-      ]) !== 'excluded'
-    )
-      fail('PERSONAL_ROLE_ACCESS');
     return {
       actor,
       owner,
@@ -313,6 +305,21 @@ export class XpPersonalRoles {
       });
       return { changed: true };
     });
+  }
+
+  async recipients(context) {
+    const roleId = context.owner.sharedRoleId;
+    if (!roleId) fail('PERSONAL_ROLE_NO_SHARED');
+    await this.role(context, roleId);
+    const holders = await this.e.discord.personalRoleMembers(roleId);
+    this.guard(context, roleId);
+    return holders
+      .filter((member) => !member.bot && member.userId !== context.actor.userId)
+      .sort(
+        (a, b) =>
+          a.displayName.localeCompare(b.displayName, 'ko') ||
+          a.userId.localeCompare(b.userId),
+      );
   }
 
   async share(context, userId, remove) {

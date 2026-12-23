@@ -291,6 +291,14 @@ export function createXpDiscord(client, guildId, store) {
   };
   return {
     invalidateReadCache,
+    personalRoleColors(roleId) {
+      const role = guild().roles.cache.get(roleId);
+      if (!role) throw new XpError('PERSONAL_ROLE_STALE');
+      return {
+        primaryColor: role.colors?.primaryColor ?? role.color,
+        secondaryColor: role.colors?.secondaryColor ?? null,
+      };
+    },
     profileRoles() {
       return [...guild().roles.cache.values()].map((role) => ({
         id: role.id,

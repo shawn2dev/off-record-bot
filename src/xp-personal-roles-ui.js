@@ -4,7 +4,6 @@ import { XpError } from './xp-errors.js';
 import { XP_KO } from './xp-locale-ko.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { assertXpDiscordEpoch } from './xp-data-epoch.js';
-import { PERSONAL_ROLE_ACCESS_ID } from './xp-personal-roles.js';
 
 const copy = XP_KO.personalRoles;
 const fail = (code) => {
@@ -51,13 +50,6 @@ function localAccess(service, interaction, tracker, isStopping, roleId) {
   )
     fail('UNAVAILABLE');
   const owner = service.registration(interaction.user.id);
-  const memberRoles = interaction.member?.roles;
-  if (
-    !(Array.isArray(memberRoles)
-      ? memberRoles.includes(PERSONAL_ROLE_ACCESS_ID)
-      : memberRoles?.cache?.has(PERSONAL_ROLE_ACCESS_ID))
-  )
-    fail('PERSONAL_ROLE_ACCESS');
   const settings = service.settings();
   if (
     settings.value.channelIds.length &&
@@ -73,8 +65,12 @@ function localAccess(service, interaction, tracker, isStopping, roleId) {
   return owner;
 }
 
-export function personalRoleModal(action, userId, roleId) {
-  const input = (customId, label, required, maxLength) =>
+export function personalRoleModal(action, userId, roleId, colors) {
+  const colorPlaceholder = (value) =>
+    value === null || value === undefined
+      ? copy.colorPlaceholder
+      : `#${value.toString(16).padStart(6, '0').toUpperCase()}`;
+  const input = (customId, label, required, maxLength, placeholder) =>
     row({
       type: 4,
       custom_id: customId,
@@ -82,6 +78,7 @@ export function personalRoleModal(action, userId, roleId) {
       style: 1,
       required,
       max_length: maxLength,
+      ...(placeholder === undefined ? {} : { placeholder }),
     });
   return {
     custom_id: custom(`${action}-submit`, userId, roleId),
@@ -104,8 +101,20 @@ export function personalRoleModal(action, userId, roleId) {
         : action === 'name'
           ? [input('name', copy.nameInput, true, 100)]
           : [
-              input('primary', copy.primary, true, 7),
-              input('secondary', copy.secondary, false, 7),
+              input(
+                'primary',
+                copy.primary,
+                true,
+                7,
+                colorPlaceholder(colors?.primaryColor),
+              ),
+              input(
+                'secondary',
+                copy.secondary,
+                false,
+                7,
+                colorPlaceholder(colors?.secondaryColor),
+              ),
             ],
   };
 }
@@ -251,7 +260,14 @@ export async function handlePersonalRoleInteraction(
     roleId ??= owner.personalRoleId;
     if (openingModal) {
       await interaction.showModal(
-        personalRoleModal(action, interaction.user.id, roleId),
+        personalRoleModal(
+          action,
+          interaction.user.id,
+          roleId,
+          action === 'color'
+            ? service.e.discord.personalRoleColors(roleId)
+            : undefined,
+        ),
       );
       return;
     }
@@ -305,7 +321,7 @@ export async function handlePersonalRoleInteraction(
         ...(await personalRolePanel(service, context, roleId)),
         content: copy.saved,
       };
-    } else if (['give', 'remove'].includes(action)) {
+    } else if (action === 'give') {
       if (roleId !== owner.sharedRoleId) fail('PERSONAL_ROLE_STALE');
       response = payload(copy.target, [
         row({
@@ -315,6 +331,51 @@ export async function handlePersonalRoleInteraction(
           max_values: 1,
         }),
       ]);
+    } else if (action === 'remove') {
+      if (roleId !== owner.sharedRoleId) fail('PERSONAL_ROLE_STALE');
+      const recipients = await service.recipients(context);
+      const page = Number(match[4] ?? 0);
+      const pages = Math.max(1, Math.ceil(recipients.length / 25));
+      if (!Number.isSafeInteger(page) || page < 0 || page >= pages)
+        fail('INVALID_CURSOR');
+      const controls = [];
+      if (recipients.length) {
+        controls.push(
+          row({
+            type: 3,
+            custom_id: custom('remove-submit', owner.userId, roleId),
+            placeholder: copy.removeTarget,
+            min_values: 1,
+            max_values: 1,
+            options: recipients
+              .slice(page * 25, page * 25 + 25)
+              .map((member) => ({
+                label: member.displayName.slice(0, 100),
+                description: copy.recipientId(member.userId),
+                value: member.userId,
+              })),
+          }),
+        );
+        const navigation = [];
+        if (page)
+          navigation.push(
+            button(
+              copy.previous,
+              custom('remove', owner.userId, roleId, page - 1),
+            ),
+          );
+        if (page + 1 < pages)
+          navigation.push(
+            button(copy.next, custom('remove', owner.userId, roleId, page + 1)),
+          );
+        if (navigation.length) controls.push(row(...navigation));
+      }
+      response = payload(
+        recipients.length
+          ? copy.removalPage(page + 1, pages, recipients.length)
+          : copy.noRecipients,
+        controls,
+      );
     } else if (['give-submit', 'remove-submit'].includes(action)) {
       if (roleId !== owner.sharedRoleId) fail('PERSONAL_ROLE_STALE');
       const result = await service.share(

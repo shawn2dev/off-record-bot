@@ -73,7 +73,7 @@ describe('Personal and shared role management', () => {
     guildId,
     channelId: channel,
     user: { id: alice },
-    member: { roles: [PERSONAL_ROLE_ACCESS_ID] },
+    member: { roles: [] },
     channel: {},
     commandName: XP_KO.personalRoles.command,
     customId,
@@ -104,7 +104,7 @@ describe('Personal and shared role management', () => {
         userId,
         {
           userId,
-          roleIds: userId === alice ? [PERSONAL_ROLE_ACCESS_ID] : [],
+          roleIds: [],
           bot: userId === bot,
           joinedAt: 1,
           displayName: userId,
@@ -128,6 +128,13 @@ describe('Personal and shared role management', () => {
       },
       async roles() {
         return structuredClone(roles);
+      },
+      personalRoleColors(roleId) {
+        const role = roles.find((item) => item.id === roleId);
+        return {
+          primaryColor: role.colors?.primaryColor ?? role.color,
+          secondaryColor: role.colors?.secondaryColor ?? null,
+        };
       },
       async channels() {
         return [{ id: channel, sendable: true }];
@@ -182,14 +189,13 @@ describe('Personal and shared role management', () => {
     store.close();
   });
 
-  it('requires both registration and eligibility and honors channel parents', async () => {
+  it('requires dashboard registration rather than an eligibility role and honors channel parents', async () => {
+    members.get(bob).roleIds = [PERSONAL_ROLE_ACCESS_ID];
     await rejected(
       economy.personalRoles.authorize(bob, channel),
       'PERSONAL_ROLE_OWNER_ONLY',
     );
-    members.get(alice).roleIds = [];
-    await rejected(authorize(), 'PERSONAL_ROLE_ACCESS');
-    members.get(alice).roleIds = [PERSONAL_ROLE_ACCESS_ID];
+    assert.equal((await authorize()).owner.userId, alice);
     await save({ channelIds: [channel] });
     await rejected(
       economy.personalRoles.authorize(alice, bob),
@@ -333,9 +339,9 @@ describe('Personal and shared role management', () => {
     );
   });
 
-  it('rejects revoked eligibility or changed registrations while a control is in flight', async () => {
+  it('rejects changed member-role snapshots or registrations while a control is in flight', async () => {
     const context = await authorize();
-    store.observeMemberRoles(guildId, alice, [], now + 1);
+    store.observeMemberRoles(guildId, alice, [above], now + 1);
     await rejected(
       economy.personalRoles.edit(context, personal, { name: 'no' }),
       'PERSONAL_ROLE_STALE',
@@ -634,6 +640,193 @@ describe('Personal and shared role management', () => {
       () => false,
     );
     assert.match(ranking.response.content, new RegExp(`<@&${shared}>`));
+  });
+
+  it('only lists current removable holders and preserves the native grant picker', async () => {
+    for (const userId of [alice, bob, bot])
+      members.get(userId).roleIds.push(shared);
+    members.get(bob).displayName = '나눔 보유자';
+    const removal = interaction(`xppr:remove:${alice}:${shared}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      removal,
+      { active: true },
+      () => false,
+    );
+    const select = removal.response.components[0].components[0];
+    assert.equal(select.type, 3);
+    assert.deepEqual(select.options, [
+      {
+        label: '나눔 보유자',
+        description: XP_KO.personalRoles.recipientId(bob),
+        value: bob,
+      },
+    ]);
+    assert.equal(removal.deferValue.flags, 64);
+    const giving = interaction(`xppr:give:${alice}:${shared}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      giving,
+      { active: true },
+      () => false,
+    );
+    assert.equal(giving.response.components[0].components[0].type, 5);
+    members.get(bob).roleIds = [];
+    const stale = interaction(select.custom_id, {
+      isButton: () => false,
+      values: [bob],
+    });
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      stale,
+      { active: true },
+      () => false,
+    );
+    assert.equal(stale.response.content, XP_KO.personalRoles.unchanged);
+    assert.equal(calls.length, 0);
+    const empty = interaction(`xppr:remove:${alice}:${shared}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      empty,
+      { active: true },
+      () => false,
+    );
+    assert.equal(empty.response.content, XP_KO.personalRoles.noRecipients);
+    assert.deepEqual(empty.response.components, []);
+  });
+
+  it('paginates all current holders even over quota and rejects registrations changed during lookup', async () => {
+    const ids = Array.from({ length: 27 }, (_, index) =>
+      String(900000000000000000n + BigInt(index)),
+    );
+    ids.forEach((userId, index) =>
+      members.set(userId, {
+        userId,
+        roleIds: [shared],
+        bot: false,
+        displayName: `Member ${String(index).padStart(2, '0')}`,
+      }),
+    );
+    const first = interaction(`xppr:remove:${alice}:${shared}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      first,
+      { active: true },
+      () => false,
+    );
+    assert.deepEqual(
+      first.response.components[0].components[0].options.map(
+        (item) => item.value,
+      ),
+      ids.slice(0, 25),
+    );
+    const next = first.response.components[1].components[0];
+    assert.equal(next.label, XP_KO.personalRoles.next);
+    const second = interaction(next.custom_id);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      second,
+      { active: true },
+      () => false,
+    );
+    assert.deepEqual(
+      second.response.components[0].components[0].options.map(
+        (item) => item.value,
+      ),
+      ids.slice(25),
+    );
+    assert.equal(
+      second.response.components[1].components[0].label,
+      XP_KO.personalRoles.previous,
+    );
+    const context = await authorize();
+    const original = discord.personalRoleMembers;
+    discord.personalRoleMembers = async (...args) => {
+      const holders = await original(...args);
+      await save({ owners: [] });
+      return holders;
+    };
+    await rejected(
+      economy.personalRoles.recipients(context),
+      'PERSONAL_ROLE_STALE',
+    );
+  });
+
+  it('shows current role colors as modal placeholders without fetching before opening', async () => {
+    const selected = roles.find((role) => role.id === personal);
+    selected.colors = { primaryColor: 0x0012ab, secondaryColor: 0xcd3400 };
+    const rolesLookup = sinon.spy(discord, 'roles');
+    const memberLookup = sinon.spy(discord, 'member');
+    const open = interaction(`xppr:color:${alice}:${personal}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      open,
+      { active: true },
+      () => false,
+    );
+    const inputs = open.modal.components.map(
+      (component) => component.components[0],
+    );
+    assert.deepEqual(
+      inputs.map((input) => input.placeholder),
+      ['#0012AB', '#CD3400'],
+    );
+    assert.ok(inputs.every((input) => !Object.hasOwn(input, 'value')));
+    assert.equal(open.deferred, undefined);
+    assert.equal(rolesLookup.callCount, 0);
+    assert.equal(memberLookup.callCount, 0);
+    selected.colors = { primaryColor: 0, secondaryColor: null };
+    const plain = interaction(`xppr:color:${alice}:${personal}`);
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      plain,
+      { active: true },
+      () => false,
+    );
+    assert.deepEqual(
+      plain.modal.components.map(
+        (component) => component.components[0].placeholder,
+      ),
+      ['#000000', XP_KO.personalRoles.colorPlaceholder],
+    );
+  });
+
+  it('accepts modal submissions without the legacy role and rechecks dashboard registration for every control', async () => {
+    const submitted = interaction(`xppr:name-submit:${alice}:${personal}`, {
+      isButton: () => false,
+      fields: { getTextInputValue: () => '등록 주인의 역할' },
+    });
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      submitted,
+      { active: true },
+      () => false,
+    );
+    assert.equal(submitted.response.content, XP_KO.personalRoles.saved);
+    assert.deepEqual(calls, [['edit', personal, { name: '등록 주인의 역할' }]]);
+    await save({ owners: [] });
+    for (const customId of [
+      undefined,
+      `xppr:name:${alice}:${personal}`,
+      `xppr:name-submit:${alice}:${personal}`,
+    ]) {
+      const revoked = interaction(customId, {
+        member: { roles: [PERSONAL_ROLE_ACCESS_ID] },
+      });
+      await handlePersonalRoleInteraction(
+        economy.personalRoles,
+        revoked,
+        { active: true },
+        () => false,
+      );
+      assert.equal(
+        revoked.response.content,
+        XP_KO.errors.PERSONAL_ROLE_OWNER_ONLY,
+      );
+      assert.equal(revoked.modal, undefined);
+      assert.equal(revoked.deferValue?.flags ?? revoked.response.flags, 64);
+    }
+    assert.equal(calls.length, 1);
   });
 
   it('contains failed error replies instead of leaking an unhandled rejection', async () => {

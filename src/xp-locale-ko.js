@@ -54,8 +54,15 @@ export const XP_KO = Object.freeze({
     nameInput: '새 역할 이름',
     primary: '첫 번째 색상 (#RRGGBB)',
     secondary: '두 번째 색상 (그라데이션 · 선택)',
+    colorPlaceholder: '#RRGGBB',
     iconInput: 'PNG·JPEG·WebP · 256 KiB 이하',
-    target: '나눔역할을 지급하거나 제거할 회원을 선택해 주세요.',
+    target: '나눔역할을 지급할 회원을 선택해 주세요.',
+    removeTarget: '나눔역할을 제거할 회원 선택',
+    noRecipients:
+      '제거할 수 있는 나눔역할 보유자가 없습니다. 주인 본인과 봇은 목록에서 제외됩니다.',
+    recipientId: (userId) => `유저 ID: ${userId}`,
+    removalPage: (page, pages, count) =>
+      `현재 나눔역할 보유자 중 제거할 회원을 선택해 주세요. 주인 본인과 봇은 제외됩니다.\n${numberValue(page)} / ${numberValue(pages)}페이지 · ${numberValue(count)}명`,
     saved: '역할을 변경했습니다.',
     unchanged: '이미 요청한 상태입니다.',
     given: '나눔역할을 지급했습니다.',
