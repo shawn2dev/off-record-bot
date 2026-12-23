@@ -762,7 +762,7 @@ describe('Personal and shared role management', () => {
     );
   });
 
-  it('shows current role names and colors as modal placeholders without fetching before opening', async () => {
+  it('prefills current role names and colors while retaining placeholders without fetching before opening', async () => {
     const selected = roles.find((role) => role.id === personal);
     selected.colors = { primaryColor: 0x0012ab, secondaryColor: 0xcd3400 };
     selected.name = '현재 역할 이름';
@@ -780,8 +780,8 @@ describe('Personal and shared role management', () => {
       '현재 역할 이름',
     );
     assert.equal(
-      Object.hasOwn(name.modal.components[0].components[0], 'value'),
-      false,
+      name.modal.components[0].components[0].value,
+      '현재 역할 이름',
     );
     const open = interaction(`xppr:color:${alice}:${personal}`);
     await handlePersonalRoleInteraction(
@@ -797,7 +797,10 @@ describe('Personal and shared role management', () => {
       inputs.map((input) => input.placeholder),
       ['#0012AB', '#CD3400'],
     );
-    assert.ok(inputs.every((input) => !Object.hasOwn(input, 'value')));
+    assert.deepEqual(
+      inputs.map((input) => input.value),
+      ['#0012AB', '#CD3400'],
+    );
     assert.equal(open.deferred, undefined);
     assert.equal(rolesLookup.callCount, 0);
     assert.equal(memberLookup.callCount, 0);
@@ -814,6 +817,10 @@ describe('Personal and shared role management', () => {
         (component) => component.components[0].placeholder,
       ),
       ['#000000', XP_KO.personalRoles.colorPlaceholder],
+    );
+    assert.deepEqual(
+      plain.modal.components.map((component) => component.components[0].value),
+      ['#000000', ''],
     );
   });
 

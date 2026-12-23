@@ -66,11 +66,20 @@ function localAccess(service, interaction, tracker, isStopping, roleId) {
 }
 
 export function personalRoleModal(action, userId, roleId, appearance) {
-  const colorPlaceholder = (value) =>
+  const colorValue = (value) =>
     value === null || value === undefined
-      ? copy.colorPlaceholder
+      ? ''
       : `#${value.toString(16).padStart(6, '0').toUpperCase()}`;
-  const input = (customId, label, required, maxLength, placeholder) =>
+  const primary = colorValue(appearance?.primaryColor);
+  const secondary = colorValue(appearance?.secondaryColor);
+  const input = (
+    customId,
+    label,
+    required,
+    maxLength,
+    value,
+    placeholder = value,
+  ) =>
     row({
       type: 4,
       custom_id: customId,
@@ -78,6 +87,7 @@ export function personalRoleModal(action, userId, roleId, appearance) {
       style: 1,
       required,
       max_length: maxLength,
+      ...(value === undefined ? {} : { value }),
       ...(placeholder === undefined ? {} : { placeholder }),
     });
   return {
@@ -106,14 +116,16 @@ export function personalRoleModal(action, userId, roleId, appearance) {
                 copy.primary,
                 true,
                 7,
-                colorPlaceholder(appearance?.primaryColor),
+                primary,
+                primary || copy.colorPlaceholder,
               ),
               input(
                 'secondary',
                 copy.secondary,
                 false,
                 7,
-                colorPlaceholder(appearance?.secondaryColor),
+                secondary,
+                secondary || copy.colorPlaceholder,
               ),
             ],
   };

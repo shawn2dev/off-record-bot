@@ -32,10 +32,11 @@ PNG/JPEG/WebP icon. Icon removal is not exposed, including through older
 controls. Gradients and icons require the
 corresponding Discord guild features. Uploads are restricted to bounded Discord
 CDN attachments, at most 256 KiB, with image-signature validation.
-Name modals show the current role name, and color modals show the current
-primary/secondary colors as `#RRGGBB` placeholders from the Gateway role cache,
-without a network request before opening either modal. Placeholders are not prefilled values; leaving the optional
-second color empty still clears the gradient.
+Name modals prefill the current role name, and color modals prefill the current
+primary/secondary colors as `#RRGGBB`, retaining those values as placeholders.
+Both use the Gateway role cache without a network request before opening.
+Roles without a secondary color keep that field empty; clearing a prefilled
+optional second color removes the gradient.
 Shared-role giving/removal counts all actual holders, including the owner,
 manual grants and bots. Owners do not receive the role automatically, but can
 give it to themselves within the same total quota or remove it. Bot mutations are serialized. Membership is
