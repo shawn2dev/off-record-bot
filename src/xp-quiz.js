@@ -801,6 +801,7 @@ export class XpQuiz {
   }
 
   async handle(interaction, tracker, isStopping) {
+    const receivedAt = Date.now();
     const submit = interaction.isModalSubmit?.();
     const hintButton =
       interaction.isButton?.() && interaction.customId.startsWith('xq:hint:');
@@ -932,13 +933,20 @@ export class XpQuiz {
         );
       }
     } catch (error) {
-      recordXpDiagnostic(
+      const primary = recordXpDiagnostic(
         this.store,
         this.guildId,
         {
           source: 'quiz',
           code: 'QUIZ_INTERACTION_FAILED',
           level: error instanceof XpError ? 'warning' : 'error',
+          actorId: interaction.user.id,
+          interactionId: interaction.id,
+          receivedAt,
+          elapsedMs: Date.now() - receivedAt,
+          interactionAgeMs: Number.isFinite(interaction.createdTimestamp)
+            ? Date.now() - interaction.createdTimestamp
+            : undefined,
         },
         error,
       );
@@ -951,15 +959,35 @@ export class XpQuiz {
             : XP_KO.commandFailure,
         allowedMentions: { parse: [] },
       };
-      if ((submit || hintButton) && interaction.deferred)
-        await interaction.followUp({
-          ...response,
-          flags: MessageFlags.Ephemeral,
-        });
-      else if (interaction.deferred || interaction.replied)
-        await interaction.editReply(response);
-      else
-        await interaction.reply({ ...response, flags: MessageFlags.Ephemeral });
+      try {
+        if ((submit || hintButton) && interaction.deferred)
+          await interaction.followUp({
+            ...response,
+            flags: MessageFlags.Ephemeral,
+          });
+        else if (interaction.deferred || interaction.replied)
+          await interaction.editReply(response);
+        else
+          await interaction.reply({
+            ...response,
+            flags: MessageFlags.Ephemeral,
+          });
+      } catch (replyError) {
+        recordXpDiagnostic(
+          this.store,
+          this.guildId,
+          {
+            source: 'quiz',
+            code: 'ERROR_RESPONSE_FAILED',
+            level: 'error',
+            phase: 'error-reply',
+            actorId: interaction.user.id,
+            interactionId: interaction.id,
+            relatedAuditId: primary.id,
+          },
+          replyError,
+        );
+      }
     } finally {
       if (locked) this.users.delete(interaction.user.id);
     }

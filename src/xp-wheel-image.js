@@ -4,6 +4,7 @@ import gifenc from 'gifenc';
 import { decodeFont, painter } from './xp-attendance-image.js';
 import encodedFont from './xp-wheel-font.js';
 import { XP_KO } from './xp-locale-ko.js';
+import { imageStepsSync } from './xp-image-steps.js';
 
 const { GIFEncoder, nearestColorIndex, quantize } = gifenc;
 const font = decodeFont(encodedFont);
@@ -159,16 +160,20 @@ const discCache = new Map();
 const angleFrom = (dx, dy, base) =>
   base + modulo(Math.atan2(dx, -dy) - base, TAU);
 
-function discImage(items, segments) {
+function* discImageSteps(items, segments) {
   const base = segments[0].start;
   const key = `${base}|${items
     .map(({ weight, multiplierMilli }) => `${weight}:${multiplierMilli}`)
     .join(',')}`;
   if (discCache.has(key)) return discCache.get(key);
   const image = new PNG({ width, height });
-  for (let index = 0; index < width * height; index += 1) {
-    image.data.set(background, index * 4);
-    image.data[index * 4 + 3] = 255;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const offset = (y * width + x) * 4;
+      image.data.set(background, offset);
+      image.data[offset + 3] = 255;
+    }
+    if (y % 16 === 15) yield;
   }
   const visible = segments
     .map((segment, index) => ({ ...segment, index }))
@@ -231,7 +236,7 @@ function discImage(items, segments) {
     }
     return color;
   };
-  for (let y = cy - outer; y < cy + outer; y += 1)
+  for (let y = cy - outer; y < cy + outer; y += 1) {
     for (let x = cx - outer; x < cx + outer; x += 1) {
       const sum = [0, 0, 0];
       for (const ox of [0.25, 0.75])
@@ -243,6 +248,8 @@ function discImage(items, segments) {
       for (let channel = 0; channel < 3; channel += 1)
         image.data[(y * width + x) * 4 + channel] = Math.round(sum[channel]);
     }
+    if ((y - cy + outer) % 8 === 7) yield;
+  }
   const { circle } = painter(image, font);
   for (let index = 0; index < 16; index += 1) {
     const angle = (index / 16) * TAU;
@@ -418,41 +425,45 @@ function blend(image, overlay, left, top, w, h) {
     }
 }
 
-function frameImage(items, segments, frame) {
+function* frameImageSteps(items, segments, frame) {
   const image = new PNG({ width, height });
-  image.data.set(discImage(items, segments).data);
+  image.data.set((yield* discImageSteps(items, segments)).data);
   const draw = painter(image, font);
   if (frame.stopped) {
     const segment = segments[frame.winnerSlice];
-    draw.paint(
-      cx - inner,
-      cy - inner,
-      cx + inner,
-      cy + inner,
-      [255, 250, 210],
-      (x, y) => {
-        const dx = x - cx;
-        const dy = y - cy;
-        const radius = Math.hypot(dx, dy);
-        const angle = angleFrom(dx, dy, segments[0].start);
-        if (
-          radius > inner ||
-          radius < hub ||
-          angle < segment.start ||
-          angle > segment.end
-        )
-          return 0;
-        const distance = Math.min(
-          inner - radius,
-          (angle - segment.start) * radius,
-          (segment.end - angle) * radius,
-          radius - hub,
-        );
-        return clamp(3.5 - distance);
-      },
-    );
+    for (let top = cy - inner; top < cy + inner; top += 16) {
+      draw.paint(
+        cx - inner,
+        top,
+        cx + inner,
+        Math.min(top + 16, cy + inner),
+        [255, 250, 210],
+        (x, y) => {
+          const dx = x - cx;
+          const dy = y - cy;
+          const radius = Math.hypot(dx, dy);
+          const angle = angleFrom(dx, dy, segments[0].start);
+          if (
+            radius > inner ||
+            radius < hub ||
+            angle < segment.start ||
+            angle > segment.end
+          )
+            return 0;
+          const distance = Math.min(
+            inner - radius,
+            (angle - segment.start) * radius,
+            (segment.end - angle) * radius,
+            radius - hub,
+          );
+          return clamp(3.5 - distance);
+        },
+      );
+      yield;
+    }
   }
   drawArm(draw, frame.fingerAngle);
+  yield;
   if (frame.songPose !== undefined) {
     const { x, y, width: w, height: h } = songBounds;
     blend(image, songOverlay(frame.songPose), x, y, w, h);
@@ -532,17 +543,23 @@ export function wheelStopAngle(items, frames, rotation = 0) {
 }
 
 export function wheelAnimationImage(items, stop) {
+  return imageStepsSync(wheelAnimationImageSteps(items, stop));
+}
+
+export function* wheelAnimationImageSteps(items, stop) {
   const segments = wheelSegments(items, stop.rotation);
   const frames = wheelFrames(items, stop);
-  const images = frames.map((frame) => frameImage(items, segments, frame));
+  // Keep only palette samples, not all thirty full RGBA frames.
+  const samples = new Map();
+  for (const index of [0, Math.floor(frames.length / 2), frames.length - 1]) {
+    samples.set(index, yield* frameImageSteps(items, segments, frames[index]));
+    yield;
+  }
   const palette = quantize(
-    Buffer.concat(
-      [images[0], images[Math.floor(images.length / 2)], images.at(-1)].map(
-        (image) => image.data,
-      ),
-    ),
+    Buffer.concat([...samples.values()].map((image) => image.data)),
     WHEEL_GIF_COLORS - 1,
   );
+  yield;
   // gifenc's applyPalette maps whole RGB565 bins by the first pixel it meets,
   // which can recolor unchanged wheel areas between frames. Map exact colors
   // with one shared cache so identical pixels stay identical in every frame.
@@ -574,7 +591,11 @@ export function wheelAnimationImage(items, stop) {
     fullPalette.push([0, 0, 0]);
   const gif = GIFEncoder();
   let previous;
-  images.forEach((image, index) => {
+  for (let index = 0; index < frames.length; index += 1) {
+    const image =
+      samples.get(index) ??
+      (yield* frameImageSteps(items, segments, frames[index]));
+    samples.delete(index);
     const current = indexed(image.data);
     const output = previous ? current.slice() : current;
     if (previous)
@@ -590,17 +611,21 @@ export function wheelAnimationImage(items, stop) {
       transparentIndex,
       dispose: 1,
     });
-  });
+    yield;
+  }
   gif.finish();
   return Buffer.from(gif.bytes());
 }
 
 export function wheelResultImage(items, stop) {
-  return PNG.sync.write(
-    frameImage(
-      items,
-      wheelSegments(items, stop.rotation),
-      wheelFrames(items, stop).at(-1),
-    ),
+  return imageStepsSync(wheelResultImageSteps(items, stop));
+}
+
+export function* wheelResultImageSteps(items, stop) {
+  const image = yield* frameImageSteps(
+    items,
+    wheelSegments(items, stop.rotation),
+    wheelFrames(items, stop).at(-1),
   );
+  return PNG.sync.write(image);
 }

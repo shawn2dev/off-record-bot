@@ -4,6 +4,12 @@ import { describe, it } from 'mocha';
 import { PNG } from 'pngjs';
 import { GifReader } from 'omggif';
 import { MessagePayload } from 'discord.js';
+import { performance } from 'node:perf_hooks';
+import {
+  setImmediate as nextTurn,
+  setTimeout as delay,
+} from 'node:timers/promises';
+import { handleXpInteraction } from '../src/xp-bot.js';
 import {
   basicOutcomes,
   defaultGameSettings,
@@ -19,7 +25,9 @@ import {
 } from '../src/xp-games.js';
 import {
   gameAnimationFrames,
+  gameAnimationFramesAsync,
   gameReply,
+  gameReplyAsync,
   uploadedSlotAttachment,
 } from '../src/xp-game-ui.js';
 import encodedArtwork from '../src/xp-slot-art.js';
@@ -381,6 +389,68 @@ describe('Manual game probabilities and immutable visual results', () => {
       display: { items: gameItems(game, config) },
     };
   };
+  for (const game of ['slots', 'wheel']) {
+    it(`acknowledges another command during ${game} rendering and preserves every output byte`, async () => {
+      const value = result(game);
+      let completed = false;
+      let acknowledgedAt;
+      let completedAtAcknowledgement;
+      const start = performance.now();
+      const rendering = gameAnimationFramesAsync(value).then((response) => {
+        completed = true;
+        return response;
+      });
+      const command = {
+        id: '333333333333333333',
+        guildId: '111111111111111111',
+        user: { id: value.userId },
+        commandName: '프로필',
+        isChatInputCommand: () => true,
+        deferReply: async () => {
+          command.deferred = true;
+          acknowledgedAt = performance.now() - start;
+          completedAtAcknowledgement = completed;
+        },
+        editReply: async () => {},
+      };
+      await nextTurn();
+      await delay(1);
+      await handleXpInteraction(
+        command,
+        {
+          database: {
+            prepare: () => ({ run: () => ({ lastInsertRowid: 1 }) }),
+          },
+        },
+        { guildId: command.guildId, active: false },
+      );
+      const response = await rendering;
+      expect(completedAtAcknowledgement).to.equal(false);
+      expect(acknowledgedAt).to.be.lessThan(500);
+      expect(response).to.deep.equal(gameAnimationFrames(value));
+      expect(await gameReplyAsync(value)).to.deep.equal(gameReply(value));
+    });
+
+    it(`cancels ${game} image work between frames without changing the prepared result`, async () => {
+      const value = result(game);
+      const snapshot = structuredClone(value);
+      const controller = new AbortController();
+      const rendering = gameAnimationFramesAsync(value, {
+        signal: controller.signal,
+      }).then(
+        () => {
+          throw new Error('Cancelled image rendering succeeded.');
+        },
+        (error) => {
+          expect(error.name).to.equal('AbortError');
+        },
+      );
+      await delay(1);
+      controller.abort();
+      await rendering;
+      expect(value).to.deep.equal(snapshot);
+    });
+  }
   it('stops one reel after each of three spins in a fixed-canvas GIF lasting exactly 2.25 seconds', () => {
     const value = result('slots');
     const snapshot = structuredClone(value);

@@ -14,7 +14,7 @@ import { compactXpEmbed, gameRecordFields } from './xp-embed.js';
 import { XpError } from './xp-errors.js';
 import { levelProgress } from './xp.js';
 import { CASINO_BAN_ROLE_ID, XP_GAMES, XP_PVP_GAMES } from './xp-games.js';
-import { gameReply, slotOddsReply, wheelOddsReply } from './xp-game-ui.js';
+import { gameReplyAsync, slotOddsReply, wheelOddsReply } from './xp-game-ui.js';
 import { pvpSelectionReply } from './xp-pvp-ui.js';
 import { readXpDashboardUrl } from './xp-api-config.js';
 
@@ -679,7 +679,7 @@ export async function economyReply(
         if (['slots', 'wheel'].includes(game)) {
           const animation = onGame ? await onGame(displayResult, signal) : true;
           displayResult = { ...reveal(), userId };
-          response = gameReply(displayResult, {
+          response = await gameReplyAsync(displayResult, {
             interrupted: animation === false,
           });
         } else response = payload(XP_KO.gameResult(result));

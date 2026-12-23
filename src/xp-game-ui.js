@@ -18,15 +18,16 @@ import { XP_KO } from './xp-locale-ko.js';
 import { compactXpEmbed } from './xp-embed.js';
 import { XpError } from './xp-errors.js';
 import {
-  slotAnimationImage,
+  slotAnimationImageSteps,
   slotImage,
   slotOddsImage,
 } from './xp-slot-image.js';
 import {
-  wheelAnimationImage,
-  wheelResultImage,
+  wheelAnimationImageSteps,
+  wheelResultImageSteps,
   wheelRotation,
 } from './xp-wheel-image.js';
+import { imageStepsAsync, imageStepsSync } from './xp-image-steps.js';
 
 function slotReels(result) {
   if (result.reels) return result.reels;
@@ -95,7 +96,15 @@ function wheelResultHeading(item) {
   return `# ${item.emoji} ${escapeMarkdown(name)} ${item.emoji}`;
 }
 
-export function gameReply(
+export function gameReply(result, options) {
+  return imageStepsSync(gameReplySteps(result, options));
+}
+
+export function gameReplyAsync(result, options, execution) {
+  return imageStepsAsync(gameReplySteps(result, options), execution);
+}
+
+function* gameReplySteps(
   result,
   { frame, interrupted = false, animate = false } = {},
 ) {
@@ -126,7 +135,7 @@ export function gameReply(
       : `slots-${result.id}-${spinning ? `frame-${frame}` : 'result'}.png`;
     files.push({
       attachment: animate
-        ? slotAnimationImage([
+        ? yield* slotAnimationImageSteps([
             ...Array.from(
               { length: SLOT_ANIMATION_FRAME_COUNT },
               (_, index) => ({
@@ -170,8 +179,8 @@ export function gameReply(
     const name = `wheel-${result.id}-${spinning ? 'spin.gif' : 'result.png'}`;
     files.push({
       attachment: spinning
-        ? wheelAnimationImage(items, stop)
-        : wheelResultImage(items, stop),
+        ? yield* wheelAnimationImageSteps(items, stop)
+        : yield* wheelResultImageSteps(items, stop),
       name,
     });
     embed.setImage(`attachment://${name}`);
@@ -315,4 +324,8 @@ export function wheelOddsReply({ config }) {
 
 export function gameAnimationFrames(result) {
   return [gameReply(result, { frame: 0, animate: true })];
+}
+
+export async function gameAnimationFramesAsync(result, execution) {
+  return [await gameReplyAsync(result, { frame: 0, animate: true }, execution)];
 }

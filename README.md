@@ -1222,6 +1222,23 @@ The final edit uploads only the result PNG with an empty retention list,
 so no animation attachment or direct CDN image remains in the result.
 Animation failures
 log their render, upload, acknowledgement or wait stage without response tokens.
+Production slot/wheel GIF encoding yields to the event loop between pixel
+frames, palette generation and encoding steps, including small row bands while
+drawing a cold wheel background or final highlight, allowing unrelated interactions
+to acknowledge while images are generated. Synchronous render entry points remain
+available for byte-equivalence tests. Wheel rendering retains three palette
+samples plus the current frame instead of thirty full RGBA frames (roughly
+3 MiB instead of 21 MiB of frame pixels per animation). No additional renderer
+process or network request is created, and animation bytes, timing, outcomes
+and settlement boundaries remain unchanged. Aborted animations stop at the next
+render step, before an expired presentation can reveal an unsettled wager.
+The existing one-second runtime tick records `EVENT_LOOP_DELAY` when a
+100-ms-resolution event-loop sample reaches 350 ms, including process RSS.
+These bounded diagnostics distinguish observed local stalls from interaction
+age and gateway latency; they cannot retroactively identify every delayed event.
+Quiz error-response failures are separately recorded and release member locks.
+The runtime observes terminal interaction rejections without turning an expired
+interaction or failed error reply into an unhandled-rejection process restart.
 Missing slot embed/file
 permissions are reported before the wager is settled; final text recovery
 clears any incomplete frame and preserves the actual settled result.

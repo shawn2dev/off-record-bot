@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import {
   Client,
   ActionRowBuilder,
@@ -32,7 +33,10 @@ import {
   attendancePhase,
 } from './xp-attendance-image.js';
 import { compactXpEmbed, gameRecordFields } from './xp-embed.js';
-import { gameAnimationFrames, uploadedSlotAttachment } from './xp-game-ui.js';
+import {
+  gameAnimationFramesAsync,
+  uploadedSlotAttachment,
+} from './xp-game-ui.js';
 import {
   GAME_ANIMATION_INTERVAL_MS,
   CASINO_BAN_ROLE_ID,
@@ -613,7 +617,9 @@ async function executeXpInteraction(
         onGame: async (result, signal) => {
           let stage = 'render';
           try {
-            for (const frame of gameAnimationFrames(result)) {
+            for (const frame of await gameAnimationFramesAsync(result, {
+              signal,
+            })) {
               if (isStopping() || signal.aborted) return false;
               stage = 'upload';
               const message = await interaction.editReply(frame);
@@ -912,6 +918,8 @@ export async function runXpRuntime(
   let timer;
   let workerTimer;
   let api;
+  const eventLoopDelay = monitorEventLoopDelay({ resolution: 100 });
+  eventLoopDelay.enable();
   const discord = createXpDiscord(client, config.guildId, store);
   const profile = new XpProfile({
     store,
@@ -958,6 +966,7 @@ export async function runXpRuntime(
     discord.invalidateReadCache();
     clearInterval(timer);
     clearInterval(workerTimer);
+    eventLoopDelay.disable();
     try {
       tracker.checkpoint(Date.now());
       tracker.suspend();
@@ -1010,6 +1019,7 @@ export async function runXpRuntime(
         stopping,
         switching,
         gatewayPingMs: client.ws?.ping,
+        eventLoopDelayMs: eventLoopDelay.max / 1e6,
         ...context,
       },
       error,
@@ -1332,12 +1342,27 @@ export async function runXpRuntime(
       () => ({
         clientReady: client.isReady(),
         gatewayPingMs: client.ws?.ping,
+        eventLoopDelayMs: eventLoopDelay.max / 1e6,
         switching,
       }),
       profile,
     );
     interactions.add(task);
-    void task.finally(() => interactions.delete(task));
+    void task.then(
+      () => interactions.delete(task),
+      (error) => {
+        interactions.delete(task);
+        runtimeDiagnostic(
+          {
+            code: 'INTERACTION_FAILED',
+            level: 'error',
+            actorId: interaction.user?.id,
+            interactionId: interaction.id,
+          },
+          error,
+        );
+      },
+    );
   });
   const signalStop = () => {
     void stop().catch(fail);
@@ -1356,6 +1381,13 @@ export async function runXpRuntime(
     60000,
   );
   workerTimer = setInterval(() => {
+    if (eventLoopDelay.max / 1e6 >= 350)
+      runtimeDiagnostic({
+        code: 'EVENT_LOOP_DELAY',
+        level: 'warning',
+        rssBytes: process.memoryUsage.rss(),
+      });
+    eventLoopDelay.reset();
     if (isAvailable()) void economy.tick().catch(fail);
     if (!stopping && !switching && client.isReady())
       void guildControl.tick().catch(fail);

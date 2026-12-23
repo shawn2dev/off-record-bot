@@ -269,6 +269,8 @@ export function recordXpDiagnostic(store, guildId, context, error = null) {
     'httpStatus',
     'relatedAuditId',
     'gatewayPingMs',
+    'eventLoopDelayMs',
+    'rssBytes',
   ])
     if (Number.isFinite(context[key]) && context[key] >= 0)
       record[key] = Math.min(Number.MAX_SAFE_INTEGER, Math.round(context[key]));

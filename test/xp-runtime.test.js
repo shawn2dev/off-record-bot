@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { describe, it } from 'mocha';
 import { EventEmitter } from 'node:events';
 import process from 'node:process';
-import { setImmediate } from 'node:timers/promises';
+import { setImmediate, setTimeout as delay } from 'node:timers/promises';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -85,6 +85,77 @@ class FakeClient extends EventEmitter {
 }
 
 describe('Guild-bound runtime replacement', () => {
+  it('records an escaped interaction rejection and continues serving subsequent commands', async () => {
+    const store = new XpStore(':memory:');
+    const client = new FakeClient();
+    let options;
+    const completed = runXpRuntime(
+      {
+        token: 'test-token',
+        guildId: OLD,
+        applicationId: APP,
+        databasePath: ':memory:',
+        nicknamePaused: true,
+      },
+      store,
+      {
+        environment: env,
+        makeClient: () => client,
+        makeApi: async (value) => {
+          options = value;
+          return { close: async () => {} };
+        },
+      },
+    );
+    try {
+      for (let count = 0; count < 10 && !options?.isAvailable(); count++)
+        await setImmediate();
+      let calls = 0;
+      options.economy.quiz.handle = async () => {
+        calls++;
+        if (calls === 1)
+          throw Object.assign(new Error('Unknown interaction'), {
+            code: 10062,
+          });
+      };
+      const interaction = {
+        id: '444444444444444444',
+        guildId: OLD,
+        user: { id: XP_OWNER_ID },
+        commandName: '퀴즈',
+        isChatInputCommand: () => true,
+      };
+      client.emit(Events.InteractionCreate, interaction);
+      await setImmediate();
+      await setImmediate();
+      const row = store.database
+        .prepare(
+          "SELECT details_json FROM xp_audit WHERE action='diagnostic.runtime' AND json_extract(details_json,'$.code')='INTERACTION_FAILED'",
+        )
+        .get();
+      expect(JSON.parse(row.details_json).error.code).to.equal(10062);
+      client.emit(Events.InteractionCreate, interaction);
+      await setImmediate();
+      expect(calls).to.equal(2);
+      expect(options.isAvailable()).to.equal(true);
+      expect(client.destroyed).not.to.equal(true);
+      await delay(150);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+      await delay(600);
+      const delayRow = store.database
+        .prepare(
+          "SELECT details_json FROM xp_audit WHERE action='diagnostic.runtime' AND json_extract(details_json,'$.code')='EVENT_LOOP_DELAY'",
+        )
+        .get();
+      const diagnostic = JSON.parse(delayRow.details_json);
+      expect(diagnostic.eventLoopDelayMs).to.be.at.least(350);
+      expect(diagnostic.rssBytes).to.be.greaterThan(0);
+    } finally {
+      options?.onGuildChanged();
+      await completed;
+    }
+  });
+
   for (const enabled of [true, false]) {
     it(`reconciles an ${enabled ? 'enabled' : 'disabled'} persisted quiz command on fresh runtime startup`, async () => {
       const store = new XpStore(':memory:');

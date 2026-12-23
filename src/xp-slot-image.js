@@ -4,6 +4,7 @@ import gifenc from 'gifenc';
 import encodedArtwork from './xp-slot-art.js';
 import encodedTableFont from './xp-slot-table-art.js';
 import { GAME_ANIMATION_INTERVAL_MS } from './xp-games.js';
+import { imageStepsSync } from './xp-image-steps.js';
 
 const { GIFEncoder, applyPalette, quantize } = gifenc;
 const artwork = Object.fromEntries(
@@ -121,27 +122,32 @@ export function slotImage(reels, options) {
 }
 
 export function slotAnimationImage(frames) {
+  return imageStepsSync(slotAnimationImageSteps(frames));
+}
+
+export function* slotAnimationImageSteps(frames) {
   if (!Array.isArray(frames) || frames.length < 2)
     throw new Error('Slot animation requires spinning and settled frames.');
   const motionDelay = 150;
-  const images = frames.flatMap(({ reels, ...options }) =>
-    options.spinning
-      ? [
-          {
-            image: slotPixels(reels, options),
-            delay: GAME_ANIMATION_INTERVAL_MS - motionDelay * 2,
-          },
-          ...[6, 12].map((motionBlur) => ({
-            image: slotPixels(reels, { ...options, motionBlur }),
-            delay: motionDelay,
-          })),
-        ]
-      : [{ image: slotPixels(reels, options), delay: 0 }],
-  );
+  const images = [];
+  for (const { reels, ...options } of frames) {
+    for (const motionBlur of options.spinning ? [0, 6, 12] : [0]) {
+      images.push({
+        image: slotPixels(reels, { ...options, motionBlur }),
+        delay: !options.spinning
+          ? 0
+          : motionBlur
+            ? motionDelay
+            : GAME_ANIMATION_INTERVAL_MS - motionDelay * 2,
+      });
+      yield;
+    }
+  }
   const palette = [
     ...Object.values(colors),
     ...quantize(Buffer.concat(images.map(({ image }) => image.data)), 252),
   ];
+  yield;
   const gif = GIFEncoder();
   for (const { image, delay } of images) {
     const indices = applyPalette(image.data, palette);
@@ -155,6 +161,7 @@ export function slotAnimationImage(frames) {
       repeat: -1,
       dispose: 1,
     });
+    yield;
   }
   gif.finish();
   return Buffer.from(gif.bytes());

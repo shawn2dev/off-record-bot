@@ -1958,6 +1958,69 @@ describe('Persistent public quizzes', () => {
     assert.equal(defaultXpSettings('quiz').enabled, false);
   });
 
+  for (const failAt of ['deferReply', 'deferUpdate', 'showModal', 'followUp']) {
+    it(`contains quiz ${failAt} and error-response failures without retaining member locks`, async () => {
+      configure(config(1));
+      const unknown = () =>
+        Object.assign(new Error('Unknown interaction'), {
+          code: 10062,
+          status: 404,
+        });
+      const session = economy.quiz.start(userId, '555555555555555555');
+      const interaction = {
+        id: '555555555555555555',
+        applicationId: '666666666666666666',
+        token: 'private-test-interaction-token',
+        guildId,
+        user: { id: userId },
+        commandName: '퀴즈',
+        customId: `xq:${failAt === 'showModal' ? 'answer' : 'hint'}:${session.id}:0`,
+        isChatInputCommand: () => failAt === 'deferReply',
+        isButton: () => failAt !== 'deferReply',
+        isModalSubmit: () => false,
+        message: { id: messageId },
+        deferReply: async () => {
+          throw unknown();
+        },
+        deferUpdate: async () => {
+          if (failAt === 'deferUpdate') throw unknown();
+          interaction.deferred = true;
+        },
+        showModal: async () => {
+          throw unknown();
+        },
+        followUp: async () => {
+          throw unknown();
+        },
+        reply: async () => {
+          throw unknown();
+        },
+      };
+      await economy.quiz.handle(interaction, { active: true }, () => false);
+      assert.equal(economy.quiz.users.size, 0);
+      const rows = store.database
+        .prepare(
+          "SELECT id,details_json FROM xp_audit WHERE action='diagnostic.quiz' ORDER BY id",
+        )
+        .all();
+      const [primary, secondary] = rows.map((row) =>
+        JSON.parse(row.details_json),
+      );
+      assert.equal(primary.code, 'QUIZ_INTERACTION_FAILED');
+      assert.equal(primary.error.code, 10062);
+      assert.equal(secondary.code, 'ERROR_RESPONSE_FAILED');
+      assert.equal(secondary.relatedAuditId, rows[0].id);
+      assert.equal(secondary.error.code, 10062);
+      assert.equal(economy.quiz.rewards().items.length, 0);
+      assert.equal(
+        store.database
+          .prepare('SELECT COUNT(*) AS n FROM xp_quiz_sessions')
+          .get().n,
+        1,
+      );
+    });
+  }
+
   it('rejects overlapping interactions from one member instead of publishing competing quiz pages', async () => {
     configure(config(1));
     let unlock, entered;
