@@ -32,6 +32,58 @@ const wholeXpNumber = (value) => {
 };
 
 export const XP_KO = Object.freeze({
+  sanctions: Object.freeze({
+    commands: {
+      warn: '경고',
+      deduct: '경고차감',
+      kick: '추방',
+      ban: '차단',
+      check: '경고확인',
+    },
+    descriptions: {
+      warn: '대상에게 경고를 부여하고 사유를 기록합니다.',
+      deduct: '대상의 경고를 차감하고 사유를 기록합니다.',
+      kick: '대상을 서버에서 추방합니다.',
+      ban: '대상을 서버에서 차단합니다.',
+      check: '나 또는 대상의 경고와 최근 제재 기록을 나만 보기로 확인합니다.',
+    },
+    target: '대상',
+    targetDescription: '제재하거나 기록을 확인할 사용자',
+    amount: '개수',
+    amountDescription: '부여하거나 차감할 경고 개수 (1~1,000)',
+    reason: '사유',
+    reasonDescription: '경고 부여 또는 차감 사유',
+    kind: {
+      warn: '경고',
+      deduct: '경고차감',
+      kick: '추방',
+      ban: '차단',
+      'auto-ban': '자동 차단',
+    },
+    states: {
+      recorded: '기록됨',
+      pending: '처리 대기',
+      succeeded: '완료',
+      failed: '실패',
+      cancelled: '취소됨',
+    },
+    noHistory: '제재 기록이 없습니다.',
+    recentHistory: '최근 제재 기록 (최대 10건)',
+    systemReasons: {
+      kick: '추방',
+      ban: '차단',
+      SANCTION_THRESHOLD_CHANGED: '자동 차단 기준 변경',
+      SANCTION_THRESHOLD_REACHED: '자동 차단 기준 도달',
+    },
+    checkResult: (id, count, threshold) =>
+      `<@${id}> 경고 **${count}개**${threshold ? ` · 자동 차단 기준 ${threshold}개` : ' · 자동 차단 꺼짐'}`,
+    result: (result, command) =>
+      ['warn', 'deduct'].includes(command)
+        ? `<@${result.userId}> 경고 ${result.amount}개 ${command === 'warn' ? '부여' : '차감'} · 현재 **${result.countAfter}개**\n사유: ${escapeMarkdown(result.reason)}`
+        : `<@${result.userId}> ${command === 'kick' ? '추방' : '차단'} ${result.state === 'succeeded' ? '완료' : '실패'}${result.errorCode ? `\n${XP_KO.errors[result.errorCode]}` : ''}`,
+    autoResult: (result) =>
+      `자동 차단: ${XP_KO.sanctions.states[result.state]}${result.errorCode ? `\n${XP_KO.errors[result.errorCode]}` : ''}`,
+  }),
   personalRoles: Object.freeze({
     command: '갠역관리',
     description: '내 개인역할과 나눔역할을 관리합니다.',

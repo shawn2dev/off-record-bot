@@ -1,0 +1,408 @@
+import assert from 'node:assert/strict';
+import { beforeEach, afterEach, describe, it } from 'mocha';
+import { MessageFlags } from 'discord.js';
+import { XpStore } from '../src/xp-store.js';
+import { XpEconomy } from '../src/xp-economy.js';
+import { XP_OWNER_ID } from '../src/xp-settings.js';
+import { XpError } from '../src/xp-errors.js';
+import { XP_KO } from '../src/xp-locale-ko.js';
+import { XpApi } from '../src/xp-api.js';
+import { createXpDiscord } from '../src/xp-discord.js';
+import { migrateXpDatabase } from '../src/xp-migrations.js';
+import {
+  sanctionCommands,
+  handleSanctionInteraction,
+} from '../src/xp-sanctions-ui.js';
+
+const guildId = '111111111111111111';
+const actorId = '222222222222222222';
+const targetId = '333333333333333333';
+const staffRole = '444444444444444444';
+describe('Warning and server sanctions', () => {
+  let store, economy, members, calls, now, sequence;
+  const requestId = () =>
+    String(((BigInt(now) - 1420070400000n) << 22n) + BigInt(++sequence));
+  const input = (amount = 1) => ({
+    userId: targetId,
+    amount,
+    reason: '테스트 사유',
+    requestId: requestId(),
+  });
+  const execute = async (command, value = input()) =>
+    economy.sanctions.execute(command, await economy.trusted(actorId), value);
+  const save = (patch, applyExisting = false) =>
+    economy.execute('settings.update', XP_OWNER_ID, {
+      section: 'sanctions',
+      version: store.settings(guildId, 'sanctions').version,
+      patch,
+      applyExisting,
+    });
+  beforeEach(() => {
+    now = Date.UTC(2026, 11, 26);
+    sequence = 0;
+    store = new XpStore(':memory:');
+    calls = [];
+    members = new Map(
+      [XP_OWNER_ID, actorId, targetId].map((userId) => [
+        userId,
+        {
+          userId,
+          roleIds: [],
+          joinedAt: 1,
+          bot: false,
+          displayName: '회원',
+        },
+      ]),
+    );
+    for (const userId of members.keys())
+      store.activate(guildId, userId, now, 1);
+    economy = new XpEconomy(store, {
+      guildId,
+      clock: () => now,
+      discord: {
+        member: async (id) => structuredClone(members.get(id) ?? null),
+        roles: async () => [{ id: staffRole, name: '관리 역할' }],
+        sanction: async (kind, id, reason, guard) => {
+          guard();
+          calls.push({ kind, id, reason });
+        },
+      },
+    });
+  });
+  afterEach(async () => {
+    await economy.close();
+    store.close();
+  });
+
+  it('migrates schema30 transactionally without changing existing records and recovers a failed creation', () => {
+    const db = store.database;
+    const snapshot = () =>
+      ['xp_members', 'xp_ledger', 'xp_settings'].map((name) =>
+        db.prepare(`SELECT * FROM ${name} ORDER BY rowid`).all(),
+      );
+    const before = snapshot();
+    db.exec(`DROP TABLE xp_sanction_counts; DROP TABLE xp_sanction_events;
+      PRAGMA user_version=30; CREATE VIEW xp_sanction_events AS SELECT 1;`);
+    assert.throws(() => migrateXpDatabase(db), /views may not be indexed/);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 30);
+    assert.deepEqual(snapshot(), before);
+    db.exec('DROP VIEW xp_sanction_events');
+    migrateXpDatabase(db);
+    migrateXpDatabase(db);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 31);
+    assert.deepEqual(snapshot(), before);
+  });
+
+  it('protects Discord owner and hierarchy, verifies bans and preserves message history', async () => {
+    let banned = false;
+    let kickable = false;
+    let banOptions;
+    const guild = {
+      available: true,
+      ownerId: XP_OWNER_ID,
+      members: {
+        fetch: async () => ({ kickable, bannable: true, joinedTimestamp: 2 }),
+        fetchMe: async () => ({ permissions: { has: () => true } }),
+        kick: async () => {
+          calls.push('kick');
+        },
+        ban: async (id, options) => {
+          banOptions = options;
+          banned = true;
+        },
+      },
+      bans: {
+        fetch: async (options) => {
+          assert.deepEqual(options, {
+            user: targetId,
+            force: true,
+            cache: false,
+          });
+          if (!banned)
+            throw Object.assign(new Error('Unknown ban'), { code: 10026 });
+          return {};
+        },
+      },
+    };
+    const discord = createXpDiscord(
+      {
+        user: { id: '777777777777777777' },
+        isReady: () => true,
+        guilds: { cache: new Map([[guildId, guild]]) },
+      },
+      guildId,
+      store,
+    );
+    const guard = () => {};
+    await assert.rejects(discord.sanction('ban', XP_OWNER_ID, 'ban', guard), {
+      code: 'SANCTION_TARGET_PROTECTED',
+    });
+    await assert.rejects(discord.sanction('kick', targetId, 'kick', guard), {
+      code: 'SANCTION_TARGET_PROTECTED',
+    });
+    kickable = true;
+    await assert.rejects(
+      discord.sanction('kick', targetId, 'kick', guard, { joinedAt: 1 }),
+      { code: 'SANCTION_TARGET_CHANGED' },
+    );
+    await discord.sanction('kick', targetId, 'kick', guard);
+    assert.deepEqual(calls, ['kick']);
+    await discord.sanction('ban', targetId, 'ban', guard);
+    assert.equal(banned, true);
+    assert.equal(banOptions.deleteMessageSeconds, 0);
+    const original = banOptions;
+    await discord.sanction('ban', targetId, 'ban', guard);
+    assert.equal(banOptions, original);
+  });
+
+  it('keeps warning counts and reasons durable without touching XP and never deducts below zero', async () => {
+    const balance = store.member(guildId, targetId).xp_milli;
+    assert.equal((await execute('warn', input(4))).countAfter, 4);
+    assert.equal((await execute('deduct', input(2))).countAfter, 2);
+    await assert.rejects(execute('deduct', input(3)), {
+      code: 'SANCTION_DEDUCT_EXCESS',
+    });
+    const record = await execute('check', { userId: targetId });
+    assert.equal(record.count, 2);
+    assert.deepEqual(
+      record.items.map((item) => [item.kind, item.amount, item.reason]),
+      [
+        ['deduct', 2, '테스트 사유'],
+        ['warn', 4, '테스트 사유'],
+      ],
+    );
+    assert.equal(store.member(guildId, targetId).xp_milli, balance);
+    assert.equal(calls.length, 0);
+  });
+
+  it('applies role restrictions to every command while an empty list permits everyone', async () => {
+    const commandRoles = Object.fromEntries(
+      ['warn', 'deduct', 'kick', 'ban', 'check'].map((key) => [
+        key,
+        [staffRole],
+      ]),
+    );
+    await save({ commandRoles });
+    for (const key of Object.keys(commandRoles)) {
+      await assert.rejects(execute(key), { code: 'SANCTION_FORBIDDEN' });
+    }
+    members.get(actorId).roleIds = [staffRole];
+    assert.equal((await execute('warn')).countAfter, 1);
+    members.get(actorId).roleIds = [];
+    await save({ commandRoles: { ...commandRoles, warn: [] } });
+    assert.equal((await execute('warn')).countAfter, 2);
+    assert.equal(calls.length, 0);
+  });
+
+  it('deduplicates simultaneous deliveries and rejects reuse of an interaction for different data', async () => {
+    const value = input(3);
+    await Promise.all([execute('warn', value), execute('warn', value)]);
+    assert.equal(economy.sanctions.count(targetId), 3);
+    assert.equal(
+      (await execute('check', { userId: targetId })).items.length,
+      1,
+    );
+    await assert.rejects(execute('warn', { ...value, amount: 4 }), {
+      code: 'STALE_REQUEST',
+    });
+  });
+
+  it('automatically bans at the exact threshold and preserves the warning after a delivery failure', async () => {
+    await save({ banThreshold: 3 });
+    await execute('warn', input(2));
+    assert.equal(calls.length, 0);
+    economy.discord.sanction = async () => {
+      throw new XpError('SANCTION_TARGET_PROTECTED');
+    };
+    const failed = await execute('warn');
+    assert.equal(failed.countAfter, 3);
+    assert.equal(failed.automatic.state, 'failed');
+    assert.equal(failed.automatic.errorCode, 'SANCTION_TARGET_PROTECTED');
+    assert.equal(economy.sanctions.count(targetId), 3);
+    const history = economy.sanctions.history();
+    assert.ok(
+      history.items.some(
+        (item) => item.kind === 'auto-ban' && item.state === 'failed',
+      ),
+    );
+    economy.discord.sanction = async (kind, id, reason, guard) => {
+      guard();
+      calls.push({ kind, id });
+    };
+    await economy.execute('sanctions.retry', XP_OWNER_ID, {
+      id: failed.automatic.id,
+    });
+    await economy.sanctions.tick();
+    assert.equal(
+      economy.sanctions.event(failed.automatic.id).state,
+      'succeeded',
+    );
+    assert.equal(calls.length, 1);
+  });
+
+  it('changes existing-member enforcement only on an explicit settings choice and drains one ban per tick', async () => {
+    await execute('warn', input(5));
+    await execute('warn', { ...input(3), userId: actorId });
+    await save({ banThreshold: 3 });
+    await economy.sanctions.tick();
+    assert.equal(calls.length, 0);
+    const saved = await save({ banThreshold: 3 }, true);
+    assert.equal(saved.queuedBans, 2);
+    await economy.sanctions.tick();
+    assert.equal(calls.length, 1);
+    await economy.sanctions.tick();
+    assert.equal(calls.length, 2);
+  });
+
+  it('cancels pending automatic bans after deduction or disabling the threshold', async () => {
+    await execute('warn', input(3));
+    await save({ banThreshold: 3 }, true);
+    await execute('deduct', input(1));
+    await economy.sanctions.tick();
+    assert.equal(calls.length, 0);
+    assert.ok(
+      economy.sanctions
+        .history()
+        .items.some((item) => item.state === 'cancelled'),
+    );
+    await execute('warn', input(3));
+    calls.length = 0;
+    await save({ banThreshold: 3 }, true);
+    await save({ banThreshold: 0 });
+    await economy.sanctions.tick();
+    assert.equal(calls.length, 0);
+  });
+
+  it('kicks and bans once per request and keeps explicit failures out of success replies', async () => {
+    for (const command of ['kick', 'ban']) {
+      const value = { userId: targetId, requestId: requestId() };
+      assert.equal((await execute(command, value)).state, 'succeeded');
+      await execute(command, value);
+    }
+    assert.deepEqual(
+      calls.map(({ kind }) => kind),
+      ['kick', 'ban'],
+    );
+    economy.discord.sanction = async () => {
+      throw new Error('Simulated Discord outage');
+    };
+    const failed = await execute('ban', {
+      userId: targetId,
+      requestId: requestId(),
+    });
+    assert.equal(failed.state, 'failed');
+    assert.ok(XP_KO.sanctions.result(failed, 'ban').includes('실패'));
+  });
+
+  it('ranks only current members with warnings and paginates ties without dropping any rows', () => {
+    for (let index = 0; index < 52; index += 1) {
+      const id = String(500000000000000000n + BigInt(index));
+      store.activate(guildId, id, now, 1);
+      store.database
+        .prepare('INSERT INTO xp_sanction_counts VALUES(?,?,?,?)')
+        .run(guildId, id, index === 0 ? 10 : 2, now);
+    }
+    store.database
+      .prepare('INSERT INTO xp_sanction_counts VALUES(?,?,?,?)')
+      .run(guildId, targetId, 0, now);
+    store.database
+      .prepare('UPDATE xp_members SET active=0 WHERE guild_id=? AND user_id=?')
+      .run(guildId, '500000000000000051');
+    const first = economy.sanctions.list();
+    const second = economy.sanctions.list(first.nextCursor);
+    assert.equal(first.items[0].count, 10);
+    assert.equal(first.items.length, 50);
+    assert.equal(second.items.length, 1);
+    assert.equal(
+      new Set([...first.items, ...second.items].map(({ userId }) => userId))
+        .size,
+      51,
+    );
+    assert.equal(second.nextCursor, null);
+  });
+
+  it('exposes independently authorized API lists and accepts retroactivity only on sanctions settings', async () => {
+    await execute('warn');
+    const api = {
+      economy,
+      store,
+      config: { guildId },
+      clock: () => now,
+      discord: economy.discord,
+      available() {},
+    };
+    const context = {
+      actor: { userId: XP_OWNER_ID, roleIds: [] },
+      member: members.get(XP_OWNER_ID),
+    };
+    const route = (method, path, body = null, actor = context) =>
+      XpApi.prototype.route.call(
+        api,
+        method,
+        new URL(path, 'https://api.test'),
+        body,
+        actor,
+      );
+    assert.equal((await route('GET', '/api/sanctions')).items[0].count, 1);
+    assert.equal(
+      (await route('GET', '/api/sanctions/history')).items[0].kind,
+      'warn',
+    );
+    await assert.rejects(
+      route('GET', '/api/sanctions', null, {
+        actor: { userId: actorId, roleIds: [] },
+        member: members.get(actorId),
+        permissions: [],
+      }),
+      { code: 'FORBIDDEN' },
+    );
+    await assert.rejects(
+      route('PUT', '/api/settings/gift', {
+        version: 1,
+        patch: { enabled: true },
+        applyExisting: true,
+      }),
+      { code: 'INVALID_REQUEST' },
+    );
+  });
+
+  it('registers required warning fields and keeps checks private with self as the default target', async () => {
+    const commands = sanctionCommands();
+    for (const name of ['경고', '경고차감']) {
+      assert.deepEqual(
+        commands
+          .find((command) => command.name === name)
+          .options.map((option) => [option.name, option.required]),
+        [
+          ['대상', true],
+          ['개수', true],
+          ['사유', true],
+        ],
+      );
+    }
+    const interaction = {
+      id: requestId(),
+      guildId,
+      user: { id: actorId },
+      commandName: '경고확인',
+      options: { getUser: () => null },
+      async deferReply(value) {
+        this.deferred = true;
+        this.flags = value.flags;
+      },
+      async editReply(value) {
+        this.response = value;
+      },
+    };
+    await handleSanctionInteraction(
+      economy.sanctions,
+      interaction,
+      { active: true },
+      () => false,
+    );
+    assert.equal(interaction.flags, MessageFlags.Ephemeral);
+    assert.ok(interaction.response.content.includes(`<@${actorId}>`));
+    assert.ok(interaction.response.content.includes('0개'));
+    assert.deepEqual(interaction.response.allowedMentions, { parse: [] });
+  });
+});

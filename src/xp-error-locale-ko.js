@@ -1,4 +1,23 @@
 export const XP_ERRORS_KO = Object.freeze({
+  SANCTION_FORBIDDEN: '이 명령어를 사용할 수 있는 역할이 없습니다.',
+  SANCTION_BOT_PERMISSION:
+    '봇에게 서버 추방 또는 서버 차단 권한이 없습니다. 해당 제재 권한을 허용해 주세요.',
+  SANCTION_TARGET_CHANGED:
+    '대상이 탈퇴 후 다시 가입해 이전 추방 요청을 적용하지 않았습니다. 현재 회원을 확인한 뒤 새 명령어로 실행해 주세요.',
+  SANCTION_ROLE_MISSING:
+    '명령어 허용 역할 중 삭제된 역할이 있습니다. 해당 역할을 선택 해제해 주세요.',
+  SANCTION_INVALID:
+    '경고 개수는 1~1,000개의 정수, 사유는 1~500자로 입력해 주세요.',
+  SANCTION_DEDUCT_EXCESS:
+    '차감할 개수가 현재 경고보다 많습니다. /경고확인으로 현재 경고를 확인해 주세요.',
+  SANCTION_COUNT_LIMIT: '경고 합계는 1,000,000개를 넘을 수 없습니다.',
+  SANCTION_TARGET_PROTECTED:
+    '서버 소유자, 봇 본인 또는 봇보다 높거나 같은 역할의 사용자는 추방·차단할 수 없습니다.',
+  SANCTION_DELIVERY_FAILED:
+    'Discord 제재를 완료하지 못했습니다. 봇의 추방·차단 권한과 역할 순서를 확인해 주세요. 경고 기록은 유지되며 대시보드에서 재시도할 수 있습니다.',
+  SANCTION_RETRY_INVALID:
+    '재시도할 실패 기록을 찾을 수 없습니다. 목록을 새로고침해 주세요.',
+  SANCTION_FAILED: '제재를 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.',
   PERSONAL_ROLE_OWNER_ONLY:
     '갠역주인 전용 명령어입니다. 등록은 관리자에게 문의해 주세요.',
   PERSONAL_ROLE_ACCESS:

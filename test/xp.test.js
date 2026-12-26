@@ -524,6 +524,11 @@ describe('XP commands and configuration', () => {
       '홀짝',
       '주사위',
       '갠역관리',
+      '경고',
+      '경고차감',
+      '추방',
+      '차단',
+      '경고확인',
     ]);
     for (const command of commands) {
       expect(command.description).to.match(/[가-힣]/u);
@@ -539,6 +544,7 @@ describe('XP commands and configuration', () => {
           '전체',
           '경험치',
           '사유',
+          '개수',
           '인원',
           '대상역할',
           '역할',

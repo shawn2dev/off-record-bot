@@ -14,6 +14,7 @@ import {
 import { validateForumRewardSettings } from './xp-forum-rewards.js';
 import { validQuizSettings } from './xp-quiz.js';
 import { validPersonalRoleSettings } from './xp-personal-roles.js';
+import { validSanctionSettings, SANCTION_COMMANDS } from './xp-sanctions.js';
 
 export function readXpOwnerId(environment = process.env) {
   const ownerId = environment.XP_OWNER_ID;
@@ -38,6 +39,7 @@ export const XP_PERMISSIONS = Object.freeze([
   'forumrewards.manage',
   'quiz.manage',
   'personalroles.manage',
+  'sanctions.manage',
   'embeds.manage',
   'games.manage',
   'casinoban.manage',
@@ -85,6 +87,10 @@ const defaults = {
   nickname: { enabled: false, template: '[lv.{레벨}]', excludedRoleIds: [] },
   levelroles: { enabled: false, rules: [] },
   personalroles: { owners: [], channelIds: [], promotionCostXp: 25000 },
+  sanctions: {
+    banThreshold: 0,
+    commandRoles: Object.fromEntries(SANCTION_COMMANDS.map((key) => [key, []])),
+  },
   forumrewards: { enabled: false, adminRoleIds: [], forums: [] },
   quiz: {
     enabled: false,
@@ -139,6 +145,8 @@ export function validateXpSettings(section, patch, current) {
   }
   const value = { ...current, ...patch };
   if (section === 'personalroles' && !validPersonalRoleSettings(value))
+    throw new XpError('INVALID_SETTINGS');
+  if (section === 'sanctions' && !validSanctionSettings(value))
     throw new XpError('INVALID_SETTINGS');
   if (section === 'quiz' && !validQuizSettings(value))
     throw new XpError('INVALID_SETTINGS');

@@ -43,6 +43,7 @@ const settingsSections = [
   'forumrewards',
   'quiz',
   'personalroles',
+  'sanctions',
   'games',
   'raffle',
   'casinoban',
@@ -961,6 +962,26 @@ export class XpApi {
         requirePermission('personalroles.manage');
         return execute('personalroles.status');
       }
+      if (path === '/api/sanctions') {
+        requirePermission('sanctions.manage');
+        assertQuery(url, ['count', 'userId', 'limit']);
+        const count = url.searchParams.get('count');
+        if (count !== null && !/^[1-9]\d{0,6}$/.test(count))
+          throw new XpApiError('INVALID_REQUEST');
+        return execute('sanctions.list', {
+          count: count === null ? null : Number(count),
+          userId: url.searchParams.get('userId'),
+          limit: pageSize(url),
+        });
+      }
+      if (path === '/api/sanctions/history') {
+        requirePermission('sanctions.manage');
+        assertQuery(url, ['before', 'limit']);
+        return execute('sanctions.history', {
+          before: cursor(url),
+          limit: pageSize(url),
+        });
+      }
       if (path === '/api/forums') {
         assertQuery(url, []);
         requirePermission('forumrewards.manage');
@@ -1164,7 +1185,15 @@ export class XpApi {
       const setting = /^\/api\/settings\/([a-z]+)$/.exec(path);
       if (setting) {
         assertQuery(url, []);
-        assertBody(body, ['version', 'patch'], ['version', 'patch']);
+        assertBody(
+          body,
+          [
+            'version',
+            'patch',
+            ...(setting[1] === 'sanctions' ? ['applyExisting'] : []),
+          ],
+          ['version', 'patch'],
+        );
         if (!settingsSections.includes(setting[1]))
           throw new XpApiError('NOT_FOUND', 404);
         return execute('settings.update', { section: setting[1], ...body });
@@ -1194,6 +1223,11 @@ export class XpApi {
     }
     if (method === 'POST') {
       assertQuery(url, []);
+      if (path === '/api/sanctions/retry') {
+        requirePermission('sanctions.manage');
+        assertBody(body, ['id'], ['id']);
+        return execute('sanctions.retry', body);
+      }
       if (path === '/api/personalroles/review') {
         requirePermission('personalroles.manage');
         assertBody(

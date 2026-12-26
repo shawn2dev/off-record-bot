@@ -318,6 +318,13 @@ export class XpStore {
         throw new XpError('SETTINGS_CONFLICT');
       let value = validateXpSettings(section, patch, current.value);
       if (
+        section === 'sanctions' &&
+        Object.values(value.commandRoles)
+          .flat()
+          .some((id) => !actor.roles?.some((role) => role.id === id))
+      )
+        throw new XpError('SANCTION_ROLE_MISSING');
+      if (
         (section === 'access' &&
           Object.hasOwn(value.adminRoles, CASINO_BAN_ROLE_ID)) ||
         (['raffle', 'casinoban'].includes(section) &&

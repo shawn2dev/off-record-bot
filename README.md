@@ -11,6 +11,31 @@ user-approval commands have been removed from this repository. Local source
 removal does not delete independently deployed applications, remote secrets/KV
 data, historic Discord attachments or existing private local credential files.
 
+## Warning and server sanctions
+
+`/경고` and `/경고차감` require a target, a positive integer count (1–1,000)
+and a reason (1–500 characters). Deduction cannot exceed the current count.
+`/추방` and `/차단` require a target. `/경고확인` defaults to the invoking
+member and shows the count and up to ten recent events ephemerally; other results
+are public without mention notifications. Each command independently checks its
+configured role list; an empty list deliberately allows every server member,
+including kicking and banning. Discord bot permissions and hierarchy still apply.
+
+Schema 31 keeps warning totals and immutable event inputs separately from XP.
+Counts survive leaving/rejoining; the dashboard ranking includes only currently
+active members with positive counts. Interaction IDs deduplicate warning changes
+and sanctions. Failed Discord delivery preserves warning counts and records an
+explicit failure; administrators can retry it from the history table.
+
+The **서버 운영 → 제재 설정** page controls the automatic-ban threshold
+(0 disables it) and five role lists under `sanctions.manage`. New warnings at or
+above the enabled threshold enqueue an automatic ban. Each settings save can
+optionally enqueue current members already over the threshold; this choice is
+not persisted as a future policy. Pending bans are processed one at a time by
+the existing worker and cancelled if deduction/threshold changes make them
+unnecessary. Ban actions preserve message history. No full-member scans or new
+timers are introduced. Register the new guild slash commands when deploying.
+
 ## Personal and shared role management
 
 `/갠역관리` posts public channel messages and requires dashboard registration, not a separate

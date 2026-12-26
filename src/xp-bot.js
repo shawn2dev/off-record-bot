@@ -52,6 +52,11 @@ import {
   isPersonalRoleInteraction,
   handlePersonalRoleInteraction,
 } from './xp-personal-roles-ui.js';
+import {
+  sanctionCommands,
+  isSanctionInteraction,
+  handleSanctionInteraction,
+} from './xp-sanctions-ui.js';
 import { XpEconomy } from './xp-economy.js';
 import {
   XpProfile,
@@ -224,6 +229,7 @@ export function xpCommands({ quizEnabled = false } = {}) {
     ),
     ...economyCommands(),
     personalRoleCommand(),
+    ...sanctionCommands(),
     ...(quizEnabled ? [quizCommand()] : []),
   ];
 }
@@ -462,6 +468,24 @@ async function executeXpInteraction(
   profile = null,
 ) {
   const startedAt = Date.now();
+  if (isSanctionInteraction(interaction)) {
+    setXpLogSourceVisibility(
+      interaction.commandName !== XP_KO.sanctions.commands.check,
+    );
+    if (!economy) {
+      await interaction.reply({
+        content: XP_KO.errors.UNAVAILABLE,
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    return handleSanctionInteraction(
+      economy.sanctions,
+      interaction,
+      tracker,
+      isStopping,
+    );
+  }
   if (isPersonalRoleInteraction(interaction)) {
     setXpLogSourceVisibility(true);
     if (!economy) {

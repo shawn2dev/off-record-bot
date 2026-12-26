@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 30;
+const SCHEMA_VERSION = 31;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -855,6 +855,27 @@ export function migrateXpDatabase(database, onBalanceRounded) {
         .some((column) => column.name === 'removed_at')
     )
       database.exec('ALTER TABLE xp_products ADD COLUMN removed_at INTEGER;');
+    if (version < 31)
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_sanction_counts (
+          guild_id TEXT NOT NULL,user_id TEXT NOT NULL,count INTEGER NOT NULL CHECK(count>=0),
+          updated_at INTEGER NOT NULL,PRIMARY KEY(guild_id,user_id)
+        );
+        CREATE INDEX IF NOT EXISTS xp_sanction_ranking ON xp_sanction_counts(guild_id,count DESC,user_id);
+        CREATE TABLE IF NOT EXISTS xp_sanction_events (
+          id INTEGER PRIMARY KEY,guild_id TEXT NOT NULL,request_id TEXT NOT NULL,
+          actor_id TEXT NOT NULL,user_id TEXT NOT NULL,kind TEXT NOT NULL
+            CHECK(kind IN ('warn','deduct','kick','ban','auto-ban')),
+          amount INTEGER NOT NULL CHECK(amount>=0),count_after INTEGER NOT NULL CHECK(count_after>=0),
+          reason TEXT NOT NULL,threshold INTEGER NOT NULL DEFAULT 0,target_joined_at INTEGER,
+          state TEXT NOT NULL CHECK(state IN ('recorded','pending','succeeded','failed','cancelled')),
+          error_code TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,
+          UNIQUE(guild_id,request_id)
+        );
+        CREATE INDEX IF NOT EXISTS xp_sanction_history ON xp_sanction_events(guild_id,user_id,id DESC);
+        CREATE INDEX IF NOT EXISTS xp_sanction_server_history ON xp_sanction_events(guild_id,id DESC);
+        CREATE INDEX IF NOT EXISTS xp_sanction_pending ON xp_sanction_events(guild_id,state,id);
+      `);
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {
     database.exec('ROLLBACK');

@@ -30,6 +30,7 @@ import { assertXpRequestEpoch } from './xp-data-epoch.js';
 import { assertXpRequestAge } from './xp-history.js';
 import { XpCasinoBan } from './xp-casino-ban.js';
 import { XpPersonalRoles } from './xp-personal-roles.js';
+import { XpSanctions } from './xp-sanctions.js';
 
 const fail = (code) => {
   throw new XpError(code);
@@ -51,6 +52,8 @@ const readActions = new Set([
   'game.records',
   'casinoban.list',
   'personalroles.status',
+  'sanctions.list',
+  'sanctions.history',
 ]);
 const xpActions = new Set([
   'purchase',
@@ -201,6 +204,7 @@ export class XpEconomy {
     this.forum = new XpForumRewards(this);
     this.quiz = new XpQuiz(this);
     this.personalRoles = new XpPersonalRoles(this);
+    this.sanctions = new XpSanctions(this);
   }
 
   assertAvailable() {
@@ -505,6 +509,14 @@ export class XpEconomy {
         return this.personalRoles.status(actor);
       case 'personalroles.review':
         return this.personalRoles.review(actor, input);
+      case 'sanctions.list':
+        this.allowed(actor, 'sanctions.manage');
+        return this.sanctions.list(input);
+      case 'sanctions.history':
+        this.allowed(actor, 'sanctions.manage');
+        return this.sanctions.history(input);
+      case 'sanctions.retry':
+        return this.sanctions.retry(actor, input.id);
       default:
         fail('INVALID_ACTION');
     }
@@ -619,6 +631,12 @@ export class XpEconomy {
 
   async updateSettings(actor, input) {
     this.allowed(actor, `${input.section}.manage`);
+    if (
+      input.applyExisting !== undefined &&
+      (input.section !== 'sanctions' ||
+        typeof input.applyExisting !== 'boolean')
+    )
+      fail('INVALID_SETTINGS');
     if (input.section === 'personalroles') {
       const current = this.store.settings(this.guildId, 'personalroles');
       const value = validateXpSettings(
@@ -690,14 +708,22 @@ export class XpEconomy {
       ? undefined
       : await this.discord.roles();
     const currentActor = await this.trusted(actor.userId);
-    const result = this.store.updateSettings(
-      this.guildId,
-      input.section,
-      input.patch,
-      input.version,
-      { ...currentActor, roles },
-      this.clock(),
-    );
+    const result = this.store.transaction(() => {
+      const saved = this.store.updateSettings(
+        this.guildId,
+        input.section,
+        input.patch,
+        input.version,
+        { ...currentActor, roles },
+        this.clock(),
+      );
+      if (input.section === 'sanctions' && input.applyExisting)
+        saved.queuedBans = this.sanctions.applyExisting(
+          currentActor.userId,
+          saved.version,
+        );
+      return saved;
+    });
     if (input.section === 'quiz') this.quiz.requestCommandSync();
     return result;
   }
@@ -2279,6 +2305,19 @@ export class XpEconomy {
   }
 
   async runTick() {
+    if (!this.closed && this.isAvailable())
+      void this.sanctions.tick().catch((error) =>
+        recordXpDiagnostic(
+          this.store,
+          this.guildId,
+          {
+            source: 'sanctions',
+            code: 'SANCTION_WORKER_FAILED',
+            level: 'error',
+          },
+          error,
+        ),
+      );
     await this.quiz.tick();
     await this.casino.tick();
     if (!this.closed && this.isAvailable()) void this.forum.tick();
@@ -2358,6 +2397,7 @@ export class XpEconomy {
         ...this.pvp.publishing.values(),
         this.logs.running,
         this.forum.running,
+        this.sanctions.running,
         ...this.casino.processing.values(),
       ].filter(Boolean),
     );

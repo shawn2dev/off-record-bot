@@ -23,6 +23,7 @@ export const XP_DIAGNOSTIC_SOURCES = Object.freeze([
   'forum',
   'quiz',
   'personalroles',
+  'sanctions',
   'moves',
   'runtime',
 ]);
@@ -87,6 +88,9 @@ const apiSegments = new Set([
   'forums',
   'rewards',
   'casinobans',
+  'sanctions',
+  'history',
+  'retry',
   'games',
   'raffle',
   'raffles',

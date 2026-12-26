@@ -321,6 +321,70 @@ export function createXpDiscord(client, guildId, store) {
       cacheRead(`member:${value.userId}`, value);
       return value;
     },
+    async sanction(kind, userId, reason, guard, { joinedAt = null } = {}) {
+      const currentGuild = guild();
+      if (userId === client.user.id || userId === currentGuild.ownerId)
+        throw new XpError('SANCTION_TARGET_PROTECTED');
+      if (kind === 'ban') {
+        try {
+          await bounded(() =>
+            currentGuild.bans.fetch({
+              user: userId,
+              force: true,
+              cache: false,
+            }),
+          );
+          guard();
+          return;
+        } catch (error) {
+          if (error.code !== 10026) throw error;
+        }
+      }
+      const [target, self] = await bounded(() =>
+        Promise.all([
+          currentGuild.members
+            .fetch({ user: userId, force: true, cache: false })
+            .catch((error) => {
+              if (error.code === 10007) return null;
+              throw error;
+            }),
+          currentGuild.members.fetchMe({ force: true }),
+        ]),
+      );
+      if (
+        !self.permissions.has(
+          kind === 'kick'
+            ? PermissionFlagsBits.KickMembers
+            : PermissionFlagsBits.BanMembers,
+        )
+      )
+        throw new XpError('SANCTION_BOT_PERMISSION');
+      if (
+        kind === 'kick' &&
+        target &&
+        joinedAt !== null &&
+        target.joinedTimestamp !== joinedAt
+      )
+        throw new XpError('SANCTION_TARGET_CHANGED');
+      if (target && !(kind === 'kick' ? target.kickable : target.bannable))
+        throw new XpError('SANCTION_TARGET_PROTECTED');
+      guard();
+      const auditReason = reason.slice(0, 500);
+      if (kind === 'kick') {
+        if (target)
+          await bounded(() => currentGuild.members.kick(userId, auditReason));
+      } else {
+        await bounded(() =>
+          currentGuild.members.ban(userId, {
+            reason: auditReason,
+            deleteMessageSeconds: 0,
+          }),
+        );
+        await bounded(() =>
+          currentGuild.bans.fetch({ user: userId, force: true, cache: false }),
+        );
+      }
+    },
     async member(userId, { cached = false } = {}) {
       return read(`member:${userId}`, () => fetchMember(userId), cached);
     },
