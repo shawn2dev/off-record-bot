@@ -617,10 +617,7 @@ describe('Warning and server sanctions', () => {
     ]);
     assert.ok(!JSON.stringify(embed).includes('구두'));
     assert.ok(embed.description.includes(XP_KO.sanctions.noHistory));
-    assert.equal(
-      embed.footer.text,
-      '조회 일시: 2026. 12. 26. 09:00 (한국시간)',
-    );
+    assert.equal(embed.footer.text, '조회 일시: 2026. 12. 26. 09:00 (KST)');
     assert.equal(economy.sanctions.count(actorId, 'verbal'), 1);
     assert.deepEqual(interaction.response.allowedMentions, { parse: [] });
   });
@@ -695,13 +692,10 @@ describe('Warning and server sanctions', () => {
     assert.equal(embed.fields[1].value, '2 / 5');
     assert.ok(embed.description.includes('자동 차단 기준 5개'));
     assert.equal(embed.fields[2].name, '경고차감 · 2026. 12. 27. 00:01');
-    assert.ok(embed.fields[2].value.includes('차감 사유'));
+    assert.equal(embed.fields[2].value, '개수: 1\n사유: 차감 사유');
     assert.equal(embed.fields[3].name, '경고 · 2026. 12. 26. 23:59');
-    assert.ok(embed.fields[3].value.includes('경고 사유'));
-    assert.equal(
-      embed.footer.text,
-      '조회 일시: 2026. 12. 27. 00:02 (한국시간)',
-    );
+    assert.equal(embed.fields[3].value, '개수: 3\n사유: 경고 사유');
+    assert.equal(embed.footer.text, '조회 일시: 2026. 12. 27. 00:02 (KST)');
     assert.deepEqual(interaction.response.allowedMentions, { parse: [] });
   });
 
@@ -827,6 +821,20 @@ describe('Warning and server sanctions', () => {
     );
     assert.equal(verbal.response.embeds[0].fields[1].value, '1 (+1)');
     assert.equal(verbal.response.embeds[0].fields.length, 3);
+    const check = {
+      ...warningInteraction(),
+      commandName: '경고확인',
+      options: { getUser: () => ({ id: targetId }) },
+    };
+    await handleSanctionInteraction(
+      economy.sanctions,
+      check,
+      { active: true },
+      () => false,
+    );
+    const body = JSON.stringify(check.response.embeds);
+    assert.ok(body.includes('실패'));
+    assert.ok(!body.includes('기록됨'));
   });
 
   it('clears any embed when a warning response fails without hiding the recorded warning', async () => {

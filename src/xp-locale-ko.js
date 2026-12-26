@@ -105,7 +105,7 @@ export const XP_KO = Object.freeze({
         : '자동 차단 꺼짐',
     historyTime: (timestamp) => profileTimeFormat.format(timestamp),
     checkedAt: (timestamp) =>
-      `조회 일시: ${profileTimeFormat.format(timestamp)} (한국시간)`,
+      `조회 일시: ${profileTimeFormat.format(timestamp)} (KST)`,
     result: (result, command) =>
       ['warn', 'deduct'].includes(command)
         ? `<@${result.userId}> ${XP_KO.sanctions.warningTypes[result.warningType]} ${result.amount}개 ${command === 'warn' ? '부여' : '차감'} · 현재 **${result.countAfter}개**\n사유: ${escapeMarkdown(result.reason)}`

@@ -59,7 +59,7 @@ export function isSanctionInteraction(interaction) {
 }
 
 const eventLine = (event) =>
-  `${copy.amount}: ${event.amount || '—'} · ${copy.states[event.state]}\n${copy.reason}: ${escapeMarkdown((copy.systemReasons[event.reason] ?? event.reason).slice(0, 60))}`;
+  `${copy.amount}: ${event.amount || '—'}${event.state === 'recorded' ? '' : ` · ${copy.states[event.state]}`}\n${copy.reason}: ${escapeMarkdown((copy.systemReasons[event.reason] ?? event.reason).slice(0, 60))}`;
 
 function checkReply(result, checkedAt) {
   const embed = new EmbedBuilder()

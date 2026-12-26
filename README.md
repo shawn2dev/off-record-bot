@@ -23,6 +23,8 @@ member and shows only the ordinary warning count and up to ten recent non-verbal
 events in a green ephemeral embed. Inline target/current-count fields accompany
 dated history fields; each event shows its recorded date/time and the footer shows
 the query date/time, consistently formatted in Korean using Asia/Seoul (KST).
+The footer labels the timezone `(KST)`. Ordinary recorded entries omit the
+redundant status label, while actual delivery states such as failures stay visible.
 Empty history remains explicit. Verbal grants and deductions are filtered before the history
 limit, so they cannot displace ordinary records. Verbal counts and events remain
 available in the administrator dashboard, not in `/경고확인`. Other results
