@@ -27,7 +27,16 @@ The footer labels the timezone `(KST)`. Ordinary recorded entries omit the
 redundant status label, while actual delivery states such as failures stay visible.
 Empty history remains explicit. Verbal grants and deductions are filtered before the history
 limit, so they cannot displace ordinary records. Verbal counts and events remain
-available in the administrator dashboard, not in `/경고확인`. Other results
+available in the administrator dashboard and hidden from `/경고확인` by default.
+The separate `sanctions.verbalCheckRoles` multi-role list allows matching actors
+to see verbal totals and verbal grant/deduction events in `/경고확인`.
+An empty list allows nobody; owner/administrator status is not an implicit bypass,
+and the ordinary command-role gate still applies. Non-matching actors retain the
+ordinary-only view with filtering before the recent-history limit. Both views
+remain private, dated, and limited to ten recent events; dashboard history still
+uses 50-record cursor pagination. Legacy settings gain an empty list on read
+without rewriting saved JSON or incrementing its version.
+Other results
 are public without mention notifications. Warning grants use a green embed with
 inline target/current-count fields, a full reason and any automatic-ban outcome.
 The current count shows `count / threshold (+amount)` only for ordinary warnings

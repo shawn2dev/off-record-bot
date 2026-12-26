@@ -89,6 +89,7 @@ const defaults = {
   personalroles: { owners: [], channelIds: [], promotionCostXp: 25000 },
   sanctions: {
     banThreshold: 0,
+    verbalCheckRoles: [],
     commandRoles: Object.fromEntries(SANCTION_COMMANDS.map((key) => [key, []])),
   },
   forumrewards: { enabled: false, adminRoleIds: [], forums: [] },

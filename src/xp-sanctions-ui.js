@@ -78,8 +78,17 @@ function checkReply(result, checkedAt) {
         value: copy.checkedCount(result.count, result.banThreshold),
         inline: true,
       },
+      ...(result.verbalCount === undefined
+        ? []
+        : [
+            {
+              name: copy.currentVerbalWarning,
+              value: copy.checkedCount(result.verbalCount, 0),
+              inline: false,
+            },
+          ]),
       ...result.items.map((event) => ({
-        name: `${copy.kind[event.kind]} · ${copy.historyTime(event.createdAt)}`,
+        name: `${event.warningType === 'verbal' ? copy.verbalKind[event.kind] : copy.kind[event.kind]} · ${copy.historyTime(event.createdAt)}`,
         value: eventLine(event),
         inline: false,
       })),

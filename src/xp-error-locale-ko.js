@@ -5,7 +5,7 @@ export const XP_ERRORS_KO = Object.freeze({
   SANCTION_TARGET_CHANGED:
     '대상이 탈퇴 후 다시 가입해 이전 추방 요청을 적용하지 않았습니다. 현재 회원을 확인한 뒤 새 명령어로 실행해 주세요.',
   SANCTION_ROLE_MISSING:
-    '명령어 허용 역할 중 삭제된 역할이 있습니다. 해당 역할을 선택 해제해 주세요.',
+    '명령어 허용 또는 구두경고 조회 역할 중 삭제된 역할이 있습니다. 해당 역할을 선택 해제해 주세요.',
   SANCTION_INVALID:
     '경고 개수는 1~1,000개의 정수, 사유는 1~500자로 입력해 주세요.',
   SANCTION_DEDUCT_EXCESS:

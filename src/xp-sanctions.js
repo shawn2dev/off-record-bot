@@ -7,23 +7,24 @@ const snowflake = (value) =>
 const fail = (code) => {
   throw new XpError(code);
 };
+const validRoles = (roles) =>
+  Array.isArray(roles) &&
+  roles.length <= 100 &&
+  roles.every(snowflake) &&
+  new Set(roles).size === roles.length;
 export function validSanctionSettings(value) {
   return Boolean(
     value &&
     Number.isSafeInteger(value.banThreshold) &&
     value.banThreshold >= 0 &&
     value.banThreshold <= 1000000 &&
+    validRoles(value.verbalCheckRoles) &&
     value.commandRoles &&
     !Array.isArray(value.commandRoles) &&
     Object.keys(value.commandRoles).sort().join(',') ===
       [...SANCTION_COMMANDS].sort().join(',') &&
-    SANCTION_COMMANDS.every(
-      (command) =>
-        Array.isArray(value.commandRoles[command]) &&
-        value.commandRoles[command].length <= 100 &&
-        value.commandRoles[command].every(snowflake) &&
-        new Set(value.commandRoles[command]).size ===
-          value.commandRoles[command].length,
+    SANCTION_COMMANDS.every((command) =>
+      validRoles(value.commandRoles[command]),
     ),
   );
 }
@@ -185,14 +186,24 @@ export class XpSanctions {
       command === 'check' ? (input.userId ?? actor.userId) : input.userId;
     if (!snowflake(userId)) fail('INVALID_MEMBER');
     if (command === 'check') {
+      const settings = this.settings().value;
+      const showVerbal = settings.verbalCheckRoles.some((id) =>
+        actor.roleIds.includes(id),
+      );
+      const counts = this.db
+        .prepare(
+          'SELECT count,verbal_count AS verbalCount FROM xp_sanction_counts WHERE guild_id=? AND user_id=?',
+        )
+        .get(this.e.guildId, userId);
       return {
         userId,
-        count: this.count(userId),
-        banThreshold: this.settings().value.banThreshold,
+        count: counts?.count ?? 0,
+        ...(showVerbal ? { verbalCount: counts?.verbalCount ?? 0 } : {}),
+        banThreshold: settings.banThreshold,
         items: this.db
           .prepare(
             `SELECT * FROM xp_sanction_events
-          WHERE guild_id=? AND user_id=? AND warning_type='warn'
+          WHERE guild_id=? AND user_id=? ${showVerbal ? '' : "AND warning_type='warn'"}
           ORDER BY id DESC LIMIT 10`,
           )
           .all(this.e.guildId, userId)

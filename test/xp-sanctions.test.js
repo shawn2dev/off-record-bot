@@ -295,6 +295,138 @@ describe('Warning and server sanctions', () => {
     assert.equal(store.member(guildId, targetId).xp_milli, balance);
   });
 
+  it('shows verbal checks only to selected actor roles and keeps ordinary command restrictions', async () => {
+    await execute('warn', input(2));
+    await execute('warn', {
+      ...input(3),
+      warningType: 'verbal',
+      reason: '관리자 구두 사유',
+    });
+    await execute('deduct', {
+      ...input(),
+      warningType: 'verbal',
+      reason: '관리자 구두 차감',
+    });
+    await save({ verbalCheckRoles: [staffRole] });
+    members.get(targetId).roleIds = [staffRole];
+    const ordinary = await execute('check', {
+      userId: targetId,
+      includeVerbal: true,
+    });
+    assert.ok(!('verbalCount' in ordinary));
+    assert.ok(ordinary.items.every((event) => event.warningType === 'warn'));
+    members.get(actorId).roleIds = [staffRole];
+    const interaction = {
+      ...warningInteraction(),
+      commandName: '경고확인',
+      options: { getUser: () => ({ id: targetId }) },
+    };
+    await handleSanctionInteraction(
+      economy.sanctions,
+      interaction,
+      { active: true },
+      () => false,
+    );
+    const [embed] = interaction.response.embeds;
+    assert.equal(interaction.flags, MessageFlags.Ephemeral);
+    assert.deepEqual(embed.fields[2], {
+      name: '현재 구두경고',
+      value: '2개',
+      inline: false,
+    });
+    assert.ok(
+      embed.fields.some((field) => field.name.startsWith('구두경고 ·')),
+    );
+    assert.ok(
+      embed.fields.some((field) => field.name.startsWith('구두경고차감 ·')),
+    );
+    assert.ok(JSON.stringify(embed).includes('관리자 구두 사유'));
+    assert.deepEqual(interaction.response.allowedMentions, { parse: [] });
+    const empty = {
+      ...warningInteraction(),
+      commandName: '경고확인',
+      options: { getUser: () => null },
+    };
+    await handleSanctionInteraction(
+      economy.sanctions,
+      empty,
+      { active: true },
+      () => false,
+    );
+    assert.equal(empty.response.embeds[0].fields[2].value, '0개');
+    members.get(actorId).roleIds = [];
+    const revoked = await execute('check', { userId: targetId });
+    assert.ok(!('verbalCount' in revoked));
+    assert.ok(revoked.items.every((event) => event.warningType === 'warn'));
+    members.get(actorId).roleIds = [staffRole];
+    await save({ verbalCheckRoles: [] });
+    assert.ok(
+      !('verbalCount' in (await execute('check', { userId: targetId }))),
+    );
+    const otherRole = '555555555555555555';
+    economy.discord.roles = async () => [{ id: staffRole }, { id: otherRole }];
+    await save({
+      verbalCheckRoles: [staffRole],
+      commandRoles: {
+        ...store.settings(guildId, 'sanctions').value.commandRoles,
+        check: [otherRole],
+      },
+    });
+    await assert.rejects(execute('check', { userId: targetId }), {
+      code: 'SANCTION_FORBIDDEN',
+    });
+    await assert.rejects(
+      economy.sanctions.execute('check', await economy.trusted(XP_OWNER_ID), {
+        userId: targetId,
+      }),
+      { code: 'SANCTION_FORBIDDEN' },
+    );
+  });
+
+  it('defaults legacy viewer settings to nobody without rewriting rows and validates saved role lists', async () => {
+    const legacy = {
+      banThreshold: 5,
+      commandRoles: Object.fromEntries(
+        ['warn', 'deduct', 'kick', 'ban', 'check'].map((key) => [key, []]),
+      ),
+    };
+    const raw = JSON.stringify(legacy);
+    const db = store.database;
+    db.prepare(
+      'INSERT OR REPLACE INTO xp_settings(guild_id,section,version,value_json,updated_at,updated_by) VALUES(?,?,?,?,?,?)',
+    ).run(guildId, 'sanctions', 7, raw, now, XP_OWNER_ID);
+    const read = store.settings(guildId, 'sanctions');
+    assert.equal(read.version, 7);
+    assert.deepEqual(read.value, { ...legacy, verbalCheckRoles: [] });
+    assert.equal(
+      db
+        .prepare("SELECT value_json FROM xp_settings WHERE section='sanctions'")
+        .get().value_json,
+      raw,
+    );
+    for (const value of [
+      null,
+      'invalid',
+      ['invalid'],
+      [staffRole, staffRole],
+      Array.from({ length: 101 }, (_, index) =>
+        String(500000000000000000n + BigInt(index)),
+      ),
+    ]) {
+      await assert.rejects(save({ verbalCheckRoles: value }), {
+        code: 'INVALID_SETTINGS',
+      });
+    }
+    await assert.rejects(save({ verbalCheckRoles: ['999999999999999999'] }), {
+      code: 'SANCTION_ROLE_MISSING',
+    });
+    assert.equal(store.settings(guildId, 'sanctions').version, 7);
+    await save({ verbalCheckRoles: [staffRole] });
+    const saved = store.settings(guildId, 'sanctions');
+    assert.equal(saved.version, 8);
+    assert.deepEqual(saved.value, { ...legacy, verbalCheckRoles: [staffRole] });
+  });
+
   it('deduplicates simultaneous deliveries and rejects reuse of an interaction for different data', async () => {
     const value = input(3);
     await Promise.all([execute('warn', value), execute('warn', value)]);
@@ -531,6 +663,15 @@ describe('Warning and server sanctions', () => {
         applyExisting: true,
       }),
       { code: 'INVALID_REQUEST' },
+    );
+    const updated = await route('PUT', '/api/settings/sanctions', {
+      version: store.settings(guildId, 'sanctions').version,
+      patch: { verbalCheckRoles: [staffRole] },
+    });
+    assert.deepEqual(updated.value.verbalCheckRoles, [staffRole]);
+    assert.deepEqual(
+      (await route('GET', '/api/settings/sanctions')).value.verbalCheckRoles,
+      [staffRole],
     );
   });
 

@@ -196,6 +196,8 @@ export class XpStore {
       )
       .get(guildId, section);
     const value = row ? JSON.parse(row.value_json) : fallback;
+    if (section === 'sanctions' && !Object.hasOwn(value, 'verbalCheckRoles'))
+      value.verbalCheckRoles = fallback.verbalCheckRoles;
     if (section === 'activity' && !Object.hasOwn(value, 'excludedRoleIds'))
       value.excludedRoleIds = [];
     if (
@@ -319,9 +321,10 @@ export class XpStore {
       let value = validateXpSettings(section, patch, current.value);
       if (
         section === 'sanctions' &&
-        Object.values(value.commandRoles)
-          .flat()
-          .some((id) => !actor.roles?.some((role) => role.id === id))
+        [
+          ...Object.values(value.commandRoles).flat(),
+          ...value.verbalCheckRoles,
+        ].some((id) => !actor.roles?.some((role) => role.id === id))
       )
         throw new XpError('SANCTION_ROLE_MISSING');
       if (
