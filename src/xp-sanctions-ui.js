@@ -1,4 +1,9 @@
-import { SlashCommandBuilder, MessageFlags, escapeMarkdown } from 'discord.js';
+import {
+  SlashCommandBuilder,
+  MessageFlags,
+  EmbedBuilder,
+  escapeMarkdown,
+} from 'discord.js';
 import { XpError } from './xp-errors.js';
 import { XP_KO } from './xp-locale-ko.js';
 import { assertXpDiscordEpoch } from './xp-data-epoch.js';
@@ -54,7 +59,46 @@ export function isSanctionInteraction(interaction) {
 }
 
 const eventLine = (event) =>
-  `${event.warningType === 'verbal' ? copy.verbalKind[event.kind] : copy.kind[event.kind]} · ${event.amount || '—'} · ${escapeMarkdown((copy.systemReasons[event.reason] ?? event.reason).slice(0, 60))} · ${copy.states[event.state]}`;
+  `${copy.kind[event.kind]} · ${event.amount || '—'} · ${escapeMarkdown((copy.systemReasons[event.reason] ?? event.reason).slice(0, 60))} · ${copy.states[event.state]}`;
+
+function warningReply(result, threshold) {
+  const verbal = result.warningType === 'verbal';
+  const embed = new EmbedBuilder()
+    .setColor(0x43b581)
+    .setTitle(copy.grantedTitle[result.warningType])
+    .addFields(
+      { name: copy.target, value: `<@${result.userId}>`, inline: true },
+      {
+        name: verbal ? copy.currentVerbalWarning : copy.currentWarning,
+        value: copy.grantedCount(
+          result.countAfter,
+          result.amount,
+          verbal ? 0 : threshold,
+        ),
+        inline: true,
+      },
+      {
+        name: copy.reason,
+        value: escapeMarkdown(result.reason),
+        inline: false,
+      },
+    );
+  if (result.automatic)
+    embed.addFields({
+      name: copy.processingResult,
+      value: copy.autoResult(result.automatic),
+    });
+  if (verbal || !threshold)
+    embed.setFooter({
+      text: verbal ? copy.verbalWarningHelp : copy.automaticDisabled,
+    });
+  return {
+    content: '',
+    embeds: [embed.toJSON()],
+    allowedMentions: { parse: [] },
+  };
+}
+
 export async function handleSanctionInteraction(
   service,
   interaction,
@@ -64,6 +108,7 @@ export async function handleSanctionInteraction(
   const command = Object.keys(copy.commands).find(
     (key) => copy.commands[key] === interaction.commandName,
   );
+  let warningRecorded = false;
   try {
     await interaction.deferReply(
       command === 'check' ? { flags: MessageFlags.Ephemeral } : {},
@@ -90,15 +135,17 @@ export async function handleSanctionInteraction(
           }
         : {}),
     });
+    if (command === 'warn') {
+      warningRecorded = true;
+      await interaction.editReply(
+        warningReply(result, service.settings().value.banThreshold),
+      );
+      return;
+    }
     let content;
     if (command === 'check') {
       content = [
-        copy.checkResult(
-          result.userId,
-          result.count,
-          result.banThreshold,
-          result.verbalCount,
-        ),
+        copy.checkResult(result.userId, result.count, result.banThreshold),
         ...(result.items.length
           ? [copy.recentHistory, ...result.items.map(eventLine)]
           : [copy.noHistory]),
@@ -124,9 +171,16 @@ export async function handleSanctionInteraction(
       },
       error,
     );
-    const content = XP_KO.errors[error.code] ?? XP_KO.errors.SANCTION_FAILED;
+    const failure = XP_KO.errors[error.code] ?? XP_KO.errors.SANCTION_FAILED;
+    const content = warningRecorded
+      ? `${copy.grantDisplayFailed}\n${failure}`
+      : failure;
     if (interaction.deferred || interaction.replied) {
-      await interaction.editReply({ content, allowedMentions: { parse: [] } });
+      await interaction.editReply({
+        content,
+        embeds: [],
+        allowedMentions: { parse: [] },
+      });
     } else {
       await interaction.reply({
         content,

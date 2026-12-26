@@ -57,6 +57,19 @@ export const XP_KO = Object.freeze({
     warningTypeDescription:
       '경고 종류 (생략하면 경고 · 구두경고는 자동 차단 제외)',
     warningTypes: { warn: '경고', verbal: '구두경고' },
+    grantedTitle: {
+      warn: '✅ 경고를 지급했어요',
+      verbal: '✅ 구두경고를 지급했어요',
+    },
+    currentWarning: '현재 경고',
+    currentVerbalWarning: '현재 구두경고',
+    processingResult: '처리 결과',
+    verbalWarningHelp: '구두경고는 자동 차단 기준에 포함되지 않아요.',
+    automaticDisabled: '자동 차단 꺼짐',
+    grantDisplayFailed:
+      '경고는 기록되었지만 결과 메시지 표시가 실패했어요. 다시 지급하지 말고 /경고확인으로 확인해 주세요.',
+    grantedCount: (count, amount, threshold) =>
+      `${numberValue(count)}${threshold ? ` / ${numberValue(threshold)}` : ''} (+${numberValue(amount)})`,
     verbalKind: { warn: '구두경고', deduct: '구두경고차감' },
     kind: {
       warn: '경고',
@@ -80,8 +93,8 @@ export const XP_KO = Object.freeze({
       SANCTION_THRESHOLD_CHANGED: '자동 차단 기준 변경',
       SANCTION_THRESHOLD_REACHED: '자동 차단 기준 도달',
     },
-    checkResult: (id, count, threshold, verbalCount) =>
-      `<@${id}> 경고 **${count}개** · 구두경고 **${verbalCount}개**${threshold ? ` · 자동 차단 기준 ${threshold}개` : ' · 자동 차단 꺼짐'}`,
+    checkResult: (id, count, threshold) =>
+      `<@${id}> 경고 **${count}개**${threshold ? ` · 자동 차단 기준 ${threshold}개` : ' · 자동 차단 꺼짐'}`,
     result: (result, command) =>
       ['warn', 'deduct'].includes(command)
         ? `<@${result.userId}> ${XP_KO.sanctions.warningTypes[result.warningType]} ${result.amount}개 ${command === 'warn' ? '부여' : '차감'} · 현재 **${result.countAfter}개**\n사유: ${escapeMarkdown(result.reason)}`

@@ -28,6 +28,28 @@ describe('Warning and server sanctions', () => {
     reason: '테스트 사유',
     requestId: requestId(),
   });
+  const warningInteraction = (
+    warningType = null,
+    amount = 2,
+    reason = '테스트 사유',
+  ) => ({
+    id: requestId(),
+    guildId,
+    user: { id: actorId },
+    commandName: '경고',
+    options: {
+      getUser: () => ({ id: targetId }),
+      getInteger: () => amount,
+      getString: (name) => (name === '종류' ? warningType : reason),
+    },
+    async deferReply(value) {
+      this.deferred = true;
+      this.flags = value.flags;
+    },
+    async editReply(value) {
+      this.response = value;
+    },
+  });
   const execute = async (command, value = input()) =>
     economy.sanctions.execute(command, await economy.trusted(actorId), value);
   const save = (patch, applyExisting = false) =>
@@ -260,9 +282,10 @@ describe('Warning and server sanctions', () => {
     await execute('deduct', { ...input(3), warningType: 'verbal' });
     const record = await execute('check', { userId: targetId });
     assert.equal(record.count, 1);
-    assert.equal(record.verbalCount, 2);
-    assert.equal(record.items[0].warningType, 'verbal');
-    assert.equal(record.items[0].kind, 'deduct');
+    assert.equal(economy.sanctions.count(targetId, 'verbal'), 2);
+    assert.ok(!('verbalCount' in record));
+    assert.equal(record.items[0].warningType, 'warn');
+    assert.equal(record.items[0].kind, 'warn');
     assert.equal(calls.length, 0);
     assert.equal((await execute('warn')).automatic.state, 'succeeded');
     await execute('deduct');
@@ -554,6 +577,16 @@ describe('Warning and server sanctions', () => {
         ],
       );
     }
+    await execute('warn', {
+      ...input(2),
+      userId: actorId,
+      warningType: 'verbal',
+    });
+    await execute('deduct', {
+      ...input(1),
+      userId: actorId,
+      warningType: 'verbal',
+    });
     const interaction = {
       id: requestId(),
       guildId,
@@ -577,29 +610,59 @@ describe('Warning and server sanctions', () => {
     assert.equal(interaction.flags, MessageFlags.Ephemeral);
     assert.ok(interaction.response.content.includes(`<@${actorId}>`));
     assert.ok(interaction.response.content.includes('0개'));
+    assert.ok(!interaction.response.content.includes('구두'));
+    assert.ok(interaction.response.content.includes(XP_KO.sanctions.noHistory));
+    assert.equal(economy.sanctions.count(actorId, 'verbal'), 1);
     assert.deepEqual(interaction.response.allowedMentions, { parse: [] });
   });
 
-  it('routes omitted types to ordinary warnings and explicit verbal types to public typed results', async () => {
+  it('filters verbal events before the private history limit without deleting dashboard records', async () => {
+    await execute('warn', { ...input(2), reason: '보이는 경고 사유' });
+    await execute('deduct', { ...input(), reason: '보이는 차감 사유' });
+    for (let index = 0; index < 12; index += 1) {
+      await execute('warn', {
+        ...input(),
+        warningType: 'verbal',
+        reason: '숨겨진 구두 사유',
+      });
+    }
+    await execute('deduct', {
+      ...input(),
+      warningType: 'verbal',
+      reason: '숨겨진 구두 차감',
+    });
+    const interaction = {
+      ...warningInteraction(),
+      commandName: '경고확인',
+      options: { getUser: () => ({ id: targetId }) },
+    };
+    await handleSanctionInteraction(
+      economy.sanctions,
+      interaction,
+      { active: true },
+      () => false,
+    );
+    assert.equal(interaction.flags, MessageFlags.Ephemeral);
+    assert.ok(interaction.response.content.includes('보이는 경고 사유'));
+    assert.ok(interaction.response.content.includes('보이는 차감 사유'));
+    assert.ok(!interaction.response.content.includes('구두'));
+    assert.ok(!interaction.response.content.includes('숨겨진'));
+    const check = await execute('check', { userId: targetId });
+    assert.equal(check.count, 1);
+    assert.equal(check.items.length, 2);
+    assert.ok(check.items.every((event) => event.warningType === 'warn'));
+    const dashboard = economy.sanctions.history({ userId: targetId });
+    assert.equal(dashboard.items.length, 15);
+    assert.equal(
+      dashboard.items.filter((event) => event.warningType === 'verbal').length,
+      13,
+    );
+    assert.equal(economy.sanctions.list().items[0].verbalCount, 11);
+  });
+
+  it('routes omitted types to ordinary warnings and explicit verbal types to public typed embeds', async () => {
     for (const warningType of [null, 'verbal']) {
-      const interaction = {
-        id: requestId(),
-        guildId,
-        user: { id: actorId },
-        commandName: '경고',
-        options: {
-          getUser: () => ({ id: targetId }),
-          getInteger: () => 2,
-          getString: (name) => (name === '종류' ? warningType : '테스트 사유'),
-        },
-        async deferReply(value) {
-          this.deferred = true;
-          this.flags = value.flags;
-        },
-        async editReply(value) {
-          this.response = value;
-        },
-      };
+      const interaction = warningInteraction(warningType);
       await handleSanctionInteraction(
         economy.sanctions,
         interaction,
@@ -607,10 +670,29 @@ describe('Warning and server sanctions', () => {
         () => false,
       );
       assert.equal(interaction.flags, undefined);
-      assert.ok(
-        interaction.response.content.includes(
-          warningType === 'verbal' ? '구두경고 2개 부여' : '경고 2개 부여',
-        ),
+      assert.equal(interaction.response.content, '');
+      const [embed] = interaction.response.embeds;
+      assert.equal(
+        embed.title,
+        warningType === 'verbal'
+          ? '✅ 구두경고를 지급했어요'
+          : '✅ 경고를 지급했어요',
+      );
+      assert.equal(embed.color, 0x43b581);
+      assert.deepEqual(embed.fields, [
+        { name: '대상', value: `<@${targetId}>`, inline: true },
+        {
+          name: warningType === 'verbal' ? '현재 구두경고' : '현재 경고',
+          value: '2 (+2)',
+          inline: true,
+        },
+        { name: '사유', value: '테스트 사유', inline: false },
+      ]);
+      assert.equal(
+        embed.footer.text,
+        warningType === 'verbal'
+          ? '구두경고는 자동 차단 기준에 포함되지 않아요.'
+          : '자동 차단 꺼짐',
       );
       assert.deepEqual(interaction.response.allowedMentions, { parse: [] });
     }
@@ -619,8 +701,75 @@ describe('Warning and server sanctions', () => {
       targetId,
       check.count,
       check.banThreshold,
-      check.verbalCount,
     );
-    assert.ok(content.includes('경고 **2개** · 구두경고 **2개**'));
+    assert.ok(content.includes('경고 **2개**'));
+    assert.ok(!content.includes('구두'));
+  });
+
+  it('embeds the configured threshold, full reason and explicit automatic-ban failures', async () => {
+    await save({ banThreshold: 2 });
+    const reason = 'a'.repeat(496) + '*사유*';
+    const first = warningInteraction(null, 1, reason);
+    await handleSanctionInteraction(
+      economy.sanctions,
+      first,
+      { active: true },
+      () => false,
+    );
+    assert.equal(first.response.embeds[0].fields[1].value, '1 / 2 (+1)');
+    assert.equal(
+      first.response.embeds[0].fields[2].value,
+      'a'.repeat(496) + '\\*사유\\*',
+    );
+    assert.equal(first.response.embeds[0].footer, undefined);
+    economy.discord.sanction = async () => {
+      throw new XpError('SANCTION_BOT_PERMISSION');
+    };
+    const second = warningInteraction(null, 1);
+    await handleSanctionInteraction(
+      economy.sanctions,
+      second,
+      { active: true },
+      () => false,
+    );
+    const [embed] = second.response.embeds;
+    assert.equal(embed.fields[1].value, '2 / 2 (+1)');
+    assert.ok(embed.fields.at(-1).value.includes('실패'));
+    assert.ok(
+      embed.fields.at(-1).value.includes(XP_KO.errors.SANCTION_BOT_PERMISSION),
+    );
+    assert.equal(economy.sanctions.count(targetId), 2);
+    const verbal = warningInteraction('verbal', 1);
+    await handleSanctionInteraction(
+      economy.sanctions,
+      verbal,
+      { active: true },
+      () => false,
+    );
+    assert.equal(verbal.response.embeds[0].fields[1].value, '1 (+1)');
+    assert.equal(verbal.response.embeds[0].fields.length, 3);
+  });
+
+  it('clears any embed when a warning response fails without hiding the recorded warning', async () => {
+    const interaction = warningInteraction();
+    let attempts = 0;
+    interaction.editReply = async function (value) {
+      if (++attempts === 1) throw new Error('Simulated response failure');
+      this.response = value;
+    };
+    await handleSanctionInteraction(
+      economy.sanctions,
+      interaction,
+      { active: true },
+      () => false,
+    );
+    assert.deepEqual(interaction.response.embeds, []);
+    assert.ok(
+      interaction.response.content.includes(XP_KO.sanctions.grantDisplayFailed),
+    );
+    assert.ok(
+      interaction.response.content.includes(XP_KO.errors.SANCTION_FAILED),
+    );
+    assert.equal(economy.sanctions.count(targetId), 2);
   });
 });

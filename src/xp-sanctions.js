@@ -188,12 +188,12 @@ export class XpSanctions {
       return {
         userId,
         count: this.count(userId),
-        verbalCount: this.count(userId, 'verbal'),
         banThreshold: this.settings().value.banThreshold,
         items: this.db
           .prepare(
             `SELECT * FROM xp_sanction_events
-          WHERE guild_id=? AND user_id=? ORDER BY id DESC LIMIT 10`,
+          WHERE guild_id=? AND user_id=? AND warning_type='warn'
+          ORDER BY id DESC LIMIT 10`,
           )
           .all(this.e.guildId, userId)
           .map(shape),

@@ -19,8 +19,18 @@ and a reason (1–500 characters). Both accept optional `종류` choices `경고
 by type; deduction cannot exceed that type's current count. Verbal warnings never
 contribute to automatic bans or convert into ordinary warnings.
 `/추방` and `/차단` require a target. `/경고확인` defaults to the invoking
-member and shows both counts and up to ten typed recent events ephemerally; other results
-are public without mention notifications. Each command independently checks its
+member and shows only the ordinary warning count and up to ten recent non-verbal
+events ephemerally. Verbal grants and deductions are filtered before the history
+limit, so they cannot displace ordinary records. Verbal counts and events remain
+available in the administrator dashboard, not in `/경고확인`. Other results
+are public without mention notifications. Warning grants use a green embed with
+inline target/current-count fields, a full reason and any automatic-ban outcome.
+The current count shows `count / threshold (+amount)` only for ordinary warnings
+with automatic bans enabled; verbal warnings and disabled thresholds omit the
+denominator and explain the policy in the footer. Native embed fields preserve
+the two-column layout rather than flattening it into a compact description.
+Deduction, kick, ban and private-check replies retain their existing format.
+Each command independently checks its
 configured role list; an empty list deliberately allows every server member,
 including kicking and banning. Discord bot permissions and hierarchy still apply.
 
