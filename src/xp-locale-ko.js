@@ -96,8 +96,16 @@ export const XP_KO = Object.freeze({
       SANCTION_THRESHOLD_CHANGED: '자동 차단 기준 변경',
       SANCTION_THRESHOLD_REACHED: '자동 차단 기준 도달',
     },
-    checkResult: (id, count, threshold) =>
-      `<@${id}> 경고 **${count}개**${threshold ? ` · 자동 차단 기준 ${threshold}개` : ' · 자동 차단 꺼짐'}`,
+    checkTitle: '경고 확인',
+    checkedCount: (count, threshold) =>
+      `${numberValue(count)}${threshold ? ` / ${numberValue(threshold)}` : '개'}`,
+    automaticPolicy: (threshold) =>
+      threshold
+        ? `자동 차단 기준 ${numberValue(threshold)}개`
+        : '자동 차단 꺼짐',
+    historyTime: (timestamp) => profileTimeFormat.format(timestamp),
+    checkedAt: (timestamp) =>
+      `조회 일시: ${profileTimeFormat.format(timestamp)} (한국시간)`,
     result: (result, command) =>
       ['warn', 'deduct'].includes(command)
         ? `<@${result.userId}> ${XP_KO.sanctions.warningTypes[result.warningType]} ${result.amount}개 ${command === 'warn' ? '부여' : '차감'} · 현재 **${result.countAfter}개**\n사유: ${escapeMarkdown(result.reason)}`

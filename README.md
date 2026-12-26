@@ -20,7 +20,10 @@ by type; deduction cannot exceed that type's current count. Verbal warnings neve
 contribute to automatic bans or convert into ordinary warnings.
 `/추방` and `/차단` require a target. `/경고확인` defaults to the invoking
 member and shows only the ordinary warning count and up to ten recent non-verbal
-events ephemerally. Verbal grants and deductions are filtered before the history
+events in a green ephemeral embed. Inline target/current-count fields accompany
+dated history fields; each event shows its recorded date/time and the footer shows
+the query date/time, consistently formatted in Korean using Asia/Seoul (KST).
+Empty history remains explicit. Verbal grants and deductions are filtered before the history
 limit, so they cannot displace ordinary records. Verbal counts and events remain
 available in the administrator dashboard, not in `/경고확인`. Other results
 are public without mention notifications. Warning grants use a green embed with
@@ -29,7 +32,7 @@ The current count shows `count / threshold (+amount)` only for ordinary warnings
 with automatic bans enabled; verbal warnings and disabled thresholds omit the
 denominator and explain the policy in the footer. Native embed fields preserve
 the two-column layout rather than flattening it into a compact description.
-Deduction, kick, ban and private-check replies retain their existing format.
+Deduction, kick and ban replies retain their existing format.
 Failed grant responses explicitly state that the warning was saved, directing
 ordinary warnings to `/경고확인` and verbal warnings to administrator dashboard
 records rather than suggesting another grant.

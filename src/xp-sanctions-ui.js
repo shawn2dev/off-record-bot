@@ -59,7 +59,38 @@ export function isSanctionInteraction(interaction) {
 }
 
 const eventLine = (event) =>
-  `${copy.kind[event.kind]} · ${event.amount || '—'} · ${escapeMarkdown((copy.systemReasons[event.reason] ?? event.reason).slice(0, 60))} · ${copy.states[event.state]}`;
+  `${copy.amount}: ${event.amount || '—'} · ${copy.states[event.state]}\n${copy.reason}: ${escapeMarkdown((copy.systemReasons[event.reason] ?? event.reason).slice(0, 60))}`;
+
+function checkReply(result, checkedAt) {
+  const embed = new EmbedBuilder()
+    .setColor(0x43b581)
+    .setTitle(copy.checkTitle)
+    .setDescription(
+      [
+        copy.automaticPolicy(result.banThreshold),
+        result.items.length ? copy.recentHistory : copy.noHistory,
+      ].join('\n'),
+    )
+    .addFields(
+      { name: copy.target, value: `<@${result.userId}>`, inline: true },
+      {
+        name: copy.currentWarning,
+        value: copy.checkedCount(result.count, result.banThreshold),
+        inline: true,
+      },
+      ...result.items.map((event) => ({
+        name: `${copy.kind[event.kind]} · ${copy.historyTime(event.createdAt)}`,
+        value: eventLine(event),
+        inline: false,
+      })),
+    )
+    .setFooter({ text: copy.checkedAt(checkedAt) });
+  return {
+    content: '',
+    embeds: [embed.toJSON()],
+    allowedMentions: { parse: [] },
+  };
+}
 
 function warningReply(result, threshold) {
   const verbal = result.warningType === 'verbal';
@@ -142,18 +173,12 @@ export async function handleSanctionInteraction(
       );
       return;
     }
-    let content;
     if (command === 'check') {
-      content = [
-        copy.checkResult(result.userId, result.count, result.banThreshold),
-        ...(result.items.length
-          ? [copy.recentHistory, ...result.items.map(eventLine)]
-          : [copy.noHistory]),
-      ].join('\n');
-    } else {
-      content = copy.result(result, command);
-      if (result.automatic) content += `\n${copy.autoResult(result.automatic)}`;
+      await interaction.editReply(checkReply(result, service.e.clock()));
+      return;
     }
+    let content = copy.result(result, command);
+    if (result.automatic) content += `\n${copy.autoResult(result.automatic)}`;
     await interaction.editReply({
       content: content.slice(0, 2000),
       allowedMentions: { parse: [] },

@@ -608,10 +608,19 @@ describe('Warning and server sanctions', () => {
       () => false,
     );
     assert.equal(interaction.flags, MessageFlags.Ephemeral);
-    assert.ok(interaction.response.content.includes(`<@${actorId}>`));
-    assert.ok(interaction.response.content.includes('0개'));
-    assert.ok(!interaction.response.content.includes('구두'));
-    assert.ok(interaction.response.content.includes(XP_KO.sanctions.noHistory));
+    assert.equal(interaction.response.content, '');
+    const [embed] = interaction.response.embeds;
+    assert.equal(embed.title, '경고 확인');
+    assert.deepEqual(embed.fields, [
+      { name: '대상', value: `<@${actorId}>`, inline: true },
+      { name: '현재 경고', value: '0개', inline: true },
+    ]);
+    assert.ok(!JSON.stringify(embed).includes('구두'));
+    assert.ok(embed.description.includes(XP_KO.sanctions.noHistory));
+    assert.equal(
+      embed.footer.text,
+      '조회 일시: 2026. 12. 26. 09:00 (한국시간)',
+    );
     assert.equal(economy.sanctions.count(actorId, 'verbal'), 1);
     assert.deepEqual(interaction.response.allowedMentions, { parse: [] });
   });
@@ -643,10 +652,11 @@ describe('Warning and server sanctions', () => {
       () => false,
     );
     assert.equal(interaction.flags, MessageFlags.Ephemeral);
-    assert.ok(interaction.response.content.includes('보이는 경고 사유'));
-    assert.ok(interaction.response.content.includes('보이는 차감 사유'));
-    assert.ok(!interaction.response.content.includes('구두'));
-    assert.ok(!interaction.response.content.includes('숨겨진'));
+    const body = JSON.stringify(interaction.response.embeds);
+    assert.ok(body.includes('보이는 경고 사유'));
+    assert.ok(body.includes('보이는 차감 사유'));
+    assert.ok(!body.includes('구두'));
+    assert.ok(!body.includes('숨겨진'));
     const check = await execute('check', { userId: targetId });
     assert.equal(check.count, 1);
     assert.equal(check.items.length, 2);
@@ -658,6 +668,80 @@ describe('Warning and server sanctions', () => {
       13,
     );
     assert.equal(economy.sanctions.list().items[0].verbalCount, 11);
+  });
+
+  it('shows distinct recorded and query times in Korea across midnight in private check embeds', async () => {
+    now = Date.UTC(2026, 11, 26, 14, 59);
+    await save({ banThreshold: 5 });
+    await execute('warn', { ...input(3), reason: '경고 사유' });
+    now += 2 * 60_000;
+    await execute('deduct', { ...input(), reason: '차감 사유' });
+    now += 60_000;
+    const interaction = {
+      ...warningInteraction(),
+      commandName: '경고확인',
+      options: { getUser: () => ({ id: targetId }) },
+    };
+    await handleSanctionInteraction(
+      economy.sanctions,
+      interaction,
+      { active: true },
+      () => false,
+    );
+    const [embed] = interaction.response.embeds;
+    assert.equal(interaction.flags, MessageFlags.Ephemeral);
+    assert.equal(interaction.response.content, '');
+    assert.equal(embed.fields[0].value, `<@${targetId}>`);
+    assert.equal(embed.fields[1].value, '2 / 5');
+    assert.ok(embed.description.includes('자동 차단 기준 5개'));
+    assert.equal(embed.fields[2].name, '경고차감 · 2026. 12. 27. 00:01');
+    assert.ok(embed.fields[2].value.includes('차감 사유'));
+    assert.equal(embed.fields[3].name, '경고 · 2026. 12. 26. 23:59');
+    assert.ok(embed.fields[3].value.includes('경고 사유'));
+    assert.equal(
+      embed.footer.text,
+      '조회 일시: 2026. 12. 27. 00:02 (한국시간)',
+    );
+    assert.deepEqual(interaction.response.allowedMentions, { parse: [] });
+  });
+
+  it('keeps all ten dated history entries inside Discord embed limits with long escaped reasons', async () => {
+    for (let index = 0; index < 10; index += 1) {
+      await execute('warn', { ...input(), reason: '*'.repeat(500) });
+      now += 60_000;
+    }
+    const interaction = {
+      ...warningInteraction(),
+      commandName: '경고확인',
+      options: { getUser: () => ({ id: targetId }) },
+    };
+    await handleSanctionInteraction(
+      economy.sanctions,
+      interaction,
+      { active: true },
+      () => false,
+    );
+    const [embed] = interaction.response.embeds;
+    assert.equal(embed.fields.length, 12);
+    assert.ok(
+      embed.fields.every(
+        (field) => field.name.length <= 256 && field.value.length <= 1024,
+      ),
+    );
+    const length =
+      embed.title.length +
+      embed.description.length +
+      embed.footer.text.length +
+      embed.fields.reduce(
+        (sum, field) => sum + field.name.length + field.value.length,
+        0,
+      );
+    assert.ok(length <= 6000);
+    assert.ok(
+      embed.fields
+        .slice(2)
+        .every((field) => field.name.includes('2026. 12. 26.')),
+    );
   });
 
   it('routes omitted types to ordinary warnings and explicit verbal types to public typed embeds', async () => {
@@ -697,13 +781,8 @@ describe('Warning and server sanctions', () => {
       assert.deepEqual(interaction.response.allowedMentions, { parse: [] });
     }
     const check = await execute('check', { userId: targetId });
-    const content = XP_KO.sanctions.checkResult(
-      targetId,
-      check.count,
-      check.banThreshold,
-    );
-    assert.ok(content.includes('경고 **2개**'));
-    assert.ok(!content.includes('구두'));
+    assert.equal(check.count, 2);
+    assert.ok(check.items.every((event) => event.warningType === 'warn'));
   });
 
   it('embeds the configured threshold, full reason and explicit automatic-ban failures', async () => {
