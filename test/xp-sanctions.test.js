@@ -751,25 +751,34 @@ describe('Warning and server sanctions', () => {
   });
 
   it('clears any embed when a warning response fails without hiding the recorded warning', async () => {
-    const interaction = warningInteraction();
-    let attempts = 0;
-    interaction.editReply = async function (value) {
-      if (++attempts === 1) throw new Error('Simulated response failure');
-      this.response = value;
-    };
-    await handleSanctionInteraction(
-      economy.sanctions,
-      interaction,
-      { active: true },
-      () => false,
-    );
-    assert.deepEqual(interaction.response.embeds, []);
-    assert.ok(
-      interaction.response.content.includes(XP_KO.sanctions.grantDisplayFailed),
-    );
-    assert.ok(
-      interaction.response.content.includes(XP_KO.errors.SANCTION_FAILED),
-    );
+    for (const type of ['warn', 'verbal']) {
+      const interaction = warningInteraction(type);
+      let attempts = 0;
+      interaction.editReply = async function (value) {
+        if (++attempts === 1) throw new Error('Simulated response failure');
+        this.response = value;
+      };
+      await handleSanctionInteraction(
+        economy.sanctions,
+        interaction,
+        { active: true },
+        () => false,
+      );
+      assert.deepEqual(interaction.response.embeds, []);
+      assert.ok(
+        interaction.response.content.includes(
+          XP_KO.sanctions.grantDisplayFailed[type],
+        ),
+      );
+      assert.ok(
+        interaction.response.content.includes(XP_KO.errors.SANCTION_FAILED),
+      );
+      assert.equal(
+        interaction.response.content.includes('/경고확인'),
+        type === 'warn',
+      );
+    }
     assert.equal(economy.sanctions.count(targetId), 2);
+    assert.equal(economy.sanctions.count(targetId, 'verbal'), 2);
   });
 });

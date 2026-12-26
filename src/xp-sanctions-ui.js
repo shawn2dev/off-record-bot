@@ -108,7 +108,7 @@ export async function handleSanctionInteraction(
   const command = Object.keys(copy.commands).find(
     (key) => copy.commands[key] === interaction.commandName,
   );
-  let warningRecorded = false;
+  let recordedWarningType;
   try {
     await interaction.deferReply(
       command === 'check' ? { flags: MessageFlags.Ephemeral } : {},
@@ -136,7 +136,7 @@ export async function handleSanctionInteraction(
         : {}),
     });
     if (command === 'warn') {
-      warningRecorded = true;
+      recordedWarningType = result.warningType;
       await interaction.editReply(
         warningReply(result, service.settings().value.banThreshold),
       );
@@ -172,8 +172,8 @@ export async function handleSanctionInteraction(
       error,
     );
     const failure = XP_KO.errors[error.code] ?? XP_KO.errors.SANCTION_FAILED;
-    const content = warningRecorded
-      ? `${copy.grantDisplayFailed}\n${failure}`
+    const content = recordedWarningType
+      ? `${copy.grantDisplayFailed[recordedWarningType]}\n${failure}`
       : failure;
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply({

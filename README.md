@@ -30,6 +30,9 @@ with automatic bans enabled; verbal warnings and disabled thresholds omit the
 denominator and explain the policy in the footer. Native embed fields preserve
 the two-column layout rather than flattening it into a compact description.
 Deduction, kick, ban and private-check replies retain their existing format.
+Failed grant responses explicitly state that the warning was saved, directing
+ordinary warnings to `/경고확인` and verbal warnings to administrator dashboard
+records rather than suggesting another grant.
 Each command independently checks its
 configured role list; an empty list deliberately allows every server member,
 including kicking and banning. Discord bot permissions and hierarchy still apply.

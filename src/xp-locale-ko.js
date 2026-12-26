@@ -66,8 +66,11 @@ export const XP_KO = Object.freeze({
     processingResult: '처리 결과',
     verbalWarningHelp: '구두경고는 자동 차단 기준에 포함되지 않아요.',
     automaticDisabled: '자동 차단 꺼짐',
-    grantDisplayFailed:
-      '경고는 기록되었지만 결과 메시지 표시가 실패했어요. 다시 지급하지 말고 /경고확인으로 확인해 주세요.',
+    grantDisplayFailed: {
+      warn: '경고는 기록되었지만 결과 메시지 표시가 실패했어요. 다시 지급하지 말고 /경고확인으로 확인해 주세요.',
+      verbal:
+        '구두경고는 기록되었지만 결과 메시지 표시가 실패했어요. 다시 지급하지 말고 관리자에게 제재 설정 기록 확인을 요청해 주세요.',
+    },
     grantedCount: (count, amount, threshold) =>
       `${numberValue(count)}${threshold ? ` / ${numberValue(threshold)}` : ''} (+${numberValue(amount)})`,
     verbalKind: { warn: '구두경고', deduct: '구두경고차감' },
