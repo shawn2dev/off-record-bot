@@ -89,8 +89,43 @@ describe('Warning and server sanctions', () => {
     db.exec('DROP VIEW xp_sanction_events');
     migrateXpDatabase(db);
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 31);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 32);
     assert.deepEqual(snapshot(), before);
+  });
+
+  it('upgrades schema31 without changing ordinary counts, event inputs or pending sanctions', async () => {
+    await execute('warn', input(3));
+    economy.sanctions.queueBan(
+      actorId,
+      targetId,
+      'migration-pending',
+      3,
+      'SANCTION_THRESHOLD_REACHED',
+    );
+    const db = store.database;
+    db.exec(`ALTER TABLE xp_sanction_counts DROP COLUMN verbal_count;
+      ALTER TABLE xp_sanction_events DROP COLUMN warning_type; PRAGMA user_version=31;`);
+    const beforeCount = db.prepare('SELECT * FROM xp_sanction_counts').get();
+    const beforeEvents = db
+      .prepare('SELECT * FROM xp_sanction_events ORDER BY id')
+      .all();
+    migrateXpDatabase(db);
+    migrateXpDatabase(db);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 32);
+    assert.deepEqual(
+      { ...db.prepare('SELECT * FROM xp_sanction_counts').get() },
+      {
+        ...beforeCount,
+        verbal_count: 0,
+      },
+    );
+    assert.deepEqual(
+      db
+        .prepare('SELECT * FROM xp_sanction_events ORDER BY id')
+        .all()
+        .map((event) => ({ ...event })),
+      beforeEvents.map((event) => ({ ...event, warning_type: 'warn' })),
+    );
   });
 
   it('protects Discord owner and hierarchy, verifies bans and preserves message history', async () => {
@@ -192,6 +227,49 @@ describe('Warning and server sanctions', () => {
     await save({ commandRoles: { ...commandRoles, warn: [] } });
     assert.equal((await execute('warn')).countAfter, 2);
     assert.equal(calls.length, 0);
+  });
+
+  it('isolates verbal warnings and deductions from ordinary counts and automatic bans', async () => {
+    const balance = store.member(guildId, targetId).xp_milli;
+    await save({ banThreshold: 2 });
+    await execute('warn');
+    const verbal = { ...input(5), warningType: 'verbal' };
+    const results = await Promise.all([
+      execute('warn', verbal),
+      execute('warn', verbal),
+    ]);
+    assert.equal(results[0].warningType, 'verbal');
+    assert.equal(results[0].countAfter, 5);
+    assert.equal(results[0].automatic, null);
+    await assert.rejects(execute('warn', { ...verbal, warningType: 'warn' }), {
+      code: 'STALE_REQUEST',
+    });
+    assert.equal((await save({ banThreshold: 2 }, true)).queuedBans, 0);
+    await assert.rejects(
+      execute('deduct', { ...input(6), warningType: 'verbal' }),
+      {
+        code: 'SANCTION_DEDUCT_EXCESS',
+      },
+    );
+    await assert.rejects(
+      execute('warn', { ...input(), warningType: 'unknown' }),
+      {
+        code: 'SANCTION_INVALID',
+      },
+    );
+    await execute('deduct', { ...input(3), warningType: 'verbal' });
+    const record = await execute('check', { userId: targetId });
+    assert.equal(record.count, 1);
+    assert.equal(record.verbalCount, 2);
+    assert.equal(record.items[0].warningType, 'verbal');
+    assert.equal(record.items[0].kind, 'deduct');
+    assert.equal(calls.length, 0);
+    assert.equal((await execute('warn')).automatic.state, 'succeeded');
+    await execute('deduct');
+    assert.equal(economy.sanctions.count(targetId), 1);
+    assert.equal(economy.sanctions.count(targetId, 'verbal'), 2);
+    assert.equal(calls.length, 1);
+    assert.equal(store.member(guildId, targetId).xp_milli, balance);
   });
 
   it('deduplicates simultaneous deliveries and rejects reuse of an interaction for different data', async () => {
@@ -299,11 +377,15 @@ describe('Warning and server sanctions', () => {
       const id = String(500000000000000000n + BigInt(index));
       store.activate(guildId, id, now, 1);
       store.database
-        .prepare('INSERT INTO xp_sanction_counts VALUES(?,?,?,?)')
+        .prepare(
+          'INSERT INTO xp_sanction_counts(guild_id,user_id,count,updated_at) VALUES(?,?,?,?)',
+        )
         .run(guildId, id, index === 0 ? 10 : 2, now);
     }
     store.database
-      .prepare('INSERT INTO xp_sanction_counts VALUES(?,?,?,?)')
+      .prepare(
+        'INSERT INTO xp_sanction_counts(guild_id,user_id,count,updated_at) VALUES(?,?,?,?)',
+      )
       .run(guildId, targetId, 0, now);
     store.database
       .prepare('UPDATE xp_members SET active=0 WHERE guild_id=? AND user_id=?')
@@ -323,6 +405,11 @@ describe('Warning and server sanctions', () => {
 
   it('exposes independently authorized API lists and accepts retroactivity only on sanctions settings', async () => {
     await execute('warn');
+    await execute('warn', {
+      ...input(4),
+      warningType: 'verbal',
+      userId: actorId,
+    });
     const api = {
       economy,
       store,
@@ -344,9 +431,31 @@ describe('Warning and server sanctions', () => {
         actor,
       );
     assert.equal((await route('GET', '/api/sanctions')).items[0].count, 1);
+    assert.deepEqual(
+      (
+        await route(
+          'GET',
+          '/api/sanctions?limit=1&count=0&userId=111111111111111111',
+        )
+      ).items.map(({ userId, count, verbalCount }) => ({
+        userId,
+        count,
+        verbalCount,
+      })),
+      [{ userId: actorId, count: 0, verbalCount: 4 }],
+    );
+    assert.equal(
+      (await route('GET', '/api/sanctions?count=0&userId=222222222222222222'))
+        .items.length,
+      0,
+    );
     assert.equal(
       (await route('GET', '/api/sanctions/history')).items[0].kind,
       'warn',
+    );
+    assert.equal(
+      (await route('GET', '/api/sanctions/history')).items[0].warningType,
+      'verbal',
     );
     await assert.rejects(
       route('GET', '/api/sanctions', null, {
@@ -366,6 +475,34 @@ describe('Warning and server sanctions', () => {
     );
   });
 
+  it('paginates verbal-only members using zero ordinary-count cursors', () => {
+    const ids = [
+      '500000000000000001',
+      '500000000000000002',
+      '500000000000000003',
+    ];
+    for (const id of ids) {
+      store.activate(guildId, id, now, 1);
+      store.database
+        .prepare(
+          'INSERT INTO xp_sanction_counts(guild_id,user_id,count,verbal_count,updated_at) VALUES(?,?,0,?,?)',
+        )
+        .run(guildId, id, 4, now);
+    }
+    const first = economy.sanctions.list({ limit: 1 });
+    assert.equal(first.nextCursor.count, 0);
+    const second = economy.sanctions.list({ ...first.nextCursor, limit: 1 });
+    const third = economy.sanctions.list({ ...second.nextCursor, limit: 1 });
+    assert.deepEqual(
+      [first, second, third].map((page) => page.items[0].userId),
+      ids,
+    );
+    assert.equal(third.nextCursor, null);
+    assert.ok(
+      [first, second, third].every((page) => page.items[0].verbalCount === 4),
+    );
+  });
+
   it('registers required warning fields and keeps checks private with self as the default target', async () => {
     const commands = sanctionCommands();
     for (const name of ['경고', '경고차감']) {
@@ -377,6 +514,7 @@ describe('Warning and server sanctions', () => {
           ['대상', true],
           ['개수', true],
           ['사유', true],
+          ['종류', false],
         ],
       );
     }
@@ -404,5 +542,49 @@ describe('Warning and server sanctions', () => {
     assert.ok(interaction.response.content.includes(`<@${actorId}>`));
     assert.ok(interaction.response.content.includes('0개'));
     assert.deepEqual(interaction.response.allowedMentions, { parse: [] });
+  });
+
+  it('routes omitted types to ordinary warnings and explicit verbal types to public typed results', async () => {
+    for (const warningType of [null, 'verbal']) {
+      const interaction = {
+        id: requestId(),
+        guildId,
+        user: { id: actorId },
+        commandName: '경고',
+        options: {
+          getUser: () => ({ id: targetId }),
+          getInteger: () => 2,
+          getString: (name) => (name === '종류' ? warningType : '테스트 사유'),
+        },
+        async deferReply(value) {
+          this.deferred = true;
+          this.flags = value.flags;
+        },
+        async editReply(value) {
+          this.response = value;
+        },
+      };
+      await handleSanctionInteraction(
+        economy.sanctions,
+        interaction,
+        { active: true },
+        () => false,
+      );
+      assert.equal(interaction.flags, undefined);
+      assert.ok(
+        interaction.response.content.includes(
+          warningType === 'verbal' ? '구두경고 2개 부여' : '경고 2개 부여',
+        ),
+      );
+      assert.deepEqual(interaction.response.allowedMentions, { parse: [] });
+    }
+    const check = await execute('check', { userId: targetId });
+    const content = XP_KO.sanctions.checkResult(
+      targetId,
+      check.count,
+      check.banThreshold,
+      check.verbalCount,
+    );
+    assert.ok(content.includes('경고 **2개** · 구두경고 **2개**'));
   });
 });

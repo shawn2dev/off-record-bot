@@ -32,6 +32,15 @@ export function sanctionCommands() {
           .setRequired(true)
           .setMaxLength(500),
       );
+      command.addStringOption((option) =>
+        option
+          .setName(copy.warningType)
+          .setDescription(copy.warningTypeDescription)
+          .addChoices(
+            { name: copy.warningTypes.warn, value: 'warn' },
+            { name: copy.warningTypes.verbal, value: 'verbal' },
+          ),
+      );
     }
     return command.toJSON();
   });
@@ -45,7 +54,7 @@ export function isSanctionInteraction(interaction) {
 }
 
 const eventLine = (event) =>
-  `${copy.kind[event.kind]} · ${event.amount || '—'} · ${escapeMarkdown((copy.systemReasons[event.reason] ?? event.reason).slice(0, 60))} · ${copy.states[event.state]}`;
+  `${event.warningType === 'verbal' ? copy.verbalKind[event.kind] : copy.kind[event.kind]} · ${event.amount || '—'} · ${escapeMarkdown((copy.systemReasons[event.reason] ?? event.reason).slice(0, 60))} · ${copy.states[event.state]}`;
 export async function handleSanctionInteraction(
   service,
   interaction,
@@ -76,13 +85,20 @@ export async function handleSanctionInteraction(
         ? {
             amount: interaction.options.getInteger(copy.amount, true),
             reason: interaction.options.getString(copy.reason, true),
+            warningType:
+              interaction.options.getString(copy.warningType) ?? 'warn',
           }
         : {}),
     });
     let content;
     if (command === 'check') {
       content = [
-        copy.checkResult(result.userId, result.count, result.banThreshold),
+        copy.checkResult(
+          result.userId,
+          result.count,
+          result.banThreshold,
+          result.verbalCount,
+        ),
         ...(result.items.length
           ? [copy.recentHistory, ...result.items.map(eventLine)]
           : [copy.noHistory]),

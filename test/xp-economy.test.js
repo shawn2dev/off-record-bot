@@ -234,7 +234,7 @@ describe('XP economy transactions and durable recovery', () => {
         rows: db.prepare(`SELECT * FROM "${name}"`).all(),
       }));
     migrateXpDatabase(db);
-    expect(db.prepare('PRAGMA user_version').get().user_version).to.equal(31);
+    expect(db.prepare('PRAGMA user_version').get().user_version).to.equal(32);
     for (const { name, columns, rows } of snapshots)
       expect(
         db.prepare(`SELECT ${columns.join(',')} FROM "${name}"`).all(),

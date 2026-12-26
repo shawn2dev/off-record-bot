@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 31;
+const SCHEMA_VERSION = 32;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -876,6 +876,26 @@ export function migrateXpDatabase(database, onBalanceRounded) {
         CREATE INDEX IF NOT EXISTS xp_sanction_server_history ON xp_sanction_events(guild_id,id DESC);
         CREATE INDEX IF NOT EXISTS xp_sanction_pending ON xp_sanction_events(guild_id,state,id);
       `);
+    if (version < 32) {
+      if (
+        !database
+          .prepare('PRAGMA table_info(xp_sanction_counts)')
+          .all()
+          .some((column) => column.name === 'verbal_count')
+      )
+        database.exec(
+          'ALTER TABLE xp_sanction_counts ADD COLUMN verbal_count INTEGER NOT NULL DEFAULT 0 CHECK(verbal_count>=0);',
+        );
+      if (
+        !database
+          .prepare('PRAGMA table_info(xp_sanction_events)')
+          .all()
+          .some((column) => column.name === 'warning_type')
+      )
+        database.exec(
+          "ALTER TABLE xp_sanction_events ADD COLUMN warning_type TEXT NOT NULL DEFAULT 'warn' CHECK(warning_type IN ('warn','verbal'));",
+        );
+    }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {
     database.exec('ROLLBACK');

@@ -32,6 +32,7 @@ const shape = (row) => ({
   userId: row.user_id,
   actorId: row.actor_id,
   kind: row.kind,
+  warningType: row.warning_type,
   amount: row.amount,
   countAfter: row.count_after,
   reason: row.reason,
@@ -52,11 +53,13 @@ export class XpSanctions {
     return this.e.store.settings(this.e.guildId, 'sanctions');
   }
 
-  count(userId) {
+  count(userId, warningType = 'warn') {
+    if (!['warn', 'verbal'].includes(warningType)) fail('SANCTION_INVALID');
+    const column = warningType === 'verbal' ? 'verbal_count' : 'count';
     return (
       this.db
         .prepare(
-          'SELECT count FROM xp_sanction_counts WHERE guild_id=? AND user_id=?',
+          `SELECT ${column} AS count FROM xp_sanction_counts WHERE guild_id=? AND user_id=?`,
         )
         .get(this.e.guildId, userId)?.count ?? 0
     );
@@ -88,13 +91,14 @@ export class XpSanctions {
     reason,
     threshold = 0,
     targetJoinedAt = null,
+    warningType = 'warn',
   ) {
     return Number(
       this.db
         .prepare(
           `INSERT INTO xp_sanction_events
-      (guild_id,request_id,actor_id,user_id,kind,amount,count_after,reason,threshold,target_joined_at,state,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      (guild_id,request_id,actor_id,user_id,kind,amount,count_after,reason,threshold,target_joined_at,state,created_at,updated_at,warning_type)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           this.e.guildId,
@@ -110,6 +114,7 @@ export class XpSanctions {
           ['warn', 'deduct'].includes(kind) ? 'recorded' : 'pending',
           this.e.clock(),
           this.e.clock(),
+          warningType,
         ).lastInsertRowid,
     );
   }
@@ -183,6 +188,7 @@ export class XpSanctions {
       return {
         userId,
         count: this.count(userId),
+        verbalCount: this.count(userId, 'verbal'),
         banThreshold: this.settings().value.banThreshold,
         items: this.db
           .prepare(
@@ -194,6 +200,10 @@ export class XpSanctions {
       };
     }
     if (!snowflake(input.requestId)) fail('STALE_REQUEST');
+    const warningType = ['warn', 'deduct'].includes(command)
+      ? (input.warningType ?? 'warn')
+      : 'warn';
+    if (!['warn', 'verbal'].includes(warningType)) fail('SANCTION_INVALID');
     const amount = ['warn', 'deduct'].includes(command) ? input.amount : 0;
     const reason = ['warn', 'deduct'].includes(command)
       ? input.reason?.trim()
@@ -218,6 +228,7 @@ export class XpSanctions {
     if (saved) {
       if (
         saved.kind !== command ||
+        saved.warning_type !== warningType ||
         saved.user_id !== userId ||
         saved.actor_id !== actor.userId ||
         saved.amount !== amount ||
@@ -242,6 +253,7 @@ export class XpSanctions {
       if (duplicate) {
         if (
           duplicate.kind !== command ||
+          duplicate.warning_type !== warningType ||
           duplicate.user_id !== userId ||
           duplicate.actor_id !== actor.userId ||
           duplicate.amount !== amount ||
@@ -250,7 +262,7 @@ export class XpSanctions {
           fail('STALE_REQUEST');
         return duplicate.id;
       }
-      const count = this.count(userId);
+      const count = this.count(userId, warningType);
       if (command === 'deduct' && amount > count)
         fail('SANCTION_DEDUCT_EXCESS');
       const next =
@@ -261,12 +273,19 @@ export class XpSanctions {
             : count;
       if (next > 1000000) fail('SANCTION_COUNT_LIMIT');
       if (['warn', 'deduct'].includes(command)) {
+        const column = warningType === 'verbal' ? 'verbal_count' : 'count';
         this.db
           .prepare(
-            `INSERT INTO xp_sanction_counts(guild_id,user_id,count,updated_at)
-          VALUES(?,?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET count=excluded.count,updated_at=excluded.updated_at`,
+            `INSERT INTO xp_sanction_counts(guild_id,user_id,count,verbal_count,updated_at)
+          VALUES(?,?,?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET ${column}=excluded.${column},updated_at=excluded.updated_at`,
           )
-          .run(this.e.guildId, userId, next, this.e.clock());
+          .run(
+            this.e.guildId,
+            userId,
+            warningType === 'warn' ? next : 0,
+            warningType === 'verbal' ? next : 0,
+            this.e.clock(),
+          );
       }
       const eventId = this.insert(
         actor.userId,
@@ -278,10 +297,16 @@ export class XpSanctions {
         reason,
         0,
         command === 'kick' ? target.joinedAt : null,
+        warningType,
       );
       this.audit(this.event(eventId));
       const threshold = this.settings().value.banThreshold;
-      if (command === 'warn' && threshold > 0 && next >= threshold) {
+      if (
+        command === 'warn' &&
+        warningType === 'warn' &&
+        threshold > 0 &&
+        next >= threshold
+      ) {
         this.queueBan(
           actor.userId,
           userId,
@@ -301,7 +326,7 @@ export class XpSanctions {
       return shape(this.event(event.id));
     }
     let automatic = null;
-    if (event.kind === 'warn') {
+    if (event.kind === 'warn' && event.warning_type === 'warn') {
       const pending = this.db
         .prepare(
           `SELECT id FROM xp_sanction_events
@@ -409,16 +434,16 @@ export class XpSanctions {
       !Number.isSafeInteger(limit) ||
       limit < 1 ||
       limit > 50 ||
-      (count !== null && (!Number.isSafeInteger(count) || count < 1)) ||
+      (count !== null && (!Number.isSafeInteger(count) || count < 0)) ||
       (userId !== null && !snowflake(userId)) ||
       (count === null) !== (userId === null)
     )
       fail('INVALID_CURSOR');
     const rows = this.db
       .prepare(
-        `SELECT c.user_id AS userId,c.count,c.updated_at AS updatedAt
+        `SELECT c.user_id AS userId,c.count,c.verbal_count AS verbalCount,c.updated_at AS updatedAt
       FROM xp_sanction_counts c JOIN xp_members m USING(guild_id,user_id)
-      WHERE c.guild_id=? AND c.count>0 AND m.active=1
+      WHERE c.guild_id=? AND (c.count>0 OR c.verbal_count>0) AND m.active=1
         ${count === null ? '' : 'AND (c.count<? OR (c.count=? AND c.user_id>?))'}
       ORDER BY c.count DESC,c.user_id ASC LIMIT ?`,
       )

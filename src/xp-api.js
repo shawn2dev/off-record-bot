@@ -966,7 +966,7 @@ export class XpApi {
         requirePermission('sanctions.manage');
         assertQuery(url, ['count', 'userId', 'limit']);
         const count = url.searchParams.get('count');
-        if (count !== null && !/^[1-9]\d{0,6}$/.test(count))
+        if (count !== null && !/^(0|[1-9]\d{0,6})$/.test(count))
           throw new XpApiError('INVALID_REQUEST');
         return execute('sanctions.list', {
           count: count === null ? null : Number(count),

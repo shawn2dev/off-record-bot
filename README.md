@@ -14,16 +14,22 @@ data, historic Discord attachments or existing private local credential files.
 ## Warning and server sanctions
 
 `/경고` and `/경고차감` require a target, a positive integer count (1–1,000)
-and a reason (1–500 characters). Deduction cannot exceed the current count.
+and a reason (1–500 characters). Both accept optional `종류` choices `경고`
+(the default when omitted) and `구두경고`. Totals and deductions are isolated
+by type; deduction cannot exceed that type's current count. Verbal warnings never
+contribute to automatic bans or convert into ordinary warnings.
 `/추방` and `/차단` require a target. `/경고확인` defaults to the invoking
-member and shows the count and up to ten recent events ephemerally; other results
+member and shows both counts and up to ten typed recent events ephemerally; other results
 are public without mention notifications. Each command independently checks its
 configured role list; an empty list deliberately allows every server member,
 including kicking and banning. Discord bot permissions and hierarchy still apply.
 
-Schema 31 keeps warning totals and immutable event inputs separately from XP.
+Schema 32 keeps warning totals and immutable event inputs separately from XP.
+Migration preserves existing warnings as ordinary warnings and initializes verbal
+counts to zero without changing existing settings, XP or sanction delivery states.
 Counts survive leaving/rejoining; the dashboard ranking includes only currently
-active members with positive counts. Interaction IDs deduplicate warning changes
+active members with either positive count, ordered by ordinary count descending
+and user ID ascending. Interaction IDs deduplicate warning changes, including type,
 and sanctions. Failed Discord delivery preserves warning counts and records an
 explicit failure; administrators can retry it from the history table.
 

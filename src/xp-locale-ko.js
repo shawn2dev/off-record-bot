@@ -41,8 +41,8 @@ export const XP_KO = Object.freeze({
       check: '경고확인',
     },
     descriptions: {
-      warn: '대상에게 경고를 부여하고 사유를 기록합니다.',
-      deduct: '대상의 경고를 차감하고 사유를 기록합니다.',
+      warn: '대상에게 경고 또는 구두경고를 부여하고 사유를 기록합니다.',
+      deduct: '대상의 경고 또는 구두경고를 차감하고 사유를 기록합니다.',
       kick: '대상을 서버에서 추방합니다.',
       ban: '대상을 서버에서 차단합니다.',
       check: '나 또는 대상의 경고와 최근 제재 기록을 나만 보기로 확인합니다.',
@@ -53,6 +53,11 @@ export const XP_KO = Object.freeze({
     amountDescription: '부여하거나 차감할 경고 개수 (1~1,000)',
     reason: '사유',
     reasonDescription: '경고 부여 또는 차감 사유',
+    warningType: '종류',
+    warningTypeDescription:
+      '경고 종류 (생략하면 경고 · 구두경고는 자동 차단 제외)',
+    warningTypes: { warn: '경고', verbal: '구두경고' },
+    verbalKind: { warn: '구두경고', deduct: '구두경고차감' },
     kind: {
       warn: '경고',
       deduct: '경고차감',
@@ -75,11 +80,11 @@ export const XP_KO = Object.freeze({
       SANCTION_THRESHOLD_CHANGED: '자동 차단 기준 변경',
       SANCTION_THRESHOLD_REACHED: '자동 차단 기준 도달',
     },
-    checkResult: (id, count, threshold) =>
-      `<@${id}> 경고 **${count}개**${threshold ? ` · 자동 차단 기준 ${threshold}개` : ' · 자동 차단 꺼짐'}`,
+    checkResult: (id, count, threshold, verbalCount) =>
+      `<@${id}> 경고 **${count}개** · 구두경고 **${verbalCount}개**${threshold ? ` · 자동 차단 기준 ${threshold}개` : ' · 자동 차단 꺼짐'}`,
     result: (result, command) =>
       ['warn', 'deduct'].includes(command)
-        ? `<@${result.userId}> 경고 ${result.amount}개 ${command === 'warn' ? '부여' : '차감'} · 현재 **${result.countAfter}개**\n사유: ${escapeMarkdown(result.reason)}`
+        ? `<@${result.userId}> ${XP_KO.sanctions.warningTypes[result.warningType]} ${result.amount}개 ${command === 'warn' ? '부여' : '차감'} · 현재 **${result.countAfter}개**\n사유: ${escapeMarkdown(result.reason)}`
         : `<@${result.userId}> ${command === 'kick' ? '추방' : '차단'} ${result.state === 'succeeded' ? '완료' : '실패'}${result.errorCode ? `\n${XP_KO.errors[result.errorCode]}` : ''}`,
     autoResult: (result) =>
       `자동 차단: ${XP_KO.sanctions.states[result.state]}${result.errorCode ? `\n${XP_KO.errors[result.errorCode]}` : ''}`,
