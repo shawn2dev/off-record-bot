@@ -32,6 +32,9 @@ active members with either positive count, ordered by ordinary count descending
 and user ID ascending. Interaction IDs deduplicate warning changes, including type,
 and sanctions. Failed Discord delivery preserves warning counts and records an
 explicit failure; administrators can retry it from the history table.
+`GET /api/sanctions/history?userId=...` returns only that member's warning and
+deduction events, including both warning types, with the same cursor pagination
+and `sanctions.manage` authorization. It uses the existing member-history index.
 
 The **서버 운영 → 제재 설정** page controls the automatic-ban threshold
 (0 disables it) and five role lists under `sanctions.manage`. New warnings at or

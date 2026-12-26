@@ -462,20 +462,27 @@ export class XpSanctions {
     };
   }
 
-  history({ before = null, limit = 50 } = {}) {
+  history({ before = null, limit = 50, userId = null } = {}) {
     if (
       !Number.isSafeInteger(limit) ||
       limit < 1 ||
       limit > 50 ||
+      (userId !== null && !snowflake(userId)) ||
       (before !== null && (!Number.isSafeInteger(before) || before < 1))
     )
       fail('INVALID_CURSOR');
     const rows = this.db
       .prepare(
         `SELECT * FROM xp_sanction_events WHERE guild_id=?
+      ${userId === null ? '' : "AND user_id=? AND kind IN ('warn','deduct')"}
       ${before === null ? '' : 'AND id<?'} ORDER BY id DESC LIMIT ?`,
       )
-      .all(this.e.guildId, ...(before === null ? [] : [before]), limit + 1);
+      .all(
+        this.e.guildId,
+        ...(userId === null ? [] : [userId]),
+        ...(before === null ? [] : [before]),
+        limit + 1,
+      );
     return {
       items: rows.slice(0, limit).map(shape),
       nextCursor: rows.length > limit ? rows[limit - 1].id : null,

@@ -457,6 +457,42 @@ describe('Warning and server sanctions', () => {
       (await route('GET', '/api/sanctions/history')).items[0].warningType,
       'verbal',
     );
+    await execute('warn');
+    await execute('deduct');
+    await execute('ban', { userId: targetId, requestId: requestId() });
+    const detailsPath = `/api/sanctions/history?userId=${targetId}&limit=1`;
+    const firstDetails = await route('GET', detailsPath);
+    assert.equal(firstDetails.items[0].kind, 'deduct');
+    assert.equal(firstDetails.items[0].userId, targetId);
+    assert.equal(firstDetails.items[0].actorId, actorId);
+    const olderDetails = await route(
+      'GET',
+      `${detailsPath}&before=${firstDetails.nextCursor}`,
+    );
+    assert.equal(olderDetails.items[0].kind, 'warn');
+    assert.equal(olderDetails.items[0].userId, targetId);
+    const allDetails = await route(
+      'GET',
+      `/api/sanctions/history?userId=${targetId}`,
+    );
+    assert.deepEqual(
+      allDetails.items.map((event) => event.kind),
+      ['deduct', 'warn', 'warn'],
+    );
+    await assert.rejects(
+      route('GET', '/api/sanctions/history?userId=invalid'),
+      {
+        code: 'INVALID_CURSOR',
+      },
+    );
+    await assert.rejects(
+      route('GET', `/api/sanctions/history?userId=${targetId}`, null, {
+        actor: { userId: actorId, roleIds: [] },
+        member: members.get(actorId),
+        permissions: [],
+      }),
+      { code: 'FORBIDDEN' },
+    );
     await assert.rejects(
       route('GET', '/api/sanctions', null, {
         actor: { userId: actorId, roleIds: [] },

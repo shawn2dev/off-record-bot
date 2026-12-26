@@ -976,10 +976,11 @@ export class XpApi {
       }
       if (path === '/api/sanctions/history') {
         requirePermission('sanctions.manage');
-        assertQuery(url, ['before', 'limit']);
+        assertQuery(url, ['before', 'limit', 'userId']);
         return execute('sanctions.history', {
           before: cursor(url),
           limit: pageSize(url),
+          userId: url.searchParams.get('userId'),
         });
       }
       if (path === '/api/forums') {
