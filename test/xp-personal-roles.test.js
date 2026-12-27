@@ -17,6 +17,7 @@ import {
   PERSONAL_ROLE_CHANNEL_ADMIN_ROLE_ID,
   XpPersonalRoles,
   validPersonalRoleSettings,
+  validPersonalRoleWelcome,
   sharedRoleRange,
 } from '../src/xp-personal-roles.js';
 import {
@@ -206,6 +207,262 @@ describe('Personal and shared role management', () => {
     sinon.restore();
     await economy.close();
     store.close();
+  });
+
+  it('queues all observed additions once, throttles bursts and cancels removed grants', async () => {
+    const service = economy.personalRoles;
+    await save({
+      owners: [
+        {
+          ...service.registration(alice),
+          hasDedicatedChannel: true,
+          dedicatedChannelId: channel,
+          welcomeMessage: '{유저}님 {채널}에 어서오세요!',
+        },
+      ],
+    });
+    const sent = [];
+    discord.personalRoleWelcome = async (...args) => {
+      assert.equal(args[4](), true);
+      sent.push(args);
+      return { id: channel };
+    };
+    store.observeMemberRoles(guildId, bob, [], now);
+    store.observeMemberRoles(guildId, alice, [], now);
+    store.observeMemberRoles(guildId, bob, [shared], now);
+    store.observeMemberRoles(guildId, bob, [shared], now);
+    store.observeMemberRoles(guildId, alice, [shared], now);
+    assert.equal(
+      store.database
+        .prepare(
+          "SELECT COUNT(*) AS n FROM xp_personal_role_welcomes WHERE state='pending'",
+        )
+        .get().n,
+      2,
+    );
+    await service.tick();
+    await service.tick();
+    assert.equal(sent.length, 1);
+    now += 999;
+    await service.tick();
+    assert.equal(sent.length, 1);
+    now += 1;
+    await service.tick();
+    assert.equal(sent.length, 2);
+    assert.equal(new Set(sent.map((args) => args[3])).size, 2);
+    assert.ok(sent.every((args) => args[3].length === 25));
+    store.observeMemberRoles(guildId, bob, [], now);
+    store.observeMemberRoles(guildId, bob, [shared], now);
+    store.observeMemberRoles(guildId, bob, [], now);
+    now += 1000;
+    await service.tick();
+    assert.equal(sent.length, 2);
+    store.observeMemberRoles(guildId, bob, [shared], now);
+    now += 1000;
+    await service.tick();
+    assert.equal(sent.length, 3);
+  });
+
+  it('does not welcome bootstrap roles or disabled owners and preserves retries across restart', async () => {
+    let service = economy.personalRoles;
+    const owner = {
+      ...service.registration(alice),
+      dedicatedChannelId: channel,
+      welcomeMessage: '{유저} {채널}',
+    };
+    await save({ owners: [owner] });
+    store.observeMemberRoles(guildId, bob, [], now);
+    store.observeMemberRoles(guildId, bob, [shared], now);
+    assert.equal(service.pendingWelcomes(), false);
+    await save({ owners: [{ ...owner, hasDedicatedChannel: true }] });
+    store.forgetMemberRoles(guildId, bob);
+    store.observeMemberRoles(guildId, bob, [shared], now);
+    assert.equal(service.pendingWelcomes(), false);
+    store.observeMemberRoles(guildId, bob, [], now);
+    store.observeMemberRoles(guildId, bob, [shared], now);
+    const nonces = [];
+    discord.personalRoleWelcome = async (...args) => {
+      nonces.push(args[3]);
+      if (nonces.length < 3) throw new XpError('UNAVAILABLE');
+      return { id: channel };
+    };
+    await service.tick();
+    let pending = store.database
+      .prepare('SELECT * FROM xp_personal_role_welcomes')
+      .get();
+    assert.equal(pending.attempts, 1);
+    assert.equal(pending.available_at, now + 5000);
+    service = new XpPersonalRoles(economy);
+    now += 4999;
+    await service.tick();
+    assert.equal(nonces.length, 1);
+    now += 1;
+    await service.tick();
+    pending = store.database
+      .prepare('SELECT * FROM xp_personal_role_welcomes')
+      .get();
+    assert.equal(pending.available_at, now + 10000);
+    now += 10000;
+    await service.tick();
+    assert.equal(
+      store.database
+        .prepare('SELECT state FROM xp_personal_role_welcomes')
+        .get().state,
+      'sent',
+    );
+    assert.equal(new Set(nonces).size, 1);
+  });
+
+  it('opens owner-only welcome modals, saves in place, clears messages and preserves old-client fields', async () => {
+    const service = economy.personalRoles;
+    const message = {};
+    let click = messageInteraction(
+      `xppr:welcome:${alice}:${personal}`,
+      message,
+    );
+    await handlePersonalRoleInteraction(
+      service,
+      click,
+      { active: true },
+      () => false,
+    );
+    assert.equal(click.modal, undefined);
+    assert.ok(click.response.flags);
+    await save({
+      owners: [
+        {
+          ...service.registration(alice),
+          hasDedicatedChannel: true,
+          dedicatedChannelId: channel,
+          welcomeMessage: '기존 {유저}',
+        },
+      ],
+    });
+    const base = interaction();
+    await handlePersonalRoleInteraction(
+      service,
+      base,
+      { active: true },
+      () => false,
+    );
+    assert.ok(
+      base.response.components.some((row) =>
+        row.components.some(
+          (component) => component.label === '입장 환영 메시지',
+        ),
+      ),
+    );
+    click = messageInteraction(`xppr:welcome:${alice}:${personal}`, message);
+    await handlePersonalRoleInteraction(
+      service,
+      click,
+      { active: true },
+      () => false,
+    );
+    assert.equal(
+      click.modal.components[0].components[0].placeholder,
+      '{유저}님 {채널}에 어서오세요!',
+    );
+    assert.equal(click.modal.components[0].components[0].value, '기존 {유저}');
+    assert.equal(click.modal.components[0].components[0].style, 2);
+    for (const value of ['새로운 {유저} {채널}', '']) {
+      const submit = messageInteraction(click.modal.custom_id, message, {
+        isButton: () => false,
+        fields: { getTextInputValue: () => value },
+      });
+      await handlePersonalRoleInteraction(
+        service,
+        submit,
+        { active: true },
+        () => false,
+      );
+      assert.equal(submit.updated, true);
+      assert.equal(service.registration(alice).welcomeMessage, value);
+      assert.ok(submit.response.embeds.length);
+    }
+    const stranger = messageInteraction(
+      `xppr:welcome:${alice}:${personal}`,
+      message,
+      { user: { id: bob } },
+    );
+    await handlePersonalRoleInteraction(
+      service,
+      stranger,
+      { active: true },
+      () => false,
+    );
+    assert.equal(stranger.modal, undefined);
+    assert.ok(stranger.response.flags);
+    service.setWelcome(await authorize(), '보존할 메시지');
+    const oldOwner = { ...service.registration(alice) };
+    delete oldOwner.welcomeMessage;
+    delete oldOwner.dedicatedChannelId;
+    await save({ owners: [oldOwner] });
+    assert.equal(service.registration(alice).welcomeMessage, '보존할 메시지');
+    assert.equal(service.registration(alice).dedicatedChannelId, channel);
+    assert.equal(validPersonalRoleWelcome('x'.repeat(1800) + '{채널}'), true);
+    assert.equal(validPersonalRoleWelcome('x'.repeat(1801) + '{채널}'), false);
+    assert.throws(
+      () =>
+        service.setWelcome(
+          { owner: service.registration(alice) },
+          'x'.repeat(2001),
+        ),
+      { code: 'PERSONAL_ROLE_WELCOME_INVALID' },
+    );
+  });
+
+  it('migrates schema 34 without changing existing rows and retains pending welcome history', async () => {
+    store.database.exec(
+      'DROP TABLE xp_personal_role_welcomes; PRAGMA user_version=34;',
+    );
+    const tables = store.database
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
+      )
+      .all();
+    const rows = tables.map(({ name }) =>
+      store.database.prepare(`SELECT * FROM "${name}"`).all(),
+    );
+    migrateXpDatabase(store.database);
+    tables.forEach(({ name }, index) =>
+      assert.deepEqual(
+        store.database.prepare(`SELECT * FROM "${name}"`).all(),
+        rows[index],
+        name,
+      ),
+    );
+    assert.equal(
+      store.database.prepare('PRAGMA user_version').get().user_version,
+      35,
+    );
+    const service = economy.personalRoles;
+    await save({
+      owners: [
+        {
+          ...service.registration(alice),
+          hasDedicatedChannel: true,
+          dedicatedChannelId: channel,
+          welcomeMessage: '{유저}',
+        },
+      ],
+    });
+    store.observeMemberRoles(guildId, bob, [], now);
+    store.observeMemberRoles(guildId, bob, [shared], now);
+    const first = store.database
+      .prepare('SELECT request_id FROM xp_personal_role_welcomes')
+      .get().request_id;
+    store.observeMemberRoles(guildId, bob, [], now);
+    store.observeMemberRoles(guildId, bob, [shared], now);
+    now += HISTORY_RETENTION_MS + 1000;
+    archiveXpHistory(store.database, now);
+    assert.equal(
+      store.database
+        .prepare('SELECT 1 FROM xp_personal_role_welcomes WHERE request_id=?')
+        .get(first),
+      undefined,
+    );
+    assert.equal(service.pendingWelcomes(), true);
   });
 
   it('enforces the exact default and configured quota purchase cap without reducing existing owner limits', async () => {
@@ -1008,7 +1265,7 @@ describe('Personal and shared role management', () => {
     migrateXpDatabase(store.database);
     assert.equal(
       store.database.prepare('PRAGMA user_version').get().user_version,
-      34,
+      35,
     );
     tables.forEach((table, index) =>
       assert.deepEqual(

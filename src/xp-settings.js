@@ -164,6 +164,17 @@ export function validateXpSettings(section, patch, current) {
       if (!Object.hasOwn(value.shop, key))
         value.shop[key] = current.shop?.[key] ?? baseline.shop[key];
   }
+  if (section === 'personalroles' && Array.isArray(value.owners))
+    value.owners = value.owners.map((owner) => {
+      const previous = current.owners?.find(
+        (row) => row.userId === owner?.userId,
+      );
+      return {
+        dedicatedChannelId: previous?.dedicatedChannelId ?? null,
+        welcomeMessage: previous?.welcomeMessage ?? '',
+        ...owner,
+      };
+    });
   if (section === 'personalroles' && !validPersonalRoleSettings(value))
     throw new XpError('INVALID_SETTINGS');
   if (section === 'sanctions' && !validSanctionSettings(value))

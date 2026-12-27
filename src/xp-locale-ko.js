@@ -166,6 +166,12 @@ export const XP_KO = Object.freeze({
     shopChoose: '상품 선택',
     shopBuy: '구매',
     shopConfirm: '구매 확인',
+    welcome: '입장 환영 메시지',
+    welcomePlaceholder: '{유저}님 {채널}에 어서오세요!',
+    welcomeSaved:
+      '입장 환영 메시지를 저장했습니다. 비워두면 환영 메시지를 보내지 않습니다.',
+    welcomeNeedsChannel:
+      '입장 환영 메시지를 저장했습니다. 대시보드 갠역 관리에서 전용 채널을 지정하면 새로 나눔역할을 받는 유저에게 전송됩니다.',
     quota: '나눔 한도 +1',
     channel: '전용 채널 개설',
     shopHelp: '상품을 선택하고 구매를 진행해 주세요.',

@@ -28,6 +28,12 @@ export const XP_ERRORS_KO = Object.freeze({
     '갠역관리 이용 역할이 필요합니다. 관리자에게 문의해 주세요.',
   PERSONAL_ROLE_CHANNEL:
     '갠역관리 사용 채널이 아니거나 선택한 채널에서 봇이 메시지를 보낼 수 없습니다.',
+  PERSONAL_ROLE_WELCOME_DISABLED:
+    '전용 채널을 보유한 갠역 주인만 입장 환영 메시지를 설정할 수 있습니다.',
+  PERSONAL_ROLE_WELCOME_INVALID:
+    '입장 환영 메시지는 유저 멘션과 채널 이름으로 치환한 결과까지 2,000자 이내여야 합니다.',
+  PERSONAL_ROLE_WELCOME_CANCELLED:
+    '나눔역할 또는 전용 채널 설정이 변경되어 환영 메시지 전송을 취소했습니다.',
   PERSONAL_ROLE_CONFLICT:
     '다른 기능에서 사용하는 역할, 관리자·기준 역할 또는 중복 역할은 갠역으로 등록할 수 없습니다.',
   PERSONAL_ROLE_BOUNDARIES:

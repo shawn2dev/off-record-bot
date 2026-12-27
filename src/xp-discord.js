@@ -4,13 +4,17 @@ import {
   MessageFlags,
   PermissionFlagsBits,
   Routes,
+  escapeMarkdown,
 } from 'discord.js';
 import { XpError } from './xp-errors.js';
 import { createHash } from 'node:crypto';
 import { XP_OWNER_ID } from './xp-settings.js';
 import { forumPostHasMedia } from './xp-forum-rewards.js';
 import { sealQuizToken, openQuizToken, quizCommand } from './xp-quiz.js';
-import { PERSONAL_ROLE_CHANNEL_ADMIN_ROLE_ID } from './xp-personal-roles.js';
+import {
+  PERSONAL_ROLE_CHANNEL_ADMIN_ROLE_ID,
+  validPersonalRoleWelcome,
+} from './xp-personal-roles.js';
 
 function mentionRoles(body) {
   const roles = (body.allowed_mentions?.roles ?? []).filter((id) =>
@@ -290,6 +294,29 @@ export function createXpDiscord(client, guildId, store) {
       throw error;
     }
   };
+  const personalRoleChannel = async (channelId, embeds) => {
+    const [channel, self] = await bounded(() =>
+      Promise.all([
+        client.channels.fetch(channelId, { force: true }),
+        guild().members.fetchMe({ force: true }),
+      ]),
+    );
+    if (
+      channel?.guildId !== guildId ||
+      (!logType(channel) && !channel?.isThread?.()) ||
+      !channel
+        .permissionsFor(self)
+        ?.has([
+          PermissionFlagsBits.ViewChannel,
+          ...(embeds ? [PermissionFlagsBits.EmbedLinks] : []),
+          channel.isThread?.()
+            ? PermissionFlagsBits.SendMessagesInThreads
+            : PermissionFlagsBits.SendMessages,
+        ])
+    )
+      throw new XpError('PERSONAL_ROLE_NOTICE_CHANNEL');
+    return channel;
+  };
   return {
     invalidateReadCache,
     personalRoleAppearance(roleId) {
@@ -521,26 +548,7 @@ export function createXpDiscord(client, guildId, store) {
       );
     },
     async personalRoleNotice(channelId, body, nonce) {
-      const [channel, self] = await bounded(() =>
-        Promise.all([
-          client.channels.fetch(channelId, { force: true }),
-          guild().members.fetchMe({ force: true }),
-        ]),
-      );
-      if (
-        channel?.guildId !== guildId ||
-        (!logType(channel) && !channel?.isThread?.()) ||
-        !channel
-          .permissionsFor(self)
-          ?.has([
-            PermissionFlagsBits.ViewChannel,
-            PermissionFlagsBits.EmbedLinks,
-            channel.isThread?.()
-              ? PermissionFlagsBits.SendMessagesInThreads
-              : PermissionFlagsBits.SendMessages,
-          ])
-      )
-        throw new XpError('PERSONAL_ROLE_NOTICE_CHANNEL');
+      await personalRoleChannel(channelId, true);
       return bounded((signal) =>
         client.rest.post(Routes.channelMessages(channelId), {
           body: {
@@ -552,6 +560,38 @@ export function createXpDiscord(client, guildId, store) {
             },
             nonce,
             enforce_nonce: true,
+          },
+          signal,
+        }),
+      );
+    },
+    async personalRoleWelcome(channelId, userId, template, nonce, isCurrent) {
+      if (
+        typeof userId !== 'string' ||
+        !/^\d{17,20}$/.test(userId) ||
+        !validPersonalRoleWelcome(template)
+      )
+        throw new XpError('PERSONAL_ROLE_WELCOME_INVALID');
+      const channel = await personalRoleChannel(channelId, false);
+      if (isCurrent && !isCurrent())
+        throw new XpError('PERSONAL_ROLE_WELCOME_CANCELLED');
+      const content = template
+        .replaceAll('{유저}', () => `<@${userId}>`)
+        .replaceAll('{채널}', () => escapeMarkdown(channel.name));
+      if (!content.trim() || content.length > 2000)
+        throw new XpError('PERSONAL_ROLE_WELCOME_INVALID');
+      return bounded((signal) =>
+        client.rest.post(Routes.channelMessages(channelId), {
+          body: {
+            content,
+            nonce,
+            enforce_nonce: true,
+            allowed_mentions: {
+              parse: [],
+              users: [userId],
+              roles: [],
+              replied_user: false,
+            },
           },
           signal,
         }),

@@ -194,8 +194,30 @@ The request embed shows the buyer and spent XP, without their personal role.
 No polling query runs when the queue is empty; the existing worker checks pending
 notices. Sent notices use the existing bounded 30-day cleanup; pending notices
 are preserved. Existing tables, product orders and other balances are untouched.
-Deploy schema-34 backend before this dashboard; no command re-registration
+Deploy schema-35 backend before this dashboard; no command re-registration
 is necessary for this update.
+Owners marked O, including administrator-registered channels, can use the
+**입장 환영 메시지** modal. Its placeholder is
+`{유저}님 {채널}에 어서오세요!`; saved text is prefilled and empty text disables
+welcomes. Administrators assign each owner's dedicated channel and template
+on the personal-role dashboard. Only the owner's template is editable through
+the command; a missing destination is explicitly reported.
+Authoritative member-role observations detect new shared-role grants from bot
+commands and manual Discord assignments without another full member fetch.
+Initial startup observations do not welcome existing holders. Real joins with
+initial shared roles are eligible. Schema 35 adds only an indexed durable
+welcome queue; pending entries survive restarts and terminal entries use the
+existing 30-day cleanup. Role removals, disabled templates or changed channel
+registrations cancel obsolete queued deliveries with an audit record.
+The existing worker sends at most one welcome per second, including ticks
+triggered by purchases, and retries with increasing bounded intervals using
+a stable enforced nonce. Each attempted delivery uses two fresh channel/bot
+permission reads and one message POST. Text messages do not require EmbedLinks.
+`{유저}` mentions only the recipient; `{채널}` uses an escaped channel name, not
+a channel link. Other template mentions cannot notify users, roles or everyone.
+Channel destinations are verified with the existing single channel-list read
+on dashboard saves, not one lookup per owner. Legacy reads do not rewrite JSON;
+old-client saves preserve omitted welcome fields.
 Changing the purchase cap never reduces existing owner quotas. Older shop
 settings and drafts acquire the default; legacy settings saves preserve a
 previously configured cap. Other users interacting with any personal-management

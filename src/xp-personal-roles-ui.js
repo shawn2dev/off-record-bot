@@ -135,12 +135,13 @@ export function personalRoleModal(
     maxLength,
     value,
     placeholder = value,
+    style = 1,
   ) =>
     row({
       type: 4,
       custom_id: modalFieldId(customId, instanceId),
       label,
-      style: 1,
+      style,
       required,
       max_length: maxLength,
       ...(value === undefined ? {} : { value }),
@@ -150,40 +151,52 @@ export function personalRoleModal(
     custom_id: custom(`${action}-submit`, userId, roleId, instanceId),
     title: copy[action],
     components:
-      action === 'icon'
+      action === 'welcome'
         ? [
-            {
-              type: 18,
-              label: copy.iconInput,
-              component: {
-                type: 19,
-                custom_id: 'icon',
-                min_values: 1,
-                max_values: 1,
-                required: true,
-              },
-            },
+            input(
+              'welcome',
+              copy.welcome,
+              false,
+              2000,
+              appearance?.welcomeMessage || undefined,
+              copy.welcomePlaceholder,
+              2,
+            ),
           ]
-        : action === 'name'
-          ? [input('name', copy.nameInput, true, 100, appearance?.name)]
-          : [
-              input(
-                'primary',
-                copy.primary,
-                true,
-                7,
-                primary,
-                primary || copy.colorPlaceholder,
-              ),
-              input(
-                'secondary',
-                copy.secondary,
-                false,
-                7,
-                secondary,
-                secondary || copy.colorPlaceholder,
-              ),
-            ],
+        : action === 'icon'
+          ? [
+              {
+                type: 18,
+                label: copy.iconInput,
+                component: {
+                  type: 19,
+                  custom_id: 'icon',
+                  min_values: 1,
+                  max_values: 1,
+                  required: true,
+                },
+              },
+            ]
+          : action === 'name'
+            ? [input('name', copy.nameInput, true, 100, appearance?.name)]
+            : [
+                input(
+                  'primary',
+                  copy.primary,
+                  true,
+                  7,
+                  primary,
+                  primary || copy.colorPlaceholder,
+                ),
+                input(
+                  'secondary',
+                  copy.secondary,
+                  false,
+                  7,
+                  secondary,
+                  secondary || copy.colorPlaceholder,
+                ),
+              ],
   };
 }
 
@@ -230,6 +243,14 @@ export async function personalRolePanel(service, context, roleId) {
         custom('ranking', owner.userId, owner.personalRoleId),
       ),
       button(copy.shop, custom('shop', owner.userId, owner.personalRoleId)),
+      ...(owner.hasDedicatedChannel
+        ? [
+            button(
+              copy.welcome,
+              custom('welcome', owner.userId, owner.personalRoleId),
+            ),
+          ]
+        : []),
     ),
   );
   return payload(copy.help, components, [
@@ -412,7 +433,8 @@ export async function handlePersonalRoleInteraction(
       );
     let roleId = command ? null : match[3];
     const openingModal =
-      interaction.isButton?.() && ['name', 'color', 'icon'].includes(action);
+      interaction.isButton?.() &&
+      ['name', 'color', 'icon', 'welcome'].includes(action);
     const updatingMessage = !command && Boolean(interaction.message);
     if (!openingModal) {
       if (updatingMessage) await interaction.deferUpdate();
@@ -427,6 +449,11 @@ export async function handlePersonalRoleInteraction(
       roleId,
     );
     roleId ??= owner.personalRoleId;
+    if (
+      ['welcome', 'welcome-submit'].includes(action) &&
+      !owner.hasDedicatedChannel
+    )
+      fail('PERSONAL_ROLE_WELCOME_DISABLED');
     if (openingModal) {
       phase = 'modal';
       await interaction.showModal(
@@ -434,9 +461,11 @@ export async function handlePersonalRoleInteraction(
           action,
           interaction.user.id,
           roleId,
-          ['name', 'color'].includes(action)
-            ? service.e.discord.personalRoleAppearance(roleId)
-            : undefined,
+          action === 'welcome'
+            ? owner
+            : ['name', 'color'].includes(action)
+              ? service.e.discord.personalRoleAppearance(roleId)
+              : undefined,
           `m${interaction.id}`,
         ),
       );
@@ -448,7 +477,24 @@ export async function handlePersonalRoleInteraction(
       interaction.channel?.parentId,
     );
     let response;
-    if (action === 'shop') {
+    if (action === 'welcome-submit') {
+      const instanceId = match[4]?.startsWith('m') ? match[4] : undefined;
+      const updated = service.setWelcome(
+        context,
+        interaction.fields.getTextInputValue(
+          modalFieldId('welcome', instanceId),
+        ),
+      );
+      response = await personalRolePanel(
+        service,
+        updated,
+        updated.owner.personalRoleId,
+      );
+      response.content =
+        updated.owner.welcomeMessage && !updated.owner.dedicatedChannelId
+          ? copy.welcomeNeedsChannel
+          : copy.welcomeSaved;
+    } else if (action === 'shop') {
       response = await personalRoleShopPanel(
         service,
         context,
@@ -755,9 +801,12 @@ export async function handlePersonalRoleInteraction(
     );
     const privateError =
       error instanceof XpError &&
-      ['PERSONAL_ROLE_OTHER_SHOP', 'PERSONAL_ROLE_OTHER_CONTROL'].includes(
-        error.code,
-      );
+      [
+        'PERSONAL_ROLE_OTHER_SHOP',
+        'PERSONAL_ROLE_OTHER_CONTROL',
+        'PERSONAL_ROLE_WELCOME_DISABLED',
+        'PERSONAL_ROLE_WELCOME_INVALID',
+      ].includes(error.code);
     if (privateError) response.flags = MessageFlags.Ephemeral;
     try {
       if (privateError && (interaction.deferred || interaction.replied))

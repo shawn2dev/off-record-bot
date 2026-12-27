@@ -204,6 +204,8 @@ export class XpStore {
             value.shop[key] = fallback.shop[key];
       value.owners = value.owners.map((owner) => ({
         hasDedicatedChannel: false,
+        dedicatedChannelId: null,
+        welcomeMessage: '',
         ...owner,
       }));
     }
@@ -750,6 +752,21 @@ export class XpStore {
       revision: ++this.activityRoleRevision,
     });
     this.missingActivityRoles.delete(key);
+    if (previous && this.onMemberRolesChanged) {
+      const addedRoleIds = roleIds.filter(
+        (roleId) => !previous.roleIds.includes(roleId),
+      );
+      const removedRoleIds = previous.roleIds.filter(
+        (roleId) => !roleIds.includes(roleId),
+      );
+      if (addedRoleIds.length || removedRoleIds.length)
+        this.onMemberRolesChanged({
+          guildId,
+          userId,
+          addedRoleIds,
+          removedRoleIds,
+        });
+    }
   }
 
   forgetMemberRoles(guildId, userId) {

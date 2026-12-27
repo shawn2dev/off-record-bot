@@ -296,6 +296,10 @@ export function archiveXpHistory(database, timestamp) {
       cutoff,
     ],
     xp_personal_role_notices: ["state='sent' AND notified_at<?", cutoff],
+    xp_personal_role_welcomes: [
+      "state IN ('sent','cancelled') AND finished_at<?",
+      cutoff,
+    ],
     xp_requests: ['created_at<?', cutoff],
     xp_jobs: ["created_at<? AND state IN ('completed','cancelled')", cutoff],
     xp_interaction_requests: ['created_at<?', cutoff],

@@ -6,6 +6,7 @@ import { quizRewardRoleIds } from './xp-quiz.js';
 import { forumRewardRoleIds } from './xp-forum-rewards.js';
 import { pendingLevelRoleIds } from './xp-level-roles.js';
 import { XP_KO } from './xp-locale-ko.js';
+import { randomBytes } from 'node:crypto';
 
 export const PERSONAL_ROLE_CHANNEL_ADMIN_ROLE_ID = '1448364184684200097';
 export const PERSONAL_ROLE_ACCESS_ID = '1522533166554943628';
@@ -18,6 +19,16 @@ const integer = (value, min, max) =>
 const fail = (code) => {
   throw new XpError(code);
 };
+
+export function validPersonalRoleWelcome(value) {
+  return (
+    typeof value === 'string' &&
+    value.length <= 2000 &&
+    value
+      .replaceAll('{유저}', 'x'.repeat(23))
+      .replaceAll('{채널}', 'x'.repeat(200)).length <= 2000
+  );
+}
 
 export function validPersonalRoleSettings(value) {
   if (
@@ -60,11 +71,23 @@ export function validPersonalRoleSettings(value) {
     if (
       !owner ||
       Object.keys(owner)
-        .filter((key) => key !== 'hasDedicatedChannel')
+        .filter(
+          (key) =>
+            ![
+              'hasDedicatedChannel',
+              'dedicatedChannelId',
+              'welcomeMessage',
+            ].includes(key),
+        )
         .sort()
         .join(',') !== 'maxRecipients,personalRoleId,sharedRoleId,userId' ||
       (Object.hasOwn(owner, 'hasDedicatedChannel') &&
         typeof owner.hasDedicatedChannel !== 'boolean') ||
+      (Object.hasOwn(owner, 'dedicatedChannelId') &&
+        owner.dedicatedChannelId !== null &&
+        !id(owner.dedicatedChannelId)) ||
+      (Object.hasOwn(owner, 'welcomeMessage') &&
+        !validPersonalRoleWelcome(owner.welcomeMessage)) ||
       !id(owner.userId) ||
       !id(owner.personalRoleId) ||
       (owner.sharedRoleId !== null && !id(owner.sharedRoleId)) ||
@@ -179,6 +202,9 @@ export class XpPersonalRoles {
     this.db = economy.db;
     this.busy = false;
     this.noticeRunning = null;
+    this.nextWelcomeAt = 0;
+    this.welcomeGuildId = this.e.guildId;
+    this.hasWelcomes = this.pendingWelcomes();
     this.hasNotices = Boolean(
       this.db
         .prepare(
@@ -207,6 +233,222 @@ export class XpPersonalRoles {
       },
       error,
     );
+  }
+
+  pendingWelcomes() {
+    return Boolean(
+      this.db
+        .prepare(
+          "SELECT 1 FROM xp_personal_role_welcomes WHERE guild_id=? AND state='pending' LIMIT 1",
+        )
+        .get(this.e.guildId),
+    );
+  }
+
+  saveOwner(settings, owner, actorId) {
+    const value = {
+      ...settings.value,
+      owners: settings.value.owners.map((row) =>
+        row.userId === owner.userId ? owner : row,
+      ),
+    };
+    const version = settings.version + 1;
+    this.db
+      .prepare(
+        `
+      INSERT INTO xp_settings
+        (guild_id,section,version,value_json,updated_at,updated_by)
+      VALUES (?,'personalroles',?,?,?,?)
+      ON CONFLICT(guild_id,section) DO UPDATE SET
+        version=excluded.version,value_json=excluded.value_json,
+        updated_at=excluded.updated_at,updated_by=excluded.updated_by
+    `,
+      )
+      .run(
+        this.e.guildId,
+        version,
+        JSON.stringify(value),
+        this.e.clock(),
+        actorId,
+      );
+    return { version, value };
+  }
+
+  setWelcome(context, message) {
+    if (!validPersonalRoleWelcome(message))
+      fail('PERSONAL_ROLE_WELCOME_INVALID');
+    return this.e.store.transaction(() => {
+      this.guard(context, context.owner.personalRoleId);
+      const settings = this.settings();
+      const owner = settings.value.owners.find(
+        (row) => row.userId === context.owner.userId,
+      );
+      if (!owner?.hasDedicatedChannel) fail('PERSONAL_ROLE_WELCOME_DISABLED');
+      const updated = { ...owner, welcomeMessage: message.trim() };
+      const saved = this.saveOwner(settings, updated, context.actor.userId);
+      this.e.audit(owner.userId, 'personalroles.welcome.edit', {
+        enabled: Boolean(updated.welcomeMessage),
+        dedicatedChannelId: updated.dedicatedChannelId,
+      });
+      return { ...context, owner: updated, settings: saved };
+    });
+  }
+
+  rolesChanged(userId, addedRoleIds, removedRoleIds) {
+    if (this.e.closed || !this.e.isAvailable()) return;
+    this.e.store.transaction(() => {
+      if (removedRoleIds.length) {
+        const pending = this.db
+          .prepare(
+            "SELECT * FROM xp_personal_role_welcomes WHERE guild_id=? AND user_id=? AND state='pending'",
+          )
+          .all(this.e.guildId, userId);
+        for (const welcome of pending)
+          if (removedRoleIds.includes(welcome.role_id))
+            this.cancelWelcome(welcome, 'ROLE_REMOVED');
+      }
+      if (
+        !addedRoleIds.length ||
+        !this.e.store.member(this.e.guildId, userId)?.active
+      )
+        return;
+      const owners = this.settings().value.owners.filter(
+        (owner) =>
+          addedRoleIds.includes(owner.sharedRoleId) &&
+          owner.hasDedicatedChannel &&
+          owner.dedicatedChannelId &&
+          owner.welcomeMessage?.trim(),
+      );
+      for (const owner of owners) {
+        this.db
+          .prepare(
+            `
+          INSERT INTO xp_personal_role_welcomes
+            (guild_id,request_id,owner_id,user_id,role_id,channel_id,template,
+              state,available_at,created_at)
+          VALUES (?,?,?,?,?,?,?,'pending',?,?)
+        `,
+          )
+          .run(
+            this.e.guildId,
+            randomBytes(12).toString('hex'),
+            owner.userId,
+            userId,
+            owner.sharedRoleId,
+            owner.dedicatedChannelId,
+            owner.welcomeMessage,
+            this.e.clock(),
+            this.e.clock(),
+          );
+        this.hasWelcomes = true;
+      }
+    });
+  }
+
+  welcomeCurrent(welcome) {
+    const owner = this.settings().value.owners.find(
+      (row) => row.userId === welcome.owner_id,
+    );
+    return Boolean(
+      owner?.hasDedicatedChannel &&
+      owner.welcomeMessage?.trim() &&
+      owner.dedicatedChannelId === welcome.channel_id &&
+      owner.sharedRoleId === welcome.role_id &&
+      this.e.store.member(this.e.guildId, welcome.user_id)?.active &&
+      this.e.store.activityMembers
+        .get(`${this.e.guildId}:${welcome.user_id}`)
+        ?.roleIds.includes(welcome.role_id) &&
+      this.db
+        .prepare(
+          "SELECT 1 FROM xp_personal_role_welcomes WHERE guild_id=? AND request_id=? AND state='pending'",
+        )
+        .get(this.e.guildId, welcome.request_id),
+    );
+  }
+
+  cancelWelcome(welcome, reason) {
+    const result = this.db
+      .prepare(
+        `
+      UPDATE xp_personal_role_welcomes SET state='cancelled',finished_at=?,error_code=?
+      WHERE guild_id=? AND request_id=? AND state='pending'
+    `,
+      )
+      .run(this.e.clock(), reason, this.e.guildId, welcome.request_id);
+    if (result.changes)
+      this.e.audit(welcome.user_id, 'personalroles.welcome.cancelled', {
+        requestId: welcome.request_id,
+        reason,
+      });
+  }
+
+  async deliverWelcome() {
+    if (!this.hasWelcomes || this.e.clock() < this.nextWelcomeAt) return;
+    const welcome = this.db
+      .prepare(
+        `
+      SELECT * FROM xp_personal_role_welcomes
+      WHERE guild_id=? AND state='pending' AND available_at<=?
+      ORDER BY available_at,created_at,request_id LIMIT 1
+    `,
+      )
+      .get(this.e.guildId, this.e.clock());
+    if (!welcome) {
+      this.hasWelcomes = this.pendingWelcomes();
+      return;
+    }
+    const roles = this.e.store.activityMembers.get(
+      `${this.e.guildId}:${welcome.user_id}`,
+    );
+    if (!roles && this.e.store.member(this.e.guildId, welcome.user_id)?.active)
+      return;
+    if (!this.welcomeCurrent(welcome)) {
+      this.cancelWelcome(welcome, 'REGISTRATION_OR_ROLE_CHANGED');
+      return;
+    }
+    this.nextWelcomeAt = this.e.clock() + 1000;
+    try {
+      this.e.assertAvailable();
+      const message = await this.e.discord.personalRoleWelcome(
+        welcome.channel_id,
+        welcome.user_id,
+        welcome.template,
+        `w${welcome.request_id}`,
+        () => this.welcomeCurrent(welcome),
+      );
+      if (!id(message?.id)) fail('UNAVAILABLE');
+      this.db
+        .prepare(
+          `
+        UPDATE xp_personal_role_welcomes SET state='sent',message_id=?,
+          finished_at=?,error_code=NULL WHERE guild_id=? AND request_id=? AND state='pending'
+      `,
+        )
+        .run(message.id, this.e.clock(), this.e.guildId, welcome.request_id);
+    } catch (error) {
+      if (
+        error instanceof XpError &&
+        error.code === 'PERSONAL_ROLE_WELCOME_CANCELLED'
+      ) {
+        this.cancelWelcome(welcome, 'REGISTRATION_OR_ROLE_CHANGED');
+        return;
+      }
+      this.db
+        .prepare(
+          `
+        UPDATE xp_personal_role_welcomes SET attempts=attempts+1,available_at=?,error_code=?
+        WHERE guild_id=? AND request_id=? AND state='pending'
+      `,
+        )
+        .run(
+          this.e.clock() +
+            Math.min(300000, 5000 * 2 ** Math.min(welcome.attempts, 6)),
+          error instanceof XpError ? error.code : 'DISCORD_DELIVERY_FAILED',
+          this.e.guildId,
+          welcome.request_id,
+        );
+      this.diagnostic('PERSONAL_ROLE_WELCOME_FAILED', error, welcome.user_id);
+    }
   }
 
   settings() {
@@ -624,12 +866,6 @@ export class XpPersonalRoles {
               ? { maxRecipients: owner.maxRecipients + 1 }
               : { hasDedicatedChannel: true }),
           };
-          const value = {
-            ...settings.value,
-            owners: settings.value.owners.map((row) =>
-              row.userId === owner.userId ? updated : row,
-            ),
-          };
           const member = this.e.assertGeneration(context.actor);
           this.e.change(
             owner.userId,
@@ -638,24 +874,7 @@ export class XpPersonalRoles {
             `personalrole:${requestId}:purchase`,
             member,
           );
-          this.db
-            .prepare(
-              `
-            INSERT INTO xp_settings
-              (guild_id,section,version,value_json,updated_at,updated_by)
-            VALUES (?,'personalroles',?,?,?,?)
-            ON CONFLICT(guild_id,section) DO UPDATE SET
-              version=excluded.version,value_json=excluded.value_json,
-              updated_at=excluded.updated_at,updated_by=excluded.updated_by
-          `,
-            )
-            .run(
-              this.e.guildId,
-              settings.version + 1,
-              JSON.stringify(value),
-              this.e.clock(),
-              owner.userId,
-            );
+          this.saveOwner(settings, updated, owner.userId);
           if (product === 'channel')
             this.db
               .prepare(
@@ -698,9 +917,23 @@ export class XpPersonalRoles {
 
   tick() {
     if (this.noticeRunning) return this.noticeRunning;
-    if (!this.hasNotices || this.e.closed || !this.e.isAvailable())
+    if (this.welcomeGuildId !== this.e.guildId) {
+      this.welcomeGuildId = this.e.guildId;
+      this.hasWelcomes = this.pendingWelcomes();
+      this.nextWelcomeAt = 0;
+    }
+    if (
+      (!this.hasNotices && !this.hasWelcomes) ||
+      this.e.closed ||
+      !this.e.isAvailable()
+    )
       return Promise.resolve();
-    this.noticeRunning = this.deliverNotice().finally(() => {
+    this.noticeRunning = (async () => {
+      await Promise.all([
+        this.hasNotices ? this.deliverNotice() : Promise.resolve(),
+        this.deliverWelcome(),
+      ]);
+    })().finally(() => {
       this.noticeRunning = null;
     });
     return this.noticeRunning;

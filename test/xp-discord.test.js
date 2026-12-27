@@ -1,4 +1,5 @@
 import { expect } from 'chai';
+import { rejects } from 'node:assert/strict';
 import { describe, it } from 'mocha';
 import {
   ChannelType,
@@ -18,6 +19,81 @@ import { diagnosticError } from '../src/xp-audit.js';
 import { DEFAULT_BLOCKED_ROLE_PERMISSIONS } from '../src/xp-role-policy.js';
 
 describe('Owner guild administration Discord adapter', () => {
+  it('welcomes with literal channel names, recipient-only mentions and no embed permission', async () => {
+    const sent = [];
+    let reads = 0;
+    const recipient = '333333333333333333';
+    const channel = {
+      id: '888888888888888888',
+      guildId,
+      name: 'room_$&',
+      type: ChannelType.GuildText,
+      isThread: () => false,
+      permissionsFor: () =>
+        new PermissionsBitField([
+          PermissionFlagsBits.ViewChannel,
+          PermissionFlagsBits.SendMessages,
+        ]),
+    };
+    const guild = {
+      available: true,
+      members: {
+        fetchMe: async () => {
+          reads += 1;
+          return {};
+        },
+      },
+    };
+    const discord = createXpDiscord(
+      {
+        isReady: () => true,
+        guilds: { cache: new Map([[guildId, guild]]) },
+        channels: {
+          fetch: async () => {
+            reads += 1;
+            return channel;
+          },
+        },
+        rest: {
+          post: async (...args) => {
+            sent.push(args);
+            return { id: channel.id };
+          },
+        },
+      },
+      guildId,
+    );
+    await discord.personalRoleWelcome(
+      channel.id,
+      recipient,
+      '{유저}님 {채널}에 어서오세요! @everyone <@&1448364184684200097>',
+      'w123',
+      () => true,
+    );
+    expect(reads).to.equal(2);
+    expect(sent[0][1].body.content).to.equal(
+      `<@${recipient}>님 room\\_$&에 어서오세요! @everyone <@&1448364184684200097>`,
+    );
+    expect(sent[0][1].body.content).not.to.include(`<#${channel.id}>`);
+    expect(sent[0][1].body.allowed_mentions).to.deep.equal({
+      parse: [],
+      users: [recipient],
+      roles: [],
+      replied_user: false,
+    });
+    expect(sent[0][1].body.enforce_nonce).to.equal(true);
+    await rejects(
+      discord.personalRoleWelcome(
+        channel.id,
+        recipient,
+        '{유저}',
+        'w123',
+        () => false,
+      ),
+      { message: 'PERSONAL_ROLE_WELCOME_CANCELLED' },
+    );
+    expect(sent).to.have.length(1);
+  });
   it('posts personal-role channel notices as new messages with only the configured role mention, including threads', async () => {
     const administrator = '1448364184684200097';
     const messages = [];

@@ -1313,7 +1313,21 @@ export async function runXpRuntime(
         );
       if (member.guild.id === config.guildId)
         economy.casino.observe(normalizeDiscordMember(member));
+      const observed = store.activityMembers.has(
+        `${member.guild.id}:${member.id}`,
+      );
       tracker.member(member, Date.now());
+      if (
+        !observed &&
+        tracker.active &&
+        member.guild.id === config.guildId &&
+        !member.user.bot
+      )
+        economy.personalRoleChanged(
+          member.id,
+          normalizeDiscordMember(member).roleIds,
+          [],
+        );
     }),
   );
   client.on(

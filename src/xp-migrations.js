@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 34;
+const SCHEMA_VERSION = 35;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -939,6 +939,23 @@ export function migrateXpDatabase(database, onBalanceRounded) {
           ON xp_personal_role_notices(guild_id,state,available_at,request_id);
         CREATE INDEX IF NOT EXISTS xp_personal_role_notice_history
           ON xp_personal_role_notices(notified_at) WHERE state='sent';
+      `);
+    if (version < 35)
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_personal_role_welcomes (
+          guild_id TEXT NOT NULL,request_id TEXT NOT NULL,owner_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,role_id TEXT NOT NULL,channel_id TEXT NOT NULL,
+          template TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('pending','sent','cancelled')),
+          attempts INTEGER NOT NULL DEFAULT 0,available_at INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,message_id TEXT,finished_at INTEGER,error_code TEXT,
+          PRIMARY KEY(guild_id,request_id)
+        );
+        CREATE INDEX IF NOT EXISTS xp_personal_role_welcome_pending
+          ON xp_personal_role_welcomes(guild_id,state,available_at,created_at,request_id);
+        CREATE INDEX IF NOT EXISTS xp_personal_role_welcome_recipient
+          ON xp_personal_role_welcomes(guild_id,user_id,state);
+        CREATE INDEX IF NOT EXISTS xp_personal_role_welcome_history
+          ON xp_personal_role_welcomes(finished_at) WHERE state IN ('sent','cancelled');
       `);
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {

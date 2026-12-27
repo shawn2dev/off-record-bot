@@ -204,7 +204,32 @@ export class XpEconomy {
     this.forum = new XpForumRewards(this);
     this.quiz = new XpQuiz(this);
     this.personalRoles = new XpPersonalRoles(this);
+    this.store.onMemberRolesChanged = ({
+      guildId,
+      userId,
+      addedRoleIds,
+      removedRoleIds,
+    }) => {
+      if (guildId === this.guildId)
+        if (this.db.inTransaction)
+          queueMicrotask(() =>
+            this.personalRoleChanged(userId, addedRoleIds, removedRoleIds),
+          );
+        else this.personalRoleChanged(userId, addedRoleIds, removedRoleIds);
+    };
     this.sanctions = new XpSanctions(this);
+  }
+
+  personalRoleChanged(userId, addedRoleIds, removedRoleIds) {
+    try {
+      this.personalRoles.rolesChanged(userId, addedRoleIds, removedRoleIds);
+    } catch (error) {
+      this.personalRoles.diagnostic(
+        'PERSONAL_ROLE_WELCOME_QUEUE_FAILED',
+        error,
+        userId,
+      );
+    }
   }
 
   assertAvailable() {
@@ -654,11 +679,17 @@ export class XpEconomy {
             .slice(index, index + 5)
             .map((owner) => this.trusted(owner.userId)),
         );
-      const channels = value.channelIds.length
+      const destinationIds = [
+        ...value.channelIds,
+        ...value.owners
+          .map((owner) => owner.dedicatedChannelId)
+          .filter(Boolean),
+      ];
+      const channels = destinationIds.length
         ? await this.discord.channels()
         : [];
       if (
-        value.channelIds.some(
+        destinationIds.some(
           (channelId) =>
             !channels.some(
               (channel) => channel.id === channelId && channel.sendable,
