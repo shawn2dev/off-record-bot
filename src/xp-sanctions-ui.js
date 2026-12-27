@@ -47,6 +47,15 @@ export function sanctionCommands() {
           ),
       );
     }
+    if (['kick', 'ban'].includes(key))
+      command.addStringOption((option) =>
+        option
+          .setName(copy.reason)
+          .setDescription(copy.reasonDescription)
+          .setRequired(false)
+          .setMinLength(1)
+          .setMaxLength(500),
+      );
     if (key === 'timeout')
       command.addStringOption((option) =>
         option
@@ -70,6 +79,35 @@ const eventLine = (event) =>
   event.kind === 'timeout'
     ? `${copy.duration}: ${copy.timeoutDuration(event.durationMs)} · ${copy.states[event.state]}\n${copy.timeoutEnd}: ${copy.historyTime(event.timeoutUntil)}`
     : `${copy.amount}: ${event.amount || '—'}${event.state === 'recorded' ? '' : ` · ${copy.states[event.state]}`}\n${copy.reason}: ${escapeMarkdown((copy.systemReasons[event.reason] ?? event.reason).slice(0, 60))}`;
+
+function actionReply(result, reasonProvided) {
+  const embed = new EmbedBuilder()
+    .setColor(result.state === 'succeeded' ? 0x43b581 : 0xe67e22)
+    .setTitle(copy.actionTitle[result.kind][result.state])
+    .addFields(
+      { name: copy.target, value: `<@${result.userId}>`, inline: true },
+      {
+        name: copy.processingResult,
+        value: copy.states[result.state],
+        inline: true,
+      },
+      {
+        name: copy.reason,
+        value: reasonProvided ? escapeMarkdown(result.reason) : copy.noReason,
+        inline: false,
+      },
+    );
+  if (result.errorCode)
+    embed.addFields({
+      name: copy.failureReason,
+      value: XP_KO.errors[result.errorCode],
+    });
+  return {
+    content: '',
+    embeds: [embed.toJSON()],
+    allowedMentions: { parse: [] },
+  };
+}
 
 function timeoutReply(result) {
   const embed = new EmbedBuilder()
@@ -189,6 +227,7 @@ export async function handleSanctionInteraction(
   );
   let recordedWarningType;
   let recordedTimeout = false;
+  let recordedAction = false;
   try {
     await interaction.deferReply(
       command === 'check' ? { flags: MessageFlags.Ephemeral } : {},
@@ -202,6 +241,9 @@ export async function handleSanctionInteraction(
     }
     assertXpDiscordEpoch(service.db, service.e.guildId, interaction);
     const actor = await service.e.trusted(interaction.user.id);
+    const moderationReason = ['kick', 'ban'].includes(command)
+      ? interaction.options.getString(copy.reason)
+      : null;
     const result = await service.execute(command, actor, {
       userId:
         interaction.options.getUser(copy.target)?.id ?? interaction.user.id,
@@ -216,6 +258,9 @@ export async function handleSanctionInteraction(
         : {}),
       ...(command === 'timeout'
         ? { duration: interaction.options.getString(copy.duration, true) }
+        : {}),
+      ...(['kick', 'ban'].includes(command)
+        ? { reason: moderationReason }
         : {}),
     });
     if (command === 'warn') {
@@ -232,6 +277,13 @@ export async function handleSanctionInteraction(
     if (command === 'timeout') {
       recordedTimeout = true;
       await interaction.editReply(timeoutReply(result));
+      return;
+    }
+    if (['kick', 'ban'].includes(command)) {
+      recordedAction = true;
+      await interaction.editReply(
+        actionReply(result, typeof moderationReason === 'string'),
+      );
       return;
     }
     let content = copy.result(result, command);
@@ -258,7 +310,9 @@ export async function handleSanctionInteraction(
       ? `${copy.grantDisplayFailed[recordedWarningType]}\n${failure}`
       : recordedTimeout
         ? `${copy.timeoutDisplayFailed}\n${failure}`
-        : failure;
+        : recordedAction
+          ? `${copy.actionDisplayFailed}\n${failure}`
+          : failure;
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply({
         content,

@@ -54,7 +54,25 @@ export const XP_KO = Object.freeze({
     amount: '개수',
     amountDescription: '부여하거나 차감할 경고 개수 (1~1,000)',
     reason: '사유',
-    reasonDescription: '경고 부여 또는 차감 사유',
+    reasonDescription: '제재 사유 (최대 500자)',
+    noReason: '사유 없음',
+    failureReason: '실패 사유',
+    actionDisplayFailed:
+      '제재 처리 기록은 저장됐지만 결과 메시지 표시가 실패했어요. 중복 실행하지 말고 /제재기록에서 처리 결과를 확인해 주세요.',
+    actionTitle: {
+      kick: {
+        succeeded: '✅ 추방했어요',
+        pending: '추방 처리 대기',
+        failed: '추방 실패',
+        cancelled: '추방 취소됨',
+      },
+      ban: {
+        succeeded: '✅ 차단했어요',
+        pending: '차단 처리 대기',
+        failed: '차단 실패',
+        cancelled: '차단 취소됨',
+      },
+    },
     duration: '시간',
     durationDescription: '예: 1일 1시간 10분 (1분~28일)',
     timeoutDuration: (milliseconds) =>

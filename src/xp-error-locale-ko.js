@@ -8,6 +8,8 @@ export const XP_ERRORS_KO = Object.freeze({
     '명령어 허용 또는 구두경고 조회 역할 중 삭제된 역할이 있습니다. 해당 역할을 선택 해제해 주세요.',
   SANCTION_INVALID:
     '경고 개수는 1~1,000개의 정수, 사유는 1~500자로 입력해 주세요.',
+  SANCTION_REASON_INVALID:
+    '사유는 생략하거나 공백이 아닌 1~500자로 입력해 주세요.',
   SANCTION_TIMEOUT_INVALID:
     '시간을 1일 1시간 10분처럼 입력해 주세요. 일·시간·분은 정수이며, 합계는 1분 이상 28일 이하여야 합니다.',
   SANCTION_DEDUCT_EXCESS:

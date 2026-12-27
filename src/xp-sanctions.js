@@ -250,9 +250,17 @@ export class XpSanctions {
       : 'warn';
     if (!['warn', 'verbal'].includes(warningType)) fail('SANCTION_INVALID');
     const amount = ['warn', 'deduct'].includes(command) ? input.amount : 0;
-    const reason = ['warn', 'deduct'].includes(command)
-      ? input.reason?.trim()
+    let reason = ['warn', 'deduct'].includes(command)
+      ? typeof input.reason === 'string'
+        ? input.reason.trim()
+        : input.reason
       : command;
+    if (['kick', 'ban'].includes(command) && input.reason != null) {
+      const supplied =
+        typeof input.reason === 'string' ? input.reason.trim() : null;
+      if (!supplied || supplied.length > 500) fail('SANCTION_REASON_INVALID');
+      reason = supplied;
+    }
     if (
       ['warn', 'deduct'].includes(command) &&
       (!Number.isSafeInteger(amount) ||

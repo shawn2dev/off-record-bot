@@ -18,7 +18,17 @@ and a reason (1–500 characters). Both accept optional `종류` choices `경고
 (the default when omitted) and `구두경고`. Totals and deductions are isolated
 by type; deduction cannot exceed that type's current count. Verbal warnings never
 contribute to automatic bans or convert into ordinary warnings.
-`/추방` and `/차단` require a target. `/제재기록` replaces `/경고확인`, retaining
+`/추방` and `/차단` require a target and accept an optional `사유`.
+Supplied reasons are trimmed, must contain 1–500 characters, and remain unchanged
+in durable records and Discord delivery retries. Omissions retain the existing
+internal system reason, preserving idempotency and historical records. Both
+commands return public native embeds with inline target/outcome fields, the full
+escaped supplied reason (or **사유 없음**) and any explicit delivery failure.
+Success is green; pending, failed and cancelled outcomes are orange. Reply
+failures direct users to `/제재기록` rather than suggesting another sanction.
+No schema migration, additional lookup, timer or dashboard publishing is needed;
+register the updated guild options after deploying the backend.
+`/제재기록` replaces `/경고확인`, retaining
 its configured `commandRoles.check` authorization. `/제재기록` defaults to the invoking
 member and shows only the ordinary warning count and up to ten recent non-verbal
 events in a green ephemeral embed. Inline target/current-count fields accompany
@@ -44,7 +54,7 @@ The current count shows `count / threshold (+amount)` only for ordinary warnings
 with automatic bans enabled; verbal warnings and disabled thresholds omit the
 denominator and explain the policy in the footer. Native embed fields preserve
 the two-column layout rather than flattening it into a compact description.
-Deduction, kick and ban replies retain their existing format.
+Deduction replies retain their existing format.
 Failed grant responses explicitly state that the warning was saved, directing
 ordinary warnings to `/제재기록` and verbal warnings to administrator dashboard
 records rather than suggesting another grant.

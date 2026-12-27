@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { beforeEach, afterEach, describe, it } from 'mocha';
-import { MessageFlags, PermissionFlagsBits } from 'discord.js';
+import { MessageFlags, PermissionFlagsBits, escapeMarkdown } from 'discord.js';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
@@ -54,6 +54,18 @@ describe('Warning and server sanctions', () => {
   });
   const execute = async (command, value = input()) =>
     economy.sanctions.execute(command, await economy.trusted(actorId), value);
+  const actionInteraction = (command, reason = null) => ({
+    ...warningInteraction(),
+    commandName: XP_KO.sanctions.commands[command],
+    options: {
+      getUser: () => ({ id: targetId }),
+      getString: (name, required) => {
+        assert.equal(name, '사유');
+        assert.notEqual(required, true);
+        return reason;
+      },
+    },
+  });
   const save = (patch, applyExisting = false) =>
     economy.execute('settings.update', XP_OWNER_ID, {
       section: 'sanctions',
@@ -546,6 +558,150 @@ describe('Warning and server sanctions', () => {
     assert.ok(XP_KO.sanctions.result(failed, 'ban').includes('실패'));
   });
 
+  it('validates optional kick/ban reasons and preserves them through deduplication, history and retry', async () => {
+    await execute('warn', input(2));
+    const xp = store.member(guildId, targetId).xp_milli;
+    const attempts = [];
+    let failDelivery = true;
+    economy.discord.sanction = async (kind, id, reason, guard) => {
+      guard();
+      attempts.push({ kind, reason });
+      if (failDelivery) throw new XpError('SANCTION_BOT_PERMISSION');
+    };
+    for (const command of ['kick', 'ban']) {
+      for (const reason of ['', '   ', 'x'.repeat(501), true, {}]) {
+        await assert.rejects(execute(command, { ...input(), reason }), {
+          code: 'SANCTION_REASON_INVALID',
+        });
+      }
+      const value = { ...input(), reason: '  **스팸** 반복  ' };
+      failDelivery = true;
+      const failed = await execute(command, value);
+      assert.equal(failed.state, 'failed');
+      assert.equal(failed.reason, '**스팸** 반복');
+      assert.deepEqual(await execute(command, value), failed);
+      await assert.rejects(
+        execute(command, { ...value, reason: '다른 사유' }),
+        { code: 'STALE_REQUEST' },
+      );
+      failDelivery = false;
+      economy.sanctions.retry(await economy.trusted(XP_OWNER_ID), failed.id);
+      await economy.sanctions.tick();
+      assert.equal(economy.sanctions.event(failed.id).state, 'succeeded');
+      assert.equal(
+        economy.sanctions.history().items[0].reason,
+        '**스팸** 반복',
+      );
+      assert.deepEqual(attempts.slice(-2), [
+        { kind: command, reason: '**스팸** 반복' },
+        { kind: command, reason: '**스팸** 반복' },
+      ]);
+      const omitted = {
+        userId: targetId,
+        requestId: requestId(),
+        reason: null,
+      };
+      const result = await execute(command, omitted);
+      assert.equal(result.reason, command);
+      assert.deepEqual(
+        await execute(command, { ...omitted, reason: undefined }),
+        result,
+      );
+    }
+    assert.equal(economy.sanctions.count(targetId), 2);
+    assert.equal(store.member(guildId, targetId).xp_milli, xp);
+    assert.equal(economy.sanctions.history().items.length, 5);
+  });
+
+  it('renders public kick/ban embeds with full escaped optional reasons and an explicit omission label', async () => {
+    for (const command of ['kick', 'ban']) {
+      for (const reason of [
+        null,
+        '  **사유** <@333333333333333333>  ',
+        command,
+        '*'.repeat(500),
+      ]) {
+        const interaction = actionInteraction(command, reason);
+        await handleSanctionInteraction(
+          economy.sanctions,
+          interaction,
+          { active: true },
+          () => false,
+        );
+        assert.equal(interaction.flags, undefined);
+        assert.equal(interaction.response.content, '');
+        assert.deepEqual(interaction.response.allowedMentions, { parse: [] });
+        const [embed] = interaction.response.embeds;
+        assert.equal(embed.color, 0x43b581);
+        assert.equal(
+          embed.title,
+          command === 'kick' ? '✅ 추방했어요' : '✅ 차단했어요',
+        );
+        assert.deepEqual(embed.fields, [
+          { name: '대상', value: `<@${targetId}>`, inline: true },
+          { name: '처리 결과', value: '완료', inline: true },
+          {
+            name: '사유',
+            value:
+              reason === null ? '사유 없음' : escapeMarkdown(reason.trim()),
+            inline: false,
+          },
+        ]);
+        assert.ok(embed.fields.every((field) => field.value.length <= 1024));
+      }
+    }
+    assert.equal(calls.length, 8);
+  });
+
+  it('shows failed kick/ban delivery in orange embeds and prevents duplicate actions after reply failures', async () => {
+    for (const command of ['kick', 'ban']) {
+      economy.discord.sanction = async () => {
+        throw new XpError('SANCTION_TARGET_PROTECTED');
+      };
+      const failed = actionInteraction(command, '테스트 사유');
+      await handleSanctionInteraction(
+        economy.sanctions,
+        failed,
+        { active: true },
+        () => false,
+      );
+      const [embed] = failed.response.embeds;
+      assert.equal(embed.color, 0xe67e22);
+      assert.equal(embed.title, command === 'kick' ? '추방 실패' : '차단 실패');
+      assert.equal(embed.fields[1].value, '실패');
+      assert.equal(embed.fields[2].value, '테스트 사유');
+      assert.deepEqual(embed.fields[3], {
+        name: '실패 사유',
+        value: XP_KO.errors.SANCTION_TARGET_PROTECTED,
+      });
+      economy.discord.sanction = async (kind, id, reason, guard) => {
+        guard();
+        calls.push(kind);
+      };
+      let replies = 0;
+      const saved = {
+        ...actionInteraction(command),
+        async editReply(value) {
+          if (++replies === 1) throw new Error('Display failed');
+          this.response = value;
+        },
+      };
+      await handleSanctionInteraction(
+        economy.sanctions,
+        saved,
+        { active: true },
+        () => false,
+      );
+      assert.ok(
+        saved.response.content.includes('중복 실행하지 말고 /제재기록'),
+      );
+      assert.deepEqual(saved.response.embeds, []);
+      assert.equal(economy.sanctions.history().items[0].state, 'succeeded');
+    }
+    assert.deepEqual(calls, ['kick', 'ban']);
+    assert.equal(economy.sanctions.history().items.length, 4);
+  });
+
   it('ranks only current members with warnings and paginates ties without dropping any rows', () => {
     for (let index = 0; index < 52; index += 1) {
       const id = String(500000000000000000n + BigInt(index));
@@ -722,7 +878,7 @@ describe('Warning and server sanctions', () => {
     );
   });
 
-  it('registers required warning fields and keeps checks private with self as the default target', async () => {
+  it('registers required warning fields, optional moderation reasons and private self-default records', async () => {
     const commands = sanctionCommands();
     for (const name of ['경고', '경고차감']) {
       assert.deepEqual(
@@ -736,6 +892,18 @@ describe('Warning and server sanctions', () => {
           ['종류', false],
         ],
       );
+    }
+    for (const name of ['추방', '차단']) {
+      const options = commands.find((command) => command.name === name).options;
+      assert.deepEqual(
+        options.map((option) => [option.name, option.required]),
+        [
+          ['대상', true],
+          ['사유', false],
+        ],
+      );
+      assert.equal(options[1].min_length, 1);
+      assert.equal(options[1].max_length, 500);
     }
     assert.ok(!commands.some((command) => command.name === '경고확인'));
     assert.deepEqual(
