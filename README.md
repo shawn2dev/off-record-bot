@@ -975,8 +975,11 @@ Schema v7 adds a required product category ID and backfills existing products to
 the editable first/default category **열람권**. Shop settings include an editable plain-text
 `intro` (up to 4,096 characters) and `categories` (`{id,name}` records). Names
 are unique and 1–100 characters, and 1–100 categories may be configured.
-Existing category IDs are retained when editing; category deletion is not
-implemented. Settings updates use the existing `shop.manage` permission,
+Existing category IDs are retained when editing. Empty categories can be deleted;
+at least one must remain. The settings transaction checks all nonremoved products,
+including disabled products, before deleting categories and rejects occupied ones
+with `CATEGORY_NOT_EMPTY`. Removed product rows and purchase snapshots remain untouched.
+Settings updates use the existing `shop.manage` permission,
 optimistic version checks and audit transaction. Product saves and moves
 independently verify category membership inside their write transaction.
 `GET /api/shop` includes `intro`, all configured `categories`, and category

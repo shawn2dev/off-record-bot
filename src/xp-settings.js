@@ -316,10 +316,7 @@ export function validateXpSettings(section, patch, current) {
       new Set(value.categories.map((category) => category.id)).size !==
         value.categories.length ||
       new Set(value.categories.map((category) => category.name.trim())).size !==
-        value.categories.length ||
-      current.categories.some(
-        (category) => !value.categories.some((next) => next.id === category.id),
-      )
+        value.categories.length
     )
       throw new XpError('INVALID_SETTINGS');
     value.categories = value.categories.map((category) => ({

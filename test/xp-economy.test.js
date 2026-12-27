@@ -465,7 +465,7 @@ describe('XP economy transactions and durable recovery', () => {
     expect(store.profile(guildId, alice).xp).to.equal(1000);
   });
 
-  it('persists shop copy and categories with permission, version and immutable category identity checks', async () => {
+  it('persists shop copy and categories with permission, version and stable category identity checks', async () => {
     const categories = [
       { id: 'default', name: '첫 카테고리' },
       { id: 'special', name: '특별한 역할' },
@@ -492,7 +492,6 @@ describe('XP economy transactions and durable recovery', () => {
       { intro: 0 },
       { intro: '가'.repeat(4097) },
       { categories: [] },
-      { categories: [categories[1]] },
       { categories: [categories[0], categories[0]] },
       {
         categories: [categories[0], { ...categories[1], name: '첫 카테고리 ' }],
@@ -523,6 +522,74 @@ describe('XP economy transactions and durable recovery', () => {
     expect(
       (await economy.execute('shop.list', alice)).categories[0].name,
     ).to.equal('첫 카테고리 편집');
+  });
+
+  it('deletes only empty guild categories, preserves products and rejects stale or last-category removals', async () => {
+    const categories = [
+      { id: 'default', name: '기본' },
+      { id: 'special', name: '빈 카테고리' },
+    ];
+    const update = (version, next) =>
+      economy.execute('settings.update', owner, {
+        section: 'shop',
+        version,
+        patch: { categories: next },
+      });
+    await update(0, categories);
+    const saved = await product({ enabled: false });
+    const before = store.database.prepare('SELECT * FROM xp_products').all();
+    await rejects(update(1, [categories[1]]), 'CATEGORY_NOT_EMPTY');
+    expect(store.settings(guildId, 'shop').version).to.equal(1);
+    expect(
+      store.database.prepare('SELECT * FROM xp_products').all(),
+    ).to.deep.equal(before);
+    const removed = await update(1, [categories[0]]);
+    expect(removed.value.categories).to.deep.equal([categories[0]]);
+    expect(
+      (await economy.execute('shop.list', owner, { manage: true })).items[0].id,
+    ).to.equal(saved.product.id);
+    expect(
+      store.database.prepare('SELECT * FROM xp_products').all(),
+    ).to.deep.equal(before);
+    await rejects(update(1, categories), 'SETTINGS_CONFLICT');
+    await rejects(update(2, []), 'INVALID_SETTINGS');
+    await rejects(product({ categoryId: 'special' }), 'INVALID_CATEGORY');
+    expect(store.profile(guildId, owner).xp).to.equal(0);
+    expect(roleCalls).to.deep.equal([]);
+  });
+
+  it('ignores removed products and other guild products when checking an empty category without rewriting their history', async () => {
+    const categories = [
+      { id: 'default', name: '기본' },
+      { id: 'special', name: '삭제 대상' },
+    ];
+    await economy.execute('settings.update', owner, {
+      section: 'shop',
+      version: 0,
+      patch: { categories },
+    });
+    const saved = await product({ categoryId: 'special' });
+    await economy.execute('products.remove', owner, {
+      id: saved.product.id,
+      version: saved.product.version,
+      key: 'remove-before-category',
+    });
+    store.database
+      .prepare(
+        "INSERT INTO xp_products (guild_id,version,title,description,role_id,price_xp,enabled,sort_order,category_id,updated_at) VALUES ('999999999999999999',1,'other','',?,100,0,0,'special',?)",
+      )
+      .run(roleId, now);
+    const before = store.database
+      .prepare('SELECT * FROM xp_products ORDER BY id')
+      .all();
+    await economy.execute('settings.update', owner, {
+      section: 'shop',
+      version: 1,
+      patch: { categories: [categories[0]] },
+    });
+    expect(
+      store.database.prepare('SELECT * FROM xp_products ORDER BY id').all(),
+    ).to.deep.equal(before);
   });
 
   it('requires a saved guild category for every new or edited product and preserves its role reservation', async () => {

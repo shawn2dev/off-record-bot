@@ -572,6 +572,98 @@ describe('Dashboard and bot shared-service integration', () => {
     expect(store.profile(GUILD, USER).xp).to.equal(0);
   });
 
+  it('persists empty category deletion through the settings API and rejects occupied or zero-category requests', async () => {
+    const categories = [
+      { id: 'default', name: '상품 포함' },
+      { id: 'empty', name: '빈 카테고리' },
+    ];
+    await call(
+      XP_OWNER_ID,
+      '/api/settings/shop',
+      {
+        version: 0,
+        patch: { categories },
+      },
+      200,
+      'PUT',
+    );
+    await call(XP_OWNER_ID, '/api/products', {
+      version: 0,
+      key: randomUUID(),
+      product: {
+        title: '상품',
+        description: '',
+        roleId: PRODUCT_ROLE,
+        priceXp: 100,
+        enabled: false,
+        sortOrder: 0,
+        categoryId: 'default',
+      },
+    });
+    const before = store.database.prepare('SELECT * FROM xp_products').all();
+    const occupied = await call(
+      XP_OWNER_ID,
+      '/api/settings/shop',
+      {
+        version: 1,
+        patch: { categories: [categories[1]] },
+      },
+      400,
+      'PUT',
+    );
+    expect(occupied.error.code).to.equal('CATEGORY_NOT_EMPTY');
+    await call(
+      USER,
+      '/api/settings/shop',
+      {
+        version: 1,
+        patch: { categories: [categories[0]] },
+      },
+      403,
+      'PUT',
+    );
+    await call(
+      XP_OWNER_ID,
+      '/api/settings/shop',
+      {
+        version: 1,
+        patch: { categories: [categories[0]] },
+      },
+      200,
+      'PUT',
+    );
+    const latest = await call(XP_OWNER_ID, '/api/settings/shop');
+    expect(latest.version).to.equal(2);
+    expect(latest.value.categories).to.deep.equal([categories[0]]);
+    expect((await call(USER, '/api/shop')).categories).to.deep.equal([
+      categories[0],
+    ]);
+    await call(USER, '/api/shop?categoryId=empty', null, 400);
+    await call(
+      XP_OWNER_ID,
+      '/api/settings/shop',
+      {
+        version: 1,
+        patch: { categories },
+      },
+      409,
+      'PUT',
+    );
+    await call(
+      XP_OWNER_ID,
+      '/api/settings/shop',
+      {
+        version: 2,
+        patch: { categories: [] },
+      },
+      400,
+      'PUT',
+    );
+    expect(
+      store.database.prepare('SELECT * FROM xp_products').all(),
+    ).to.deep.equal(before);
+  });
+
   it('delegates only log management, exposes current channels/status and rejects forbidden, malformed and stale requests', async () => {
     for (const path of ['/api/channels', '/api/logs', '/api/settings/logs']) {
       await call(USER, path, null, 403);

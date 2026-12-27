@@ -189,6 +189,8 @@ export const XP_ERRORS_KO = Object.freeze({
   INVALID_CURSOR: '목록 위치가 올바르지 않습니다. 새로 조회해 주세요.',
   INVALID_PRODUCT: '상품 정보가 올바르지 않습니다.',
   INVALID_CATEGORY: '상품 카테고리를 확인해 주세요.',
+  CATEGORY_NOT_EMPTY:
+    '상품이 남아 있는 카테고리는 삭제할 수 없습니다. 상품을 다른 카테고리로 이동한 뒤 다시 시도해 주세요.',
   INVALID_ROLE_PERMISSIONS:
     '역할 권한 정보를 확인할 수 없습니다. 역할 목록을 다시 불러와 주세요.',
   INVALID_ROLE_POSITION:

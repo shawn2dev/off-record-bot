@@ -324,6 +324,23 @@ export class XpStore {
       if (current.version !== expectedVersion)
         throw new XpError('SETTINGS_CONFLICT');
       let value = validateXpSettings(section, patch, current.value);
+      if (section === 'shop') {
+        const retained = new Set(value.categories.map(({ id }) => id));
+        const removed = current.value.categories
+          .filter(({ id }) => !retained.has(id))
+          .map(({ id }) => id);
+        if (
+          removed.length &&
+          this.database
+            .prepare(
+              `SELECT 1 FROM xp_products WHERE guild_id = ?
+              AND category_id IN (${removed.map(() => '?').join(',')})
+              AND removed_at IS NULL LIMIT 1`,
+            )
+            .get(guildId, ...removed)
+        )
+          throw new XpError('CATEGORY_NOT_EMPTY');
+      }
       if (
         section === 'sanctions' &&
         [
