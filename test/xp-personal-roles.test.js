@@ -209,6 +209,33 @@ describe('Personal and shared role management', () => {
     store.close();
   });
 
+  it('waits for both deliveries before releasing a failed worker', async () => {
+    const service = economy.personalRoles;
+    service.hasNotices = true;
+    service.hasWelcomes = true;
+    let release,
+      settled = false;
+    service.deliverNotice = async () => {
+      throw new XpError('UNAVAILABLE');
+    };
+    service.deliverWelcome = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+    const tick = service.tick().catch((error) => {
+      assert.equal(error.code, 'UNAVAILABLE');
+      settled = true;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(settled, false);
+    assert.notEqual(service.noticeRunning, null);
+    release();
+    await tick;
+    assert.equal(settled, true);
+    assert.equal(service.noticeRunning, null);
+  });
+
   it('queues all observed additions once, throttles bursts and cancels removed grants', async () => {
     const service = economy.personalRoles;
     await save({

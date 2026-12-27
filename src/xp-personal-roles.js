@@ -929,10 +929,14 @@ export class XpPersonalRoles {
     )
       return Promise.resolve();
     this.noticeRunning = (async () => {
-      await Promise.all([
+      const deliveries = await Promise.allSettled([
         this.hasNotices ? this.deliverNotice() : Promise.resolve(),
         this.deliverWelcome(),
       ]);
+      const failure = deliveries.find(
+        (delivery) => delivery.status === 'rejected',
+      );
+      if (failure) throw failure.reason;
     })().finally(() => {
       this.noticeRunning = null;
     });
