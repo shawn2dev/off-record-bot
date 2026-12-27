@@ -5,7 +5,9 @@ import { assertXpRequestAge } from './xp-history.js';
 import { quizRewardRoleIds } from './xp-quiz.js';
 import { forumRewardRoleIds } from './xp-forum-rewards.js';
 import { pendingLevelRoleIds } from './xp-level-roles.js';
+import { XP_KO } from './xp-locale-ko.js';
 
+export const PERSONAL_ROLE_CHANNEL_ADMIN_ID = '1448364184684200097';
 export const PERSONAL_ROLE_ACCESS_ID = '1522533166554943628';
 export const SHARED_ROLE_UPPER_ID = '1575755637856403456';
 export const SHARED_ROLE_LOWER_ID = '1559964813814272020';
@@ -29,13 +31,31 @@ export function validPersonalRoleSettings(value) {
     value.owners.length > 100
   )
     return false;
+  if (Object.hasOwn(value, 'shop')) {
+    const shop = value.shop;
+    if (
+      !shop ||
+      Object.keys(shop).sort().join(',') !==
+        'channelCostXp,channelEnabled,promotionEnabled,quotaCostXp,quotaEnabled' ||
+      !integer(shop.quotaCostXp, 1, 1000000000) ||
+      !integer(shop.channelCostXp, 1, 1000000000) ||
+      ['promotionEnabled', 'quotaEnabled', 'channelEnabled'].some(
+        (key) => typeof shop[key] !== 'boolean',
+      )
+    )
+      return false;
+  }
   const users = new Set();
   const roles = new Set();
   for (const owner of value.owners) {
     if (
       !owner ||
-      Object.keys(owner).sort().join(',') !==
-        'maxRecipients,personalRoleId,sharedRoleId,userId' ||
+      Object.keys(owner)
+        .filter((key) => key !== 'hasDedicatedChannel')
+        .sort()
+        .join(',') !== 'maxRecipients,personalRoleId,sharedRoleId,userId' ||
+      (Object.hasOwn(owner, 'hasDedicatedChannel') &&
+        typeof owner.hasDedicatedChannel !== 'boolean') ||
       !id(owner.userId) ||
       !id(owner.personalRoleId) ||
       (owner.sharedRoleId !== null && !id(owner.sharedRoleId)) ||
@@ -149,6 +169,14 @@ export class XpPersonalRoles {
     this.e = economy;
     this.db = economy.db;
     this.busy = false;
+    this.noticeRunning = null;
+    this.hasNotices = Boolean(
+      this.db
+        .prepare(
+          "SELECT 1 FROM xp_personal_role_notices WHERE guild_id=? AND state='pending' LIMIT 1",
+        )
+        .get(this.e.guildId),
+    );
     const recovered = this.db
       .prepare(
         "UPDATE xp_personal_role_moves SET state='review' WHERE guild_id=? AND state='pending'",
@@ -418,6 +446,8 @@ export class XpPersonalRoles {
           };
         fail('PERSONAL_ROLE_PENDING');
       }
+      if (!context.settings.value.shop.promotionEnabled)
+        fail('PERSONAL_ROLE_PRODUCT_DISABLED');
       const roles = await this.e.discord.roles();
       const role = await this.role(context, roleId, roles);
       const range = sharedRoleRange(roles);
@@ -533,6 +563,198 @@ export class XpPersonalRoles {
         fail('PERSONAL_ROLE_PENDING');
       }
     });
+  }
+
+  async purchase(context, requestId, product, quotedCost) {
+    if (!['quota', 'channel'].includes(product)) fail('PERSONAL_ROLE_PRODUCT');
+    return this.locked(context, async () => {
+      this.e.assertAvailable();
+      this.e.assertGeneration(context.actor);
+      this.e.store.assertXpActive(this.e.guildId, context.actor.userId);
+      const input = { key: requestId, product, quotedCost };
+      const previous = this.e.requestRecord(
+        'personalroles.purchase',
+        context.actor,
+        input,
+      ).previous;
+      if (previous !== undefined) return previous;
+      const roleId =
+        product === 'quota'
+          ? context.owner.sharedRoleId
+          : context.owner.personalRoleId;
+      if (!roleId) fail('PERSONAL_ROLE_NO_SHARED');
+      await this.role(context, roleId);
+      const result = this.e.request(
+        'personalroles.purchase',
+        context.actor,
+        input,
+        () => {
+          this.guard(context, roleId);
+          const settings = this.settings();
+          const owner = this.registration(context.actor.userId);
+          const shop = settings.value.shop;
+          if (!shop[`${product}Enabled`])
+            fail('PERSONAL_ROLE_PRODUCT_DISABLED');
+          if (quotedCost !== shop[`${product}CostXp`])
+            fail('PERSONAL_ROLE_STALE');
+          if (product === 'quota' && owner.maxRecipients >= 1000)
+            fail('PERSONAL_ROLE_MAXIMUM');
+          if (product === 'channel' && owner.hasDedicatedChannel)
+            fail('PERSONAL_ROLE_CHANNEL_OWNED');
+          const updated = {
+            ...owner,
+            ...(product === 'quota'
+              ? { maxRecipients: owner.maxRecipients + 1 }
+              : { hasDedicatedChannel: true }),
+          };
+          const value = {
+            ...settings.value,
+            owners: settings.value.owners.map((row) =>
+              row.userId === owner.userId ? updated : row,
+            ),
+          };
+          const member = this.e.assertGeneration(context.actor);
+          this.e.change(
+            owner.userId,
+            -quotedCost * 1000,
+            'purchase',
+            `personalrole:${requestId}:purchase`,
+            member,
+          );
+          this.db
+            .prepare(
+              `
+            INSERT INTO xp_settings
+              (guild_id,section,version,value_json,updated_at,updated_by)
+            VALUES (?,'personalroles',?,?,?,?)
+            ON CONFLICT(guild_id,section) DO UPDATE SET
+              version=excluded.version,value_json=excluded.value_json,
+              updated_at=excluded.updated_at,updated_by=excluded.updated_by
+          `,
+            )
+            .run(
+              this.e.guildId,
+              settings.version + 1,
+              JSON.stringify(value),
+              this.e.clock(),
+              owner.userId,
+            );
+          if (product === 'channel')
+            this.db
+              .prepare(
+                `
+              INSERT INTO xp_personal_role_notices
+                (guild_id,request_id,user_id,role_id,channel_id,amount_xp,
+                  state,available_at,created_at)
+              VALUES (?,?,?,?,?,?,'pending',?,?)
+            `,
+              )
+              .run(
+                this.e.guildId,
+                requestId,
+                owner.userId,
+                owner.personalRoleId,
+                context.channelId,
+                quotedCost,
+                this.e.clock(),
+                this.e.clock(),
+              );
+          this.e.audit(owner.userId, 'personalroles.purchase', {
+            requestId,
+            product,
+            amountXp: quotedCost,
+            maxRecipients: updated.maxRecipients,
+            hasDedicatedChannel: updated.hasDedicatedChannel,
+          });
+          return {
+            product,
+            amountXp: quotedCost,
+            maxRecipients: updated.maxRecipients,
+            hasDedicatedChannel: updated.hasDedicatedChannel,
+          };
+        },
+      );
+      if (product === 'channel') this.hasNotices = true;
+      return result;
+    });
+  }
+
+  tick() {
+    if (this.noticeRunning) return this.noticeRunning;
+    if (!this.hasNotices || this.e.closed || !this.e.isAvailable())
+      return Promise.resolve();
+    this.noticeRunning = this.deliverNotice().finally(() => {
+      this.noticeRunning = null;
+    });
+    return this.noticeRunning;
+  }
+
+  async deliverNotice() {
+    const notice = this.db
+      .prepare(
+        `
+      SELECT * FROM xp_personal_role_notices
+      WHERE guild_id=? AND state='pending' AND available_at<=?
+      ORDER BY available_at,request_id LIMIT 1
+    `,
+      )
+      .get(this.e.guildId, this.e.clock());
+    if (!notice) {
+      this.hasNotices = Boolean(
+        this.db
+          .prepare(
+            "SELECT 1 FROM xp_personal_role_notices WHERE guild_id=? AND state='pending' LIMIT 1",
+          )
+          .get(this.e.guildId),
+      );
+      return;
+    }
+    try {
+      this.e.assertAvailable();
+      const message = await this.e.discord.personalRoleNotice(
+        notice.channel_id,
+        {
+          content: `<@${PERSONAL_ROLE_CHANNEL_ADMIN_ID}>`,
+          embeds: [
+            {
+              title: XP_KO.personalRoles.channelNoticeTitle,
+              color: 0x49dccf,
+              description: XP_KO.personalRoles.channelNotice(
+                notice.user_id,
+                notice.role_id,
+                notice.amount_xp,
+              ),
+            },
+          ],
+        },
+        `p${notice.request_id}`,
+      );
+      if (!id(message?.id)) fail('UNAVAILABLE');
+      this.db
+        .prepare(
+          `
+        UPDATE xp_personal_role_notices SET state='sent',message_id=?,
+          notified_at=?,error_code=NULL WHERE guild_id=? AND request_id=?
+      `,
+        )
+        .run(message.id, this.e.clock(), this.e.guildId, notice.request_id);
+    } catch (error) {
+      this.db
+        .prepare(
+          `
+        UPDATE xp_personal_role_notices SET attempts=attempts+1,
+          available_at=?,error_code=? WHERE guild_id=? AND request_id=?
+      `,
+        )
+        .run(
+          this.e.clock() +
+            Math.min(300000, 5000 * 2 ** Math.min(notice.attempts, 6)),
+          error instanceof XpError ? error.code : 'DISCORD_DELIVERY_FAILED',
+          this.e.guildId,
+          notice.request_id,
+        );
+      this.diagnostic('PERSONAL_ROLE_NOTICE_FAILED', error, notice.user_id);
+    }
   }
 
   async ranking(context) {

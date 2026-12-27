@@ -164,6 +164,28 @@ restore XP erased by an account reset. Rankings contain clickable owner/role
 mentions without notifications.
 Personal-only owners can also open the shared-role ranking.
 
+The base management embed no longer contains promotion instructions.
+**갠역 상점** offers promotion, **나눔 한도 +1** (default 100,000 XP),
+and **전용 채널 개설** (default 500,000 XP). Configure each product's
+availability and prices on the personal-role dashboard. Quota purchases
+increase the registered limit by exactly one, up to 1,000; they require a
+registered shared role. Dedicated-channel purchases set the registration's
+channel flag and cannot be repeated while it is set. Administrators can edit
+this flag for existing channels. Actual channel creation remains manual.
+XP debit, settings-version increment, audit, receipt, and channel-notice enqueue
+are atomic. Confirmation-bound request keys prevent double charging on repeated
+clicks while allowing another quota purchase from a new confirmation.
+Channel purchases post a new message in the purchase channel mentioning only
+administrator `1448364184684200097`. Schema 34 adds only an indexed durable
+notice queue. Delivery verifies the channel and bot permissions (two fresh
+Discord reads and one message POST), supports threads, uses an enforced stable
+nonce, and retries with bounded backoff across restarts without buying again.
+No polling query runs when the queue is empty; the existing worker checks pending
+notices. Sent notices use the existing bounded 30-day cleanup; pending notices
+are preserved. Existing tables, product orders and other balances are untouched.
+Deploy schema-34 backend before this dashboard; no command re-registration
+is necessary for this update.
+
 Schema 29 adds only `xp_personal_role_moves` and its pending, cooldown and
 terminal-history indexes. Existing tables and balances are unchanged.
 Terminal records use the existing bounded 30-day history cleanup; unresolved

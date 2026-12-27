@@ -37,6 +37,14 @@ export const XP_ERRORS_KO = Object.freeze({
   PERSONAL_ROLE_BUSY:
     '다른 갠역 변경을 처리 중입니다. 잠시 후 다시 시도해 주세요.',
   PERSONAL_ROLE_NO_SHARED: '등록된 나눔역할이 없습니다.',
+  PERSONAL_ROLE_PRODUCT: '갠역 상점 상품을 다시 선택해 주세요.',
+  PERSONAL_ROLE_PRODUCT_DISABLED: '현재 판매 중지된 갠역 상점 상품입니다.',
+  PERSONAL_ROLE_MAXIMUM:
+    '나눔 인원 한도는 최대 1,000명입니다. 경험치를 차감하지 않았습니다.',
+  PERSONAL_ROLE_CHANNEL_OWNED:
+    '이미 전용 채널을 구매하거나 보유 중입니다. 경험치를 차감하지 않았습니다.',
+  PERSONAL_ROLE_NOTICE_CHANNEL:
+    '전용 채널 개설 알림을 보낼 수 없습니다. 봇의 채널 보기·메시지 보내기·링크 첨부 권한을 확인해 주세요.',
   PERSONAL_ROLE_LIMIT:
     '나눔 인원 한도에 도달했습니다. 기존 보유자의 역할을 제거한 뒤 다시 시도해 주세요.',
   PERSONAL_ROLE_NAME: '역할 이름을 1~100자로 입력해 주세요.',

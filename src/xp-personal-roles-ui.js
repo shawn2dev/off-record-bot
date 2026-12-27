@@ -22,8 +22,8 @@ const payload = (content, components = [], embeds = []) => ({
   embeds,
   allowedMentions: { parse: [] },
 });
-const custom = (action, userId, roleId, extra) =>
-  ['xppr', action, userId, roleId, extra]
+const custom = (action, userId, roleId, extra, requestId) =>
+  ['xppr', action, userId, roleId, extra, requestId]
     .filter((part) => part !== undefined)
     .join(':');
 const modalFieldId = (id, instanceId) =>
@@ -219,19 +219,104 @@ export async function personalRolePanel(service, context, roleId) {
         copy.ranking,
         custom('ranking', owner.userId, owner.personalRoleId),
       ),
+      button(copy.shop, custom('shop', owner.userId, owner.personalRoleId)),
     ),
   );
   return payload(copy.help, components, [
     {
       title: copy.title,
       color: selected.color || 0x49dccf,
-      description: copy.details(
-        roleId,
-        owner.maxRecipients,
-        context.settings.value.promotionCostXp,
-      ),
+      description: copy.details(roleId, owner.maxRecipients),
     },
   ]);
+}
+
+export async function personalRoleShopPanel(service, context, product) {
+  await service.role(context, context.owner.personalRoleId);
+  const selected =
+    product ?? (context.owner.sharedRoleId ? 'promotion' : 'channel');
+  if (!['promotion', 'quota', 'channel'].includes(selected))
+    fail('PERSONAL_ROLE_PRODUCT');
+  const shop = context.settings.value.shop;
+  const goods = [
+    {
+      id: 'promotion',
+      name: copy.promote,
+      cost: context.settings.value.promotionCostXp,
+      help: copy.promotionProduct,
+    },
+    {
+      id: 'quota',
+      name: copy.quota,
+      cost: shop.quotaCostXp,
+      help: copy.quotaProduct,
+    },
+    {
+      id: 'channel',
+      name: copy.channel,
+      cost: shop.channelCostXp,
+      help: copy.channelProduct,
+    },
+  ];
+  const item = goods.find((good) => good.id === selected);
+  const reason = !shop[`${selected}Enabled`]
+    ? 'PERSONAL_ROLE_PRODUCT_DISABLED'
+    : selected !== 'channel' && !context.owner.sharedRoleId
+      ? 'PERSONAL_ROLE_NO_SHARED'
+      : selected === 'quota' && context.owner.maxRecipients >= 1000
+        ? 'PERSONAL_ROLE_MAXIMUM'
+        : selected === 'channel' && context.owner.hasDedicatedChannel
+          ? 'PERSONAL_ROLE_CHANNEL_OWNED'
+          : null;
+  const purchase = button(
+    copy.shopBuy,
+    custom(
+      selected === 'promotion' ? 'promote' : `buy-${selected}`,
+      context.owner.userId,
+      selected === 'promotion'
+        ? context.owner.sharedRoleId
+        : context.owner.personalRoleId,
+    ),
+    1,
+  );
+  purchase.disabled = !!reason;
+  return payload(
+    [copy.shopHelp, reason ? XP_KO.errors[reason] : null]
+      .filter(Boolean)
+      .join('\n'),
+    [
+      row({
+        type: 3,
+        custom_id: custom(
+          'shop',
+          context.owner.userId,
+          context.owner.personalRoleId,
+        ),
+        placeholder: copy.shopChoose,
+        min_values: 1,
+        max_values: 1,
+        options: goods.map((good) => ({
+          label: good.name,
+          value: good.id,
+          description: copy.shopPrice(good.cost),
+          default: good.id === selected,
+        })),
+      }),
+      row(purchase),
+    ],
+    [
+      {
+        title: copy.shop,
+        color: 0x49dccf,
+        fields: goods.map((good) => ({
+          name: `${good.name} · ${copy.shopPrice(good.cost)}`,
+          value: good.help,
+          inline: false,
+        })),
+        footer: { text: item.name },
+      },
+    ],
+  );
 }
 
 export async function personalRoleIcon(attachment, fetcher = fetch) {
@@ -299,7 +384,7 @@ export async function handlePersonalRoleInteraction(
     const command = interaction.isChatInputCommand?.();
     const match = command
       ? null
-      : /^xppr:([A-Za-z-]+):(\d{17,20}):(\d{17,20})(?::(\d{1,10}|m\d{17,20}))?$/.exec(
+      : /^xppr:([A-Za-z-]+):(\d{17,20}):(\d{17,20})(?::(\d{1,10}|m\d{17,20}))?(?::(\d{17,20}))?$/.exec(
           interaction.customId ?? '',
         );
     if (!command && (!match || match[2] !== interaction.user.id))
@@ -340,7 +425,81 @@ export async function handlePersonalRoleInteraction(
       interaction.channel?.parentId,
     );
     let response;
-    if (action === 'panel' || action === 'choose') {
+    if (action === 'shop') {
+      response = await personalRoleShopPanel(
+        service,
+        context,
+        interaction.values?.[0],
+      );
+    } else if (['buy-quota', 'buy-channel'].includes(action)) {
+      const product = action.slice(4);
+      const cost = context.settings.value.shop[`${product}CostXp`];
+      response = payload(
+        '',
+        [
+          row(
+            button(
+              copy.shopConfirm,
+              custom(
+                `confirm-${product}`,
+                owner.userId,
+                owner.personalRoleId,
+                cost,
+                interaction.id,
+              ),
+              1,
+            ),
+            button(
+              copy.cancel,
+              custom('cancel', owner.userId, owner.personalRoleId),
+            ),
+          ),
+        ],
+        [
+          {
+            title: copy.shop,
+            color: 0x49dccf,
+            description: [
+              copy.shopPurchaseConfirm(copy[product], cost),
+              product === 'quota' ? copy.quotaProduct : copy.channelProduct,
+            ].join('\n\n'),
+          },
+        ],
+      );
+    } else if (['confirm-quota', 'confirm-channel'].includes(action)) {
+      if (!match[5]) fail('PERSONAL_ROLE_STALE');
+      phase = 'purchase';
+      const result = await service.purchase(
+        context,
+        match[5],
+        action.slice(8),
+        Number(match[4]),
+      );
+      response = payload(
+        '',
+        [],
+        [
+          {
+            title: copy.shop,
+            color: 0x49dccf,
+            description:
+              result.product === 'quota'
+                ? copy.quotaPurchased(result.amountXp, result.maxRecipients)
+                : copy.channelPurchased(result.amountXp),
+          },
+        ],
+      );
+      if (result.product === 'channel')
+        void service
+          .tick()
+          .catch((error) =>
+            service.diagnostic(
+              'PERSONAL_ROLE_NOTICE_WORKER_FAILED',
+              error,
+              owner.userId,
+            ),
+          );
+    } else if (action === 'panel' || action === 'choose') {
       if (action === 'choose') roleId = interaction.values?.[0];
       response = await personalRolePanel(service, context, roleId);
     } else if (

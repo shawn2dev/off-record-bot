@@ -2306,6 +2306,15 @@ export class XpEconomy {
 
   async runTick() {
     if (!this.closed && this.isAvailable())
+      void this.personalRoles
+        .tick()
+        .catch((error) =>
+          this.personalRoles.diagnostic(
+            'PERSONAL_ROLE_NOTICE_WORKER_FAILED',
+            error,
+          ),
+        );
+    if (!this.closed && this.isAvailable())
       void this.sanctions.tick().catch((error) =>
         recordXpDiagnostic(
           this.store,
@@ -2398,6 +2407,7 @@ export class XpEconomy {
         this.logs.running,
         this.forum.running,
         this.sanctions.running,
+        this.personalRoles.noticeRunning,
         ...this.casino.processing.values(),
       ].filter(Boolean),
     );

@@ -8,11 +8,13 @@ import { XpError } from '../src/xp-errors.js';
 import { migrateXpDatabase } from '../src/xp-migrations.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
 import { XP_KO } from '../src/xp-locale-ko.js';
+import { archiveXpHistory, HISTORY_RETENTION_MS } from '../src/xp-history.js';
 import {
   PERSONAL_ROLE_ACCESS_ID,
   SHARED_ROLE_UPPER_ID,
   SHARED_ROLE_LOWER_ID,
   PERSONAL_ROLE_COOLDOWN_MS,
+  PERSONAL_ROLE_CHANNEL_ADMIN_ID,
   XpPersonalRoles,
   validPersonalRoleSettings,
   sharedRoleRange,
@@ -188,6 +190,334 @@ describe('Personal and shared role management', () => {
     sinon.restore();
     await economy.close();
     store.close();
+  });
+
+  it('purchases cumulative quota upgrades atomically and replays a confirmation without another debit', async () => {
+    store.transaction(() =>
+      store.applyXp(guildId, alice, 300000000, {
+        kind: 'adjust',
+        key: 'shop-funds',
+        timestamp: now,
+      }),
+    );
+    const service = economy.personalRoles;
+    const context = await authorize();
+    const key = request();
+    const initial = balance();
+    const first = await service.purchase(context, key, 'quota', 100000);
+    assert.equal(first.maxRecipients, 3);
+    assert.equal(balance(), initial - 100000000);
+    assert.deepEqual(
+      await service.purchase(context, key, 'quota', 100000),
+      first,
+    );
+    assert.equal(balance(), initial - 100000000);
+    const second = await service.purchase(
+      await authorize(),
+      request(),
+      'quota',
+      100000,
+    );
+    assert.equal(second.maxRecipients, 4);
+    assert.equal(balance(), initial - 200000000);
+    assert.equal(service.settings().version, context.settings.version + 2);
+    assert.equal(
+      store.database
+        .prepare("SELECT count(*) AS n FROM xp_ledger WHERE kind='purchase'")
+        .get().n,
+      2,
+    );
+    await rejected(
+      economy.execute('settings.update', XP_OWNER_ID, {
+        section: 'personalroles',
+        version: context.settings.version,
+        patch: { owners: context.settings.value.owners },
+      }),
+      'SETTINGS_CONFLICT',
+    );
+    members.get(bob).roleIds = [shared];
+    members.get(bot).roleIds = [shared];
+    await service.share(await authorize(), alice, false);
+    assert.deepEqual(members.get(alice).roleIds, [shared]);
+  });
+
+  it('rejects unavailable, stale, capped and unaffordable shop purchases without changing XP or registration', async () => {
+    const service = economy.personalRoles;
+    const initial = balance();
+    await rejected(
+      service.purchase(await authorize(), request(), 'channel', 500000),
+      'INVALID_BALANCE',
+    );
+    assert.equal(service.registration(alice).hasDedicatedChannel, false);
+    assert.equal(
+      store.database
+        .prepare('SELECT count(*) AS n FROM xp_personal_role_notices')
+        .get().n,
+      0,
+    );
+    const shop = service.settings().value.shop;
+    await save({ shop: { ...shop, quotaEnabled: false } });
+    await rejected(
+      service.purchase(await authorize(), request(), 'quota', 100000),
+      'PERSONAL_ROLE_PRODUCT_DISABLED',
+    );
+    await save({ shop: { ...shop, quotaCostXp: 100001 } });
+    await rejected(
+      service.purchase(await authorize(), request(), 'quota', 100000),
+      'PERSONAL_ROLE_STALE',
+    );
+    await save({
+      shop,
+      owners: [{ ...service.registration(alice), maxRecipients: 1000 }],
+    });
+    await rejected(
+      service.purchase(await authorize(), request(), 'quota', 100000),
+      'PERSONAL_ROLE_MAXIMUM',
+    );
+    await save({
+      owners: [{ ...service.registration(alice), sharedRoleId: null }],
+    });
+    await rejected(
+      service.purchase(await authorize(), request(), 'quota', 100000),
+      'PERSONAL_ROLE_NO_SHARED',
+    );
+    assert.equal(balance(), initial);
+    assert.equal(
+      store.database
+        .prepare(
+          "SELECT count(*) AS n FROM xp_requests WHERE action='personalroles.purchase'",
+        )
+        .get().n,
+      0,
+    );
+  });
+
+  it('records a dedicated-channel purchase once and retries its new administrator notice after restart', async () => {
+    store.transaction(() =>
+      store.applyXp(guildId, alice, 1000000000, {
+        kind: 'adjust',
+        key: 'channel-funds',
+        timestamp: now,
+      }),
+    );
+    const service = economy.personalRoles;
+    const context = await authorize();
+    const key = request();
+    const initial = balance();
+    const result = await service.purchase(context, key, 'channel', 500000);
+    assert.equal(result.hasDedicatedChannel, true);
+    assert.equal(service.registration(alice).hasDedicatedChannel, true);
+    assert.equal(balance(), initial - 500000000);
+    assert.deepEqual(
+      await service.purchase(context, key, 'channel', 500000),
+      result,
+    );
+    await rejected(
+      service.purchase(await authorize(), request(), 'channel', 500000),
+      'PERSONAL_ROLE_CHANNEL_OWNED',
+    );
+    const attempts = [];
+    discord.personalRoleNotice = async (...args) => {
+      attempts.push(args);
+      if (attempts.length === 1)
+        throw Object.assign(new Error(), { code: 50013 });
+      return { id: bob };
+    };
+    await Promise.all([service.tick(), service.tick()]);
+    assert.equal(attempts.length, 1);
+    assert.equal(
+      store.database
+        .prepare('SELECT attempts FROM xp_personal_role_notices')
+        .get().attempts,
+      1,
+    );
+    assert.ok(
+      store.database
+        .prepare(
+          "SELECT 1 FROM xp_audit WHERE json_extract(details_json,'$.code')='PERSONAL_ROLE_NOTICE_FAILED'",
+        )
+        .get(),
+    );
+    now += 5000;
+    const restored = new XpPersonalRoles(economy);
+    await restored.tick();
+    await restored.tick();
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[0][0], channel);
+    assert.equal(
+      attempts[0][1].content,
+      `<@${PERSONAL_ROLE_CHANNEL_ADMIN_ID}>`,
+    );
+    assert.match(
+      attempts[0][1].embeds[0].description,
+      new RegExp(`<@${alice}>`),
+    );
+    assert.equal(attempts[0][2], `p${key}`);
+    assert.equal(attempts[1][2], attempts[0][2]);
+    assert.equal(
+      store.database.prepare('SELECT state FROM xp_personal_role_notices').get()
+        .state,
+      'sent',
+    );
+    assert.equal(balance(), initial - 500000000);
+    assert.equal(service.registration(alice).maxRecipients, 2);
+    assert.deepEqual(calls, []);
+  });
+
+  it('shows three personal-shop products and binds purchase receipts to the confirmation, not each click', async () => {
+    const initial = interaction();
+    const handle = (value) =>
+      handlePersonalRoleInteraction(
+        economy.personalRoles,
+        value,
+        { active: true },
+        () => false,
+      );
+    await handle(initial);
+    assert.doesNotMatch(initial.response.embeds[0].description, /순서 상승/);
+    assert.ok(
+      initial.response.components
+        .flatMap((control) => control.components)
+        .some((control) => control.label === XP_KO.personalRoles.shop),
+    );
+    assert.ok(
+      initial.response.components.every(
+        (control) => control.components.length <= 5,
+      ),
+    );
+    const shop = interaction(`xppr:shop:${alice}:${personal}`, {
+      values: ['quota'],
+    });
+    await handle(shop);
+    assert.equal(shop.response.embeds[0].fields.length, 3);
+    assert.deepEqual(
+      shop.response.components[0].components[0].options.map(
+        (option) => option.value,
+      ),
+      ['promotion', 'quota', 'channel'],
+    );
+    const buy = interaction(
+      shop.response.components[1].components[0].custom_id,
+    );
+    await handle(buy);
+    const customId = buy.response.components[0].components[0].custom_id;
+    assert.ok(customId.endsWith(`:${buy.id}`));
+    assert.ok(customId.length <= 100);
+    const confirm = interaction(customId);
+    await handle(confirm);
+    assert.match(confirm.response.embeds[0].description, /나눔 인원 한도: 3명/);
+    assert.equal(balance(), 0);
+    const repeat = interaction(customId);
+    await handle(repeat);
+    assert.deepEqual(repeat.response, confirm.response);
+    assert.equal(economy.personalRoles.registration(alice).maxRecipients, 3);
+    assert.equal(balance(), 0);
+    const forged = interaction(customId, { user: { id: bob } });
+    await handle(forged);
+    assert.equal(forged.response.content, XP_KO.errors.PERSONAL_ROLE_STALE);
+  });
+
+  it('archives sent channel notices while preserving unresolved notifications', async () => {
+    store.transaction(() =>
+      store.applyXp(guildId, alice, 1000000000, {
+        kind: 'adjust',
+        key: 'notice-funds',
+        timestamp: now,
+      }),
+    );
+    const service = economy.personalRoles;
+    const first = request();
+    await service.purchase(await authorize(), first, 'channel', 500000);
+    store.database
+      .prepare(
+        "UPDATE xp_personal_role_notices SET state='sent',notified_at=? WHERE request_id=?",
+      )
+      .run(now - HISTORY_RETENTION_MS - 1, first);
+    await save({
+      owners: [{ ...service.registration(alice), hasDedicatedChannel: false }],
+    });
+    const pending = request();
+    await service.purchase(await authorize(), pending, 'channel', 500000);
+    store.transaction(() => archiveXpHistory(store.database, now));
+    assert.deepEqual(
+      store.database
+        .prepare('SELECT request_id FROM xp_personal_role_notices')
+        .all()
+        .map((row) => row.request_id),
+      [pending],
+    );
+  });
+
+  it('adds only an empty indexed notice queue when migrating schema 33', () => {
+    store.database.exec(
+      'DROP TABLE xp_personal_role_notices; PRAGMA user_version=33;',
+    );
+    const tables = store.database
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
+      )
+      .all()
+      .map(({ name }) => name);
+    const rows = tables.map((table) =>
+      store.database.prepare(`SELECT * FROM "${table}"`).all(),
+    );
+    migrateXpDatabase(store.database);
+    assert.equal(
+      store.database.prepare('PRAGMA user_version').get().user_version,
+      34,
+    );
+    tables.forEach((table, index) =>
+      assert.deepEqual(
+        store.database.prepare(`SELECT * FROM "${table}"`).all(),
+        rows[index],
+        table,
+      ),
+    );
+    assert.equal(
+      store.database
+        .prepare('SELECT count(*) AS n FROM xp_personal_role_notices')
+        .get().n,
+      0,
+    );
+    assert.match(
+      store.database
+        .prepare(
+          "EXPLAIN QUERY PLAN SELECT * FROM xp_personal_role_notices WHERE guild_id=? AND state='pending' AND available_at<=? ORDER BY available_at,request_id LIMIT 1",
+        )
+        .all(guildId, now)
+        .map(({ detail }) => detail)
+        .join(' '),
+      /xp_personal_role_notice_pending/,
+    );
+  });
+
+  it('validates shop settings and optional dedicated-channel flags without rejecting legacy registrations', () => {
+    assert.equal(validPersonalRoleSettings(configuration()), true);
+    const value = economy.personalRoles.settings().value;
+    assert.equal(validPersonalRoleSettings(value), true);
+    assert.equal(value.shop.quotaCostXp, 100000);
+    assert.equal(value.shop.channelCostXp, 500000);
+    assert.equal(
+      validPersonalRoleSettings({
+        ...value,
+        shop: { ...value.shop, channelCostXp: 0 },
+      }),
+      false,
+    );
+    assert.equal(
+      validPersonalRoleSettings({
+        ...value,
+        shop: { ...value.shop, quotaEnabled: 'true' },
+      }),
+      false,
+    );
+    assert.equal(
+      validPersonalRoleSettings({
+        ...value,
+        owners: [{ ...value.owners[0], hasDedicatedChannel: 'true' }],
+      }),
+      false,
+    );
   });
 
   it('requires dashboard registration rather than an eligibility role and honors channel parents', async () => {

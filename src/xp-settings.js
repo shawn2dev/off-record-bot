@@ -86,7 +86,18 @@ const defaults = {
   casinoban: { adminRoleIds: [] },
   nickname: { enabled: false, template: '[lv.{레벨}]', excludedRoleIds: [] },
   levelroles: { enabled: false, rules: [] },
-  personalroles: { owners: [], channelIds: [], promotionCostXp: 25000 },
+  personalroles: {
+    owners: [],
+    channelIds: [],
+    promotionCostXp: 25000,
+    shop: {
+      quotaCostXp: 100000,
+      channelCostXp: 500000,
+      promotionEnabled: true,
+      quotaEnabled: true,
+      channelEnabled: true,
+    },
+  },
   sanctions: {
     banThreshold: 0,
     verbalCheckRoles: [],

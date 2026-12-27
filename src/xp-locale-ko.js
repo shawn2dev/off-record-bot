@@ -162,6 +162,29 @@ export const XP_KO = Object.freeze({
     remove: '나눔역할 제거',
     ranking: '나눔역 순위',
     promote: '나눔역 순서 상승',
+    shop: '갠역 상점',
+    shopChoose: '상품 선택',
+    shopBuy: '구매',
+    shopConfirm: '구매 확인',
+    quota: '나눔 한도 +1',
+    channel: '전용 채널 개설',
+    shopHelp: '상품을 선택하고 구매를 진행해 주세요.',
+    promotionProduct:
+      '나눔역 순서를 한 칸 올립니다. 성공 후 12시간에 한 번 구매할 수 있습니다.',
+    quotaProduct:
+      '나눔 인원 한도가 1명 늘어납니다. 반복 구매할 수 있으며 최대 1,000명까지 가능합니다.',
+    channelProduct:
+      '전용 채널 개설을 신청합니다. 구매 후 관리자에게 알림이 전송되며, 관리자가 실제 채널을 개설합니다.',
+    shopPrice: (cost) => `${numberValue(cost)}xp`,
+    shopPurchaseConfirm: (name, cost) =>
+      `${name} 상품을 ${numberValue(cost)}xp에 구매할까요?`,
+    quotaPurchased: (cost, maximum) =>
+      `나눔 한도 +1 상품을 구매했습니다.\n사용 경험치: ${numberValue(cost)}xp\n나눔 인원 한도: ${numberValue(maximum)}명`,
+    channelPurchased: (cost) =>
+      `전용 채널 개설 상품을 구매했습니다.\n사용 경험치: ${numberValue(cost)}xp\n전용 채널 구매 상태를 반영했습니다. 관리자 개설 알림이 전송되며, 실패하면 자동 재시도합니다.`,
+    channelNoticeTitle: '전용 채널 개설 요청',
+    channelNotice: (userId, roleId, cost) =>
+      `구매자: <@${userId}>\n개인역할: <@&${roleId}>\n사용 경험치: ${numberValue(cost)}xp\n구매 완료 · 관리자의 전용 채널 개설이 필요합니다.`,
     confirm: '순서 상승 확인',
     cancel: '취소',
     next: '다음',
@@ -192,8 +215,8 @@ export const XP_KO = Object.freeze({
     emptyRanking: '등록된 나눔역할이 없습니다.',
     unregisteredOwner: '미등록 주인',
     help: '이름·색상·아이콘을 변경할 역할을 선택해 주세요. 색상을 두 개 입력하면 그라데이션이 적용됩니다.',
-    details: (roleId, maxRecipients, cost) =>
-      `편집 중: <@&${roleId}>\n나눔 한도: ${numberValue(maxRecipients)}명\n순서 상승: ${numberValue(cost)}xp · 성공 후 12시간에 한 번`,
+    details: (roleId, maxRecipients) =>
+      `편집 중: <@&${roleId}>\n나눔 한도: ${numberValue(maxRecipients)}명`,
     promotionConfirm: (cost) =>
       `나눔역할 순서를 한 칸 올릴까요?\n성공하면 ${numberValue(cost)}xp를 사용하며, 12시간 뒤 다시 사용할 수 있습니다.`,
     promoted: (cost) =>

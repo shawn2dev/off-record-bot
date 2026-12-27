@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 33;
+const SCHEMA_VERSION = 34;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -923,6 +923,22 @@ export function migrateXpDatabase(database, onBalanceRounded) {
         CREATE INDEX xp_sanction_history ON xp_sanction_events(guild_id,user_id,id DESC);
         CREATE INDEX xp_sanction_server_history ON xp_sanction_events(guild_id,id DESC);
         CREATE INDEX xp_sanction_pending ON xp_sanction_events(guild_id,state,id);
+      `);
+    if (version < 34)
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_personal_role_notices (
+          guild_id TEXT NOT NULL,request_id TEXT NOT NULL,user_id TEXT NOT NULL,
+          role_id TEXT NOT NULL,channel_id TEXT NOT NULL,amount_xp INTEGER NOT NULL
+            CHECK(amount_xp BETWEEN 1 AND 1000000000),
+          state TEXT NOT NULL CHECK(state IN ('pending','sent')),
+          attempts INTEGER NOT NULL DEFAULT 0,available_at INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,message_id TEXT,notified_at INTEGER,error_code TEXT,
+          PRIMARY KEY(guild_id,request_id)
+        );
+        CREATE INDEX IF NOT EXISTS xp_personal_role_notice_pending
+          ON xp_personal_role_notices(guild_id,state,available_at,request_id);
+        CREATE INDEX IF NOT EXISTS xp_personal_role_notice_history
+          ON xp_personal_role_notices(notified_at) WHERE state='sent';
       `);
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {

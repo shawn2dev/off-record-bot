@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { XP_OWNER_ID } from './xp-settings.js';
 import { forumPostHasMedia } from './xp-forum-rewards.js';
 import { sealQuizToken, openQuizToken, quizCommand } from './xp-quiz.js';
+import { PERSONAL_ROLE_CHANNEL_ADMIN_ID } from './xp-personal-roles.js';
 
 function mentionRoles(body) {
   const roles = (body.allowed_mentions?.roles ?? []).filter((id) =>
@@ -514,6 +515,43 @@ export function createXpDiscord(client, guildId, store) {
           body: {
             ...body,
             allowed_mentions: { parse: [], replied_user: false },
+          },
+          signal,
+        }),
+      );
+    },
+    async personalRoleNotice(channelId, body, nonce) {
+      const [channel, self] = await bounded(() =>
+        Promise.all([
+          client.channels.fetch(channelId, { force: true }),
+          guild().members.fetchMe({ force: true }),
+        ]),
+      );
+      if (
+        channel?.guildId !== guildId ||
+        (!logType(channel) && !channel?.isThread?.()) ||
+        !channel
+          .permissionsFor(self)
+          ?.has([
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.EmbedLinks,
+            channel.isThread?.()
+              ? PermissionFlagsBits.SendMessagesInThreads
+              : PermissionFlagsBits.SendMessages,
+          ])
+      )
+        throw new XpError('PERSONAL_ROLE_NOTICE_CHANNEL');
+      return bounded((signal) =>
+        client.rest.post(Routes.channelMessages(channelId), {
+          body: {
+            ...body,
+            allowed_mentions: {
+              parse: [],
+              users: [PERSONAL_ROLE_CHANNEL_ADMIN_ID],
+              replied_user: false,
+            },
+            nonce,
+            enforce_nonce: true,
           },
           signal,
         }),

@@ -196,6 +196,13 @@ export class XpStore {
       )
       .get(guildId, section);
     const value = row ? JSON.parse(row.value_json) : fallback;
+    if (section === 'personalroles') {
+      if (!Object.hasOwn(value, 'shop')) value.shop = fallback.shop;
+      value.owners = value.owners.map((owner) => ({
+        hasDedicatedChannel: false,
+        ...owner,
+      }));
+    }
     if (section === 'sanctions' && !Object.hasOwn(value, 'verbalCheckRoles'))
       value.verbalCheckRoles = fallback.verbalCheckRoles;
     if (

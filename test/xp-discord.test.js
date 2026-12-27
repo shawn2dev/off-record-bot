@@ -18,6 +18,67 @@ import { diagnosticError } from '../src/xp-audit.js';
 import { DEFAULT_BLOCKED_ROLE_PERMISSIONS } from '../src/xp-role-policy.js';
 
 describe('Owner guild administration Discord adapter', () => {
+  it('posts personal-role channel notices as new messages with only the configured user mention, including threads', async () => {
+    const administrator = '1448364184684200097';
+    const messages = [];
+    const self = {};
+    const channel = {
+      id: '888888888888888888',
+      guildId,
+      type: ChannelType.GuildText,
+      isThread: () => false,
+      permissionsFor: () =>
+        new PermissionsBitField([
+          PermissionFlagsBits.ViewChannel,
+          PermissionFlagsBits.EmbedLinks,
+          PermissionFlagsBits.SendMessages,
+          PermissionFlagsBits.SendMessagesInThreads,
+        ]),
+    };
+    const guild = { available: true, members: { fetchMe: async () => self } };
+    const client = {
+      isReady: () => true,
+      guilds: { cache: new Map([[guildId, guild]]) },
+      channels: { fetch: async () => channel },
+      rest: {
+        post: async (...args) => {
+          messages.push(args);
+          return { id: channel.id };
+        },
+      },
+    };
+    const discord = createXpDiscord(client, guildId);
+    const body = {
+      content: `<@${administrator}>`,
+      allowed_mentions: {
+        parse: ['everyone'],
+        users: [XP_OWNER_ID],
+        roles: [guildId],
+      },
+    };
+    await discord.personalRoleNotice(channel.id, body, 'p123456789012345678');
+    channel.type = ChannelType.PublicThread;
+    channel.isThread = () => true;
+    await discord.personalRoleNotice(channel.id, body, 'p123456789012345678');
+    expect(messages).to.have.length(2);
+    expect(messages[0][0]).to.equal(`/channels/${channel.id}/messages`);
+    expect(messages[0][1].body.allowed_mentions).to.deep.equal({
+      parse: [],
+      users: [administrator],
+      replied_user: false,
+    });
+    expect(messages[1][1].body.nonce).to.equal(messages[0][1].body.nonce);
+    expect(messages[1][1].body.enforce_nonce).to.equal(true);
+    channel.guildId = XP_OWNER_ID;
+    let caught;
+    try {
+      await discord.personalRoleNotice(channel.id, body, 'p123456789012345678');
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.code).to.equal('PERSONAL_ROLE_NOTICE_CHANNEL');
+    expect(messages).to.have.length(2);
+  });
   it('fetches destination guild and owner freshly and registers commands only in the specified guild', async () => {
     const calls = [];
     const guild = {
