@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { XP_OWNER_ID } from './xp-settings.js';
 import { forumPostHasMedia } from './xp-forum-rewards.js';
 import { sealQuizToken, openQuizToken, quizCommand } from './xp-quiz.js';
-import { PERSONAL_ROLE_CHANNEL_ADMIN_ID } from './xp-personal-roles.js';
+import { PERSONAL_ROLE_CHANNEL_ADMIN_ROLE_ID } from './xp-personal-roles.js';
 
 function mentionRoles(body) {
   const roles = (body.allowed_mentions?.roles ?? []).filter((id) =>
@@ -547,7 +547,7 @@ export function createXpDiscord(client, guildId, store) {
             ...body,
             allowed_mentions: {
               parse: [],
-              users: [PERSONAL_ROLE_CHANNEL_ADMIN_ID],
+              roles: [PERSONAL_ROLE_CHANNEL_ADMIN_ROLE_ID],
               replied_user: false,
             },
             nonce,

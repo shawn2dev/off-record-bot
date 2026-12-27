@@ -218,7 +218,7 @@ export async function personalRolePanel(service, context, roleId) {
     ),
   );
   const sharedControls = owner.sharedRoleId
-    ? ['promote', 'give', 'remove'].map((action) =>
+    ? ['give', 'remove'].map((action) =>
         button(copy[action], custom(action, owner.userId, owner.sharedRoleId)),
       )
     : [];
@@ -405,12 +405,16 @@ export async function handlePersonalRoleInteraction(
       fail(
         shopActions.has(action)
           ? 'PERSONAL_ROLE_OTHER_SHOP'
-          : 'PERSONAL_ROLE_STALE',
+          : 'PERSONAL_ROLE_OTHER_CONTROL',
       );
     let roleId = command ? null : match[3];
     const openingModal =
       interaction.isButton?.() && ['name', 'color', 'icon'].includes(action);
-    if (!openingModal) await interaction.deferReply();
+    const updatingMessage = !command && Boolean(interaction.message);
+    if (!openingModal) {
+      if (updatingMessage) await interaction.deferUpdate();
+      else await interaction.deferReply();
+    }
     phase = 'authorization';
     const owner = localAccess(
       service,
@@ -686,6 +690,32 @@ export async function handlePersonalRoleInteraction(
         controls.length ? [row(...controls)] : [],
       );
     } else fail('PERSONAL_ROLE_STALE');
+    if (updatingMessage && (shopActions.has(action) || !response.embeds.length))
+      response.components.push(
+        row(
+          button(copy.title, custom('panel', owner.userId, roleId)),
+          ...(shopActions.has(action) && action !== 'shop'
+            ? [
+                button(
+                  copy.shop,
+                  custom('shop', owner.userId, owner.personalRoleId),
+                ),
+              ]
+            : []),
+        ),
+      );
+    if (updatingMessage && !response.embeds.length && response.content)
+      response = {
+        ...response,
+        content: '',
+        embeds: [
+          {
+            title: shopActions.has(action) ? copy.shop : copy.title,
+            color: 0x49dccf,
+            description: response.content,
+          },
+        ],
+      };
     phase = 'result-reply';
     await interaction.editReply(response);
   } catch (error) {
@@ -719,7 +749,10 @@ export async function handlePersonalRoleInteraction(
         : XP_KO.commandFailure,
     );
     const privateError =
-      error instanceof XpError && error.code === 'PERSONAL_ROLE_OTHER_SHOP';
+      error instanceof XpError &&
+      ['PERSONAL_ROLE_OTHER_SHOP', 'PERSONAL_ROLE_OTHER_CONTROL'].includes(
+        error.code,
+      );
     if (privateError) response.flags = MessageFlags.Ephemeral;
     try {
       if (privateError && (interaction.deferred || interaction.replied))

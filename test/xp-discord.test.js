@@ -18,7 +18,7 @@ import { diagnosticError } from '../src/xp-audit.js';
 import { DEFAULT_BLOCKED_ROLE_PERMISSIONS } from '../src/xp-role-policy.js';
 
 describe('Owner guild administration Discord adapter', () => {
-  it('posts personal-role channel notices as new messages with only the configured user mention, including threads', async () => {
+  it('posts personal-role channel notices as new messages with only the configured role mention, including threads', async () => {
     const administrator = '1448364184684200097';
     const messages = [];
     const self = {};
@@ -49,7 +49,7 @@ describe('Owner guild administration Discord adapter', () => {
     };
     const discord = createXpDiscord(client, guildId);
     const body = {
-      content: `<@${administrator}>`,
+      content: `<@&${administrator}>`,
       allowed_mentions: {
         parse: ['everyone'],
         users: [XP_OWNER_ID],
@@ -64,7 +64,7 @@ describe('Owner guild administration Discord adapter', () => {
     expect(messages[0][0]).to.equal(`/channels/${channel.id}/messages`);
     expect(messages[0][1].body.allowed_mentions).to.deep.equal({
       parse: [],
-      users: [administrator],
+      roles: [administrator],
       replied_user: false,
     });
     expect(messages[1][1].body.nonce).to.equal(messages[0][1].body.nonce);

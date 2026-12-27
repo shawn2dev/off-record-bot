@@ -14,7 +14,7 @@ import {
   SHARED_ROLE_UPPER_ID,
   SHARED_ROLE_LOWER_ID,
   PERSONAL_ROLE_COOLDOWN_MS,
-  PERSONAL_ROLE_CHANNEL_ADMIN_ID,
+  PERSONAL_ROLE_CHANNEL_ADMIN_ROLE_ID,
   XpPersonalRoles,
   validPersonalRoleSettings,
   sharedRoleRange,
@@ -85,6 +85,10 @@ describe('Personal and shared role management', () => {
       this.deferred = true;
       this.deferValue = value;
     },
+    async deferUpdate() {
+      this.deferred = true;
+      this.updated = true;
+    },
     async editReply(value) {
       this.response = value;
     },
@@ -97,6 +101,18 @@ describe('Personal and shared role management', () => {
     },
     ...extra,
   });
+  const messageInteraction = (customId, message, extra = {}) =>
+    interaction(customId, {
+      message,
+      async deferReply() {
+        assert.fail('Message-originated interactions must not create replies');
+      },
+      async editReply(value) {
+        this.response = value;
+        Object.assign(message, value);
+      },
+      ...extra,
+    });
   beforeEach(async () => {
     now = Date.UTC(2026, 11, 23);
     sequence = 0;
@@ -285,7 +301,7 @@ describe('Personal and shared role management', () => {
     }
   });
 
-  it('privately explains other-user shop controls before authorization, deferral or purchasing', async () => {
+  it('privately explains all other-user management controls before authorization, acknowledgment or mutation', async () => {
     const service = economy.personalRoles;
     const authorizeSpy = sinon.spy(service, 'authorize');
     const initial = balance();
@@ -296,11 +312,32 @@ describe('Personal and shared role management', () => {
       'promote',
       'confirm-quota',
       'confirm-channel',
+      'confirm',
+      'cancel',
+      'panel',
+      'choose',
+      'name',
+      'color',
+      'icon',
+      'give',
+      'remove',
+      'give-submit',
+      'remove-submit',
+      'ranking',
+      'name-submit',
+      'color-submit',
+      'icon-submit',
     ]) {
+      const message = {
+        id: request(),
+        embeds: [{ title: XP_KO.personalRoles.title }],
+      };
+      const original = structuredClone(message);
       const other = interaction(
         `xppr:${action}:${alice}:${personal}:100000:${request()}`,
         {
           user: { id: bob },
+          message,
         },
       );
       await handlePersonalRoleInteraction(
@@ -311,10 +348,26 @@ describe('Personal and shared role management', () => {
       );
       assert.equal(
         other.response.content,
-        XP_KO.errors.PERSONAL_ROLE_OTHER_SHOP,
+        XP_KO.errors[
+          [
+            'shop',
+            'buy-quota',
+            'buy-channel',
+            'promote',
+            'confirm-quota',
+            'confirm-channel',
+            'confirm',
+            'cancel',
+          ].includes(action)
+            ? 'PERSONAL_ROLE_OTHER_SHOP'
+            : 'PERSONAL_ROLE_OTHER_CONTROL'
+        ],
       );
       assert.equal(other.response.flags, 64);
       assert.equal(other.deferred, undefined);
+      assert.equal(other.updated, undefined);
+      assert.equal(other.modal, undefined);
+      assert.deepEqual(message, original);
       assert.deepEqual(other.response.allowedMentions, { parse: [] });
     }
     assert.equal(authorizeSpy.callCount, 0);
@@ -328,6 +381,215 @@ describe('Personal and shared role management', () => {
         .get().n,
       0,
     );
+  });
+
+  for (const product of ['quota', 'channel']) {
+    it(`updates the original shop through ${product} selection, confirmation and repeat clicks`, async () => {
+      if (product === 'channel')
+        store.transaction(() =>
+          store.applyXp(guildId, alice, 500000000, {
+            kind: 'adjust',
+            key: 'shop-funds',
+            timestamp: now,
+          }),
+        );
+      const initial = balance();
+      const message = {
+        id: request(),
+        embeds: [{ title: XP_KO.personalRoles.shop }],
+      };
+      const messageId = message.id;
+      const handle = (value) =>
+        handlePersonalRoleInteraction(
+          economy.personalRoles,
+          value,
+          { active: true },
+          () => false,
+        );
+      const select = messageInteraction(
+        `xppr:shop:${alice}:${personal}`,
+        message,
+        {
+          isButton: () => false,
+          isStringSelectMenu: () => true,
+          values: [product],
+        },
+      );
+      await handle(select);
+      const buy = messageInteraction(
+        message.components[1].components[0].custom_id,
+        message,
+      );
+      await handle(buy);
+      const customId = message.components[0].components[0].custom_id;
+      assert.ok(customId.endsWith(`:${buy.id}`));
+      const confirm = messageInteraction(customId, message);
+      await handle(confirm);
+      const repeat = messageInteraction(customId, message);
+      await handle(repeat);
+      for (const value of [select, buy, confirm, repeat]) {
+        assert.equal(value.updated, true);
+        assert.equal(value.replied, undefined);
+        assert.equal(value.message, message);
+        assert.equal(value.response.embeds[0].title, XP_KO.personalRoles.shop);
+      }
+      assert.equal(message.id, messageId);
+      assert.deepEqual(repeat.response, confirm.response);
+      assert.equal(
+        balance(),
+        initial - (product === 'quota' ? 100000000 : 500000000),
+      );
+      assert.equal(
+        economy.personalRoles.registration(alice).maxRecipients,
+        product === 'quota' ? 3 : 2,
+      );
+      assert.equal(
+        economy.personalRoles.registration(alice).hasDedicatedChannel,
+        product === 'channel',
+      );
+      const back = messageInteraction(
+        message.components.at(-1).components[0].custom_id,
+        message,
+      );
+      await handle(back);
+      assert.equal(back.updated, true);
+      assert.equal(message.embeds[0].title, XP_KO.personalRoles.title);
+      assert.equal(message.id, messageId);
+    });
+  }
+
+  it('keeps promotion confirmation, cancellation and results in the original shop embed', async () => {
+    const handle = (value) =>
+      handlePersonalRoleInteraction(
+        economy.personalRoles,
+        value,
+        { active: true },
+        () => false,
+      );
+    for (const action of ['cancel', 'confirm']) {
+      const message = {
+        id: request(),
+        embeds: [{ title: XP_KO.personalRoles.shop }],
+      };
+      const messageId = message.id;
+      const select = messageInteraction(
+        `xppr:shop:${alice}:${personal}`,
+        message,
+        {
+          isButton: () => false,
+          isStringSelectMenu: () => true,
+          values: ['promotion'],
+        },
+      );
+      await handle(select);
+      const buy = messageInteraction(
+        message.components[1].components[0].custom_id,
+        message,
+      );
+      await handle(buy);
+      const finish = messageInteraction(
+        message.components[0].components[action === 'confirm' ? 0 : 1]
+          .custom_id,
+        message,
+      );
+      await handle(finish);
+      for (const value of [select, buy, finish]) {
+        assert.equal(value.updated, true);
+        assert.equal(value.replied, undefined);
+        if (value !== select) assert.equal(value.response.content, '');
+        assert.equal(value.response.embeds[0].title, XP_KO.personalRoles.shop);
+      }
+      assert.equal(message.id, messageId);
+      assert.equal(balance(), action === 'cancel' ? 100000000 : 75000000);
+    }
+    assert.equal(calls.filter(([action]) => action === 'promote').length, 1);
+  });
+
+  it('updates role selection, recipient selectors and ranking within the same management message', async () => {
+    const message = {
+      id: request(),
+      embeds: [{ title: XP_KO.personalRoles.title }],
+    };
+    const messageId = message.id;
+    const handle = async (action, extra = {}) => {
+      const value = messageInteraction(
+        `xppr:${action}:${alice}:${shared}`,
+        message,
+        extra,
+      );
+      await handlePersonalRoleInteraction(
+        economy.personalRoles,
+        value,
+        { active: true },
+        () => false,
+      );
+      assert.equal(value.updated, true);
+      assert.equal(value.replied, undefined);
+      assert.equal(message.id, messageId);
+      if (action !== 'choose') assert.equal(value.response.content, '');
+      assert.equal(value.response.embeds[0].title, XP_KO.personalRoles.title);
+      return value;
+    };
+    await handle('choose', { isButton: () => false, values: [shared] });
+    await handle('give');
+    await handle('give-submit', { isButton: () => false, values: [bob] });
+    assert.ok(members.get(bob).roleIds.includes(shared));
+    await handle('remove');
+    await handle('remove-submit', { isButton: () => false, values: [bob] });
+    assert.equal(members.get(bob).roleIds.includes(shared), false);
+    const ranking = await handle('ranking');
+    assert.match(
+      ranking.response.embeds[0].description,
+      new RegExp(`<@${alice}>`),
+    );
+    const back = messageInteraction(
+      message.components.at(-1).components[0].custom_id,
+      message,
+    );
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      back,
+      { active: true },
+      () => false,
+    );
+    assert.equal(back.updated, true);
+    assert.ok(
+      message.components
+        .flatMap((control) => control.components)
+        .some((control) => control.label === XP_KO.personalRoles.shop),
+    );
+    assert.equal(message.id, messageId);
+  });
+
+  it('opens a modal without deferral and updates its originating management message on submit', async () => {
+    const message = {
+      id: request(),
+      embeds: [{ title: XP_KO.personalRoles.title }],
+    };
+    const messageId = message.id;
+    const handle = (value) =>
+      handlePersonalRoleInteraction(
+        economy.personalRoles,
+        value,
+        { active: true },
+        () => false,
+      );
+    const open = messageInteraction(`xppr:name:${alice}:${personal}`, message);
+    await handle(open);
+    assert.ok(open.modal);
+    assert.equal(open.deferred, undefined);
+    const submit = messageInteraction(open.modal.custom_id, message, {
+      isButton: () => false,
+      isModalSubmit: () => true,
+      isFromMessage: () => true,
+      fields: { getTextInputValue: () => '새 이름' },
+    });
+    await handle(submit);
+    assert.equal(submit.updated, true);
+    assert.equal(submit.replied, undefined);
+    assert.equal(message.id, messageId);
+    assert.equal(submit.response.embeds[0].title, XP_KO.personalRoles.title);
+    assert.equal(roles.find((role) => role.id === personal).name, '새 이름');
   });
 
   it('uses a private follow-up instead of editing a public acknowledged interaction for another shopper', async () => {
@@ -506,7 +768,7 @@ describe('Personal and shared role management', () => {
     assert.equal(attempts[0][0], channel);
     assert.equal(
       attempts[0][1].content,
-      `<@${PERSONAL_ROLE_CHANNEL_ADMIN_ID}>`,
+      `<@&${PERSONAL_ROLE_CHANNEL_ADMIN_ROLE_ID}>`,
     );
     assert.match(
       attempts[0][1].embeds[0].description,
@@ -539,6 +801,12 @@ describe('Personal and shared role management', () => {
       initial.response.components
         .flatMap((control) => control.components)
         .some((control) => control.label === XP_KO.personalRoles.shop),
+    );
+    assert.equal(
+      initial.response.components
+        .flatMap((control) => control.components)
+        .some((control) => control.label === XP_KO.personalRoles.promote),
+      false,
     );
     assert.ok(
       initial.response.components.every(
@@ -1105,7 +1373,11 @@ describe('Personal and shared role management', () => {
       { active: true },
       () => false,
     );
-    assert.equal(forged.response.content, XP_KO.errors.PERSONAL_ROLE_STALE);
+    assert.equal(
+      forged.response.content,
+      XP_KO.errors.PERSONAL_ROLE_OTHER_CONTROL,
+    );
+    assert.equal(forged.response.flags, 64);
     assert.equal(forged.modal, undefined);
     assert.equal(
       personalRoleModal('color', alice, shared).components.length,

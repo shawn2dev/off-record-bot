@@ -7,7 +7,7 @@ import { forumRewardRoleIds } from './xp-forum-rewards.js';
 import { pendingLevelRoleIds } from './xp-level-roles.js';
 import { XP_KO } from './xp-locale-ko.js';
 
-export const PERSONAL_ROLE_CHANNEL_ADMIN_ID = '1448364184684200097';
+export const PERSONAL_ROLE_CHANNEL_ADMIN_ROLE_ID = '1448364184684200097';
 export const PERSONAL_ROLE_ACCESS_ID = '1522533166554943628';
 export const SHARED_ROLE_UPPER_ID = '1575755637856403456';
 export const SHARED_ROLE_LOWER_ID = '1559964813814272020';
@@ -722,7 +722,7 @@ export class XpPersonalRoles {
       const message = await this.e.discord.personalRoleNotice(
         notice.channel_id,
         {
-          content: `<@${PERSONAL_ROLE_CHANNEL_ADMIN_ID}>`,
+          content: `<@&${PERSONAL_ROLE_CHANNEL_ADMIN_ROLE_ID}>`,
           embeds: [
             {
               title: XP_KO.personalRoles.channelNoticeTitle,

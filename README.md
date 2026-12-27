@@ -164,7 +164,8 @@ restore XP erased by an account reset. Rankings contain clickable owner/role
 mentions without notifications.
 Personal-only owners can also open the shared-role ranking.
 
-The base management embed no longer contains promotion instructions.
+The base management embed no longer contains promotion instructions or a
+standalone promotion button; promotion is offered only through the personal shop.
 **갠역 상점** offers promotion, **나눔 한도 +1** (default 100,000 XP),
 and **전용 채널 개설** (default 500,000 XP). Configure each product's
 availability and prices on the personal-role dashboard. Quota purchases
@@ -177,7 +178,8 @@ XP debit, settings-version increment, audit, receipt, and channel-notice enqueue
 are atomic. Confirmation-bound request keys prevent double charging on repeated
 clicks while allowing another quota purchase from a new confirmation.
 Channel purchases post a new message in the purchase channel mentioning only
-administrator `1448364184684200097`. Schema 34 adds only an indexed durable
+administrator role `1448364184684200097`, with only that role allowed to notify.
+Schema 34 adds only an indexed durable
 notice queue. Delivery verifies the channel and bot permissions (two fresh
 Discord reads and one message POST), supports threads, uses an enforced stable
 nonce, and retries with bounded backoff across restarts without buying again.
@@ -188,8 +190,14 @@ Deploy schema-34 backend before this dashboard; no command re-registration
 is necessary for this update.
 Changing the purchase cap never reduces existing owner quotas. Older shop
 settings and drafts acquire the default; legacy settings saves preserve a
-previously configured cap. Other users clicking personal-shop controls receive
-private guidance to open their own shop, without a public error or purchase.
+previously configured cap. Other users interacting with any personal-management
+control receive private guidance to open their own menu, without a public error
+or mutation. Buttons, selectors and message-originated modal results update
+the original message; content-only steps are shown in an embed.
+Navigation buttons return to management or the shop in that same message.
+Slash commands and message-less modal submissions create replies as before.
+Dedicated-channel
+notifications remain separate new messages to deliver role notifications.
 
 Schema 29 adds only `xp_personal_role_moves` and its pending, cooldown and
 terminal-history indexes. Existing tables and balances are unchanged.

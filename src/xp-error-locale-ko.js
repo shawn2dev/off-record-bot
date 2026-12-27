@@ -36,6 +36,8 @@ export const XP_ERRORS_KO = Object.freeze({
     '설정이나 역할 순서가 바뀌었습니다. /갠역관리를 다시 열어 주세요.',
   PERSONAL_ROLE_OTHER_SHOP:
     '다른 유저의 갠역 상점에서는 구매할 수 없습니다. /갠역관리로 본인의 갠역 상점을 열어 주세요.',
+  PERSONAL_ROLE_OTHER_CONTROL:
+    '다른 유저의 갠역 관리 메뉴는 조작할 수 없습니다. /갠역관리로 본인의 메뉴를 열어 주세요.',
   PERSONAL_ROLE_BUSY:
     '다른 갠역 변경을 처리 중입니다. 잠시 후 다시 시도해 주세요.',
   PERSONAL_ROLE_NO_SHARED: '등록된 나눔역할이 없습니다.',
