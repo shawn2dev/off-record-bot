@@ -620,7 +620,7 @@ describe('Trusted Discord economy adapter', () => {
     });
     expect(calls[1].body.nonce).to.equal(calls[0].body.nonce);
     raffle.message_id = userId;
-    raffle.state = 'completed';
+    raffle.state = 'cancelled';
     await discord.raffleMessage(raffle, body);
     expect(calls[2].route).to.equal(`/channels/${roleId}/messages/${userId}`);
     client.rest.patch = async () => {
@@ -639,6 +639,70 @@ describe('Trusted Discord economy adapter', () => {
     }
     expect(caught?.message).to.equal('offline');
     expect(calls).to.have.length(4);
+  });
+
+  it('closes the existing raffle silently and posts a new winner-only mention with a stable retry nonce', async () => {
+    const { discord, client } = fixture();
+    const calls = [];
+    client.rest.patch = async (route, { body }) => {
+      calls.push({ method: 'patch', route, body });
+      return { id: userId };
+    };
+    let fail = true;
+    client.rest.post = async (route, { body }) => {
+      calls.push({ method: 'post', route, body });
+      if (fail) {
+        fail = false;
+        throw new Error('connection lost after sending');
+      }
+      return { id: unsafeId };
+    };
+    const raffle = {
+      id: 'b'.repeat(22),
+      channel_id: roleId,
+      message_id: userId,
+      state: 'completed',
+    };
+    const body = {
+      content: `<@${userId}>`,
+      embeds: [{ title: '경험치 추첨 결과' }],
+      components: [],
+      allowed_mentions: { parse: [], users: [userId] },
+    };
+    let caught;
+    try {
+      await discord.raffleMessage(raffle, body);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.message).to.equal('connection lost after sending');
+    expect(await discord.raffleMessage(raffle, body)).to.deep.equal({
+      id: unsafeId,
+    });
+    expect(calls.map(({ method }) => method)).to.deep.equal([
+      'patch',
+      'post',
+      'patch',
+      'post',
+    ]);
+    for (const index of [0, 2]) {
+      expect(calls[index].route).to.equal(
+        `/channels/${roleId}/messages/${userId}`,
+      );
+      expect(calls[index].body).to.deep.equal({
+        ...body,
+        content: null,
+        allowed_mentions: { parse: [] },
+      });
+    }
+    for (const index of [1, 3]) {
+      expect(calls[index].route).to.equal(`/channels/${roleId}/messages`);
+      expect(calls[index].body).to.deep.equal({
+        ...body,
+        nonce: `e${raffle.id}`,
+        enforce_nonce: true,
+      });
+    }
   });
 
   it('does not invalidate actor or role reads for repeated unrelated member updates', async () => {

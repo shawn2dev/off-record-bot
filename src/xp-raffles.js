@@ -54,6 +54,14 @@ export function raffleMessage(row) {
         )
       : `추첨이 취소되었습니다. ${result.reason === 'SERVER_CHANGED' ? '봇의 대상 서버가 변경되었습니다.' : result.reason === 'ANNOUNCEMENT_FAILED' ? '참여 안내를 게시하지 못했습니다.' : '조건에 맞는 참여자가 없습니다.'}\n돌려받은 경험치 ${XP_KO.xpValue(result.refundXp)}${result.forfeited ? '\n초기화 이전 경험치는 복원되지 않습니다.' : ''}`;
   return {
+    ...(result?.winnerId
+      ? {
+          content: XP_KO.raffleWinnerNotification(
+            result.winnerId,
+            row.payout_xp,
+          ),
+        }
+      : {}),
     embeds: [
       compactXpEmbed({
         title: active
@@ -110,7 +118,9 @@ export function raffleMessage(row) {
           },
         ]
       : [],
-    allowed_mentions: { parse: [] },
+    allowed_mentions: result?.winnerId
+      ? { parse: [], users: [result.winnerId] }
+      : { parse: [] },
   };
 }
 

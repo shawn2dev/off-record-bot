@@ -765,14 +765,21 @@ export function createXpDiscord(client, guildId, store) {
     },
     async raffleMessage(raffle, body) {
       guild();
+      const announceWinner = raffle.state === 'completed';
       if (raffle.message_id) {
         try {
-          return await bounded((signal) =>
+          const updated = await bounded((signal) =>
             client.rest.patch(
               Routes.channelMessage(raffle.channel_id, raffle.message_id),
-              { body, signal },
+              {
+                body: announceWinner
+                  ? { ...body, content: null, allowed_mentions: { parse: [] } }
+                  : body,
+                signal,
+              },
             ),
           );
+          if (!announceWinner) return updated;
         } catch (error) {
           if (error.code !== 10008) throw error;
           console.warn('XP raffle message was deleted; posting a replacement.');

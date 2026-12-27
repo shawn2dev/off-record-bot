@@ -867,7 +867,10 @@ describe('Personal and shared role management', () => {
       { active: true },
       () => false,
     );
-    assert.equal(submitted.response.content, XP_KO.personalRoles.saved);
+    assert.equal(
+      submitted.response.content,
+      `역할을 변경했습니다.\n대상 역할: <@&${personal}>\n이름: 실제 변경된 역할 → 최종 역할 이름`,
+    );
     assert.deepEqual(calls, [['edit', personal, { name: '최종 역할 이름' }]]);
   });
 
@@ -910,7 +913,10 @@ describe('Personal and shared role management', () => {
       { active: true },
       () => false,
     );
-    assert.equal(submitted.response.content, XP_KO.personalRoles.saved);
+    assert.equal(
+      submitted.response.content,
+      `역할을 변경했습니다.\n대상 역할: <@&${shared}>\n두 번째 색상: #CD3400 → 사용 안 함`,
+    );
     assert.deepEqual(calls, [
       [
         'edit',
@@ -924,6 +930,78 @@ describe('Personal and shared role management', () => {
         },
       ],
     ]);
+  });
+
+  it('reports both changed colors in hex and identifies submissions with no appearance change', async () => {
+    const selected = roles.find((role) => role.id === personal);
+    selected.colors = { primaryColor: 0x000001, secondaryColor: null };
+    const submitted = interaction(`xppr:color-submit:${alice}:${personal}`, {
+      isButton: () => false,
+      fields: {
+        getTextInputValue: (id) => (id === 'primary' ? '#0012ab' : '#ff0000'),
+      },
+    });
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      submitted,
+      { active: true },
+      () => false,
+    );
+    assert.equal(
+      submitted.response.content,
+      `역할을 변경했습니다.\n대상 역할: <@&${personal}>\n첫 번째 색상: #000001 → #0012AB\n두 번째 색상: 사용 안 함 → #FF0000`,
+    );
+    const unchanged = interaction(`xppr:name-submit:${alice}:${personal}`, {
+      isButton: () => false,
+      fields: { getTextInputValue: () => selected.name },
+    });
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      unchanged,
+      { active: true },
+      () => false,
+    );
+    assert.equal(
+      unchanged.response.content,
+      `이미 요청한 상태입니다.\n대상 역할: <@&${personal}>`,
+    );
+    assert.deepEqual(submitted.response.allowedMentions, { parse: [] });
+    assert.equal(submitted.deferValue.flags, undefined);
+  });
+
+  it('identifies the uploaded icon file in the public edit result without exposing its image data', async () => {
+    const png = Buffer.concat([
+      Buffer.from('89504e470d0a1a0a', 'hex'),
+      Buffer.alloc(16),
+    ]);
+    sinon.stub(globalThis, 'fetch').resolves(new Response(png));
+    const submitted = interaction(`xppr:icon-submit:${alice}:${personal}`, {
+      isButton: () => false,
+      fields: {
+        getUploadedFiles: () => ({
+          first: () => ({
+            size: png.length,
+            name: 'new *icon*.png',
+            url: `https://cdn.discordapp.com/attachments/${guildId}/${alice}/image.png`,
+          }),
+        }),
+      },
+    });
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      submitted,
+      { active: true },
+      () => false,
+    );
+    assert.equal(
+      submitted.response.content,
+      `역할을 변경했습니다.\n대상 역할: <@&${personal}>\n아이콘: new \\*icon\\*.png로 변경`,
+    );
+    assert.ok(!JSON.stringify(submitted.response).includes('base64'));
+    assert.equal(
+      calls[0][2].icon,
+      `data:image/png;base64,${png.toString('base64')}`,
+    );
   });
 
   it('does not expose icon removal and rejects older removal controls', async () => {
@@ -966,7 +1044,10 @@ describe('Personal and shared role management', () => {
       { active: true },
       () => false,
     );
-    assert.equal(submitted.response.content, XP_KO.personalRoles.saved);
+    assert.equal(
+      submitted.response.content,
+      `역할을 변경했습니다.\n대상 역할: <@&${personal}>\n이름: ${personal} → 등록 주인의 역할`,
+    );
     assert.deepEqual(calls, [['edit', personal, { name: '등록 주인의 역할' }]]);
     await save({ owners: [] });
     for (const customId of [

@@ -291,6 +291,7 @@ export class XpPersonalRoles {
           ))
       )
         fail('PERSONAL_ROLE_ICON');
+      const before = this.e.discord.personalRoleAppearance(roleId);
       await this.e.discord.editPersonalRole(
         roleId,
         {
@@ -303,7 +304,7 @@ export class XpPersonalRoles {
         roleId,
         fields: Object.keys(patch),
       });
-      return { changed: true };
+      return { changed: true, before };
     });
   }
 

@@ -158,6 +158,14 @@ describe('Durable bot-only timed raffles', () => {
     expect(JSON.parse(done.result_json).winnerId).to.equal(BOB);
     expect(store.profile(GUILD, BOB).xp).to.equal(4250);
     expect(messages.at(-1).body.components).to.deep.equal([]);
+    expect(messages.at(-1).body.content).to.equal(
+      `<@${BOB}> 추첨에 당첨되어 4,250xp를 받았습니다!`,
+    );
+    expect(messages.at(-1).body.allowed_mentions).to.deep.equal({
+      parse: [],
+      users: [BOB],
+    });
+    expect(messages[0].body.allowed_mentions).to.deep.equal({ parse: [] });
     expect(counter(messages.at(-1).body)).to.equal('1명');
     expect(verifyXpLedger(store.database).valid).to.equal(true);
     const small = await start({ amount: 101 });
@@ -461,10 +469,17 @@ describe('Durable bot-only timed raffles', () => {
     const done = await finish(row);
     expect(done.state).to.equal('completed');
     expect(done.notify_pending).to.equal(1);
-    discord.raffleMessage = async () => ({ id: '777777777777777777' });
+    discord.raffleMessage = async (pending, body) => {
+      expect(pending.state).to.equal('completed');
+      expect(body.allowed_mentions).to.deep.equal({ parse: [], users: [BOB] });
+      return { id: '888888888888888888' };
+    };
     now += 10000;
     await economy.tick();
     expect(store.profile(GUILD, BOB).xp).to.equal(4250);
+    expect(economy.raffles.get(row.id).message_id).to.equal(
+      '888888888888888888',
+    );
     expect(economy.raffles.get(row.id).notify_pending).to.equal(0);
   });
 

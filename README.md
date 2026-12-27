@@ -126,6 +126,10 @@ Each opening uses interaction-scoped modal and text-field identifiers to avoid
 reusing client-side drafts. Defaults are rebuilt from the role's current state,
 not the last input; the bot does not persist edit-modal drafts. Existing open
 forms without scoped identifiers can still be submitted.
+Public edit results identify the affected role and list changed names/colors
+with their before/after values, or the new icon filename. Unchanged inputs are
+reported explicitly; the comparison uses the current role cache, not modal drafts,
+and adds no Discord reads.
 Roles without a secondary color keep that field empty; clearing a prefilled
 optional second color removes the gradient.
 Shared-role giving/removal counts all actual holders, including the owner,
@@ -2284,6 +2288,11 @@ HTTP protection is independent of Cloudflare paid features:
   eligibility is still rechecked at draw. Button-free draws omit this counter.
   Failed or overlapping Discord edits retain a pending update for the durable
   worker to retry, including across restart.
+- Successful draws silently close the original announcement and post a new
+  result in the same channel with only the winner's user mention enabled.
+  This adds one Discord message-create request per completed draw. Failed result
+  delivery uses the existing pending retry and stable enforced nonce, without
+  repeating the XP award. Cancellations remain silent announcement updates.
 - The organizer or the owner/configured raffle administrator may draw early.
   Other members can participate but cannot finish someone else's draw.
   Discord displays boolean options to everyone; the server rejects an ordinary

@@ -179,6 +179,12 @@ export const XP_KO = Object.freeze({
     removalPage: (page, pages, count) =>
       `현재 나눔역할 보유자 중 제거할 회원을 선택해 주세요. 봇은 목록에서 제외됩니다.\n${numberValue(page)} / ${numberValue(pages)}페이지 · ${numberValue(count)}명`,
     saved: '역할을 변경했습니다.',
+    changedRole: (roleId) => `대상 역할: <@&${roleId}>`,
+    nameChanged: (before, after) => `이름: ${before} → ${after}`,
+    primaryChanged: (before, after) => `첫 번째 색상: ${before} → ${after}`,
+    secondaryChanged: (before, after) => `두 번째 색상: ${before} → ${after}`,
+    noSecondaryColor: '사용 안 함',
+    iconChanged: (name) => `아이콘: ${name}로 변경`,
     unchanged: '이미 요청한 상태입니다.',
     given: '나눔역할을 지급했습니다.',
     removed: '나눔역할을 제거했습니다.',
@@ -548,6 +554,8 @@ export const XP_KO = Object.freeze({
   raffleAllRoles: '전체',
   raffleUnlimitedLevel: '제한 없음',
   raffleNoDeduction: '실행자 경험치 차감 없음',
+  raffleWinnerNotification: (userId, amount) =>
+    `<@${userId}> 추첨에 당첨되어 ${numberValue(amount)}xp를 받았습니다!`,
   raffleEligibilityHelp:
     '역할과 레벨 조건을 모두 충족해야 하며, 실행자는 당첨 대상에서 제외됩니다.',
   raffleParticipationHelp: (useButton) =>

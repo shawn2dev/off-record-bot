@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { SlashCommandBuilder } from 'discord.js';
+import { escapeMarkdown, SlashCommandBuilder } from 'discord.js';
 import { XpError } from './xp-errors.js';
 import { XP_KO } from './xp-locale-ko.js';
 import { recordXpDiagnostic } from './xp-audit.js';
@@ -28,6 +28,44 @@ const custom = (action, userId, roleId, extra) =>
     .join(':');
 const modalFieldId = (id, instanceId) =>
   instanceId ? `${id}:${instanceId}` : id;
+
+function roleEditContent(roleId, patch, before, attachment) {
+  const changes = [];
+  const color = (value) =>
+    value === null || value === undefined
+      ? copy.noSecondaryColor
+      : `#${value.toString(16).padStart(6, '0').toUpperCase()}`;
+  if (patch.name !== undefined && patch.name.trim() !== before.name)
+    changes.push(
+      copy.nameChanged(
+        escapeMarkdown(before.name),
+        escapeMarkdown(patch.name.trim()),
+      ),
+    );
+  if (patch.colors) {
+    if (patch.colors.primary_color !== before.primaryColor)
+      changes.push(
+        copy.primaryChanged(
+          color(before.primaryColor),
+          color(patch.colors.primary_color),
+        ),
+      );
+    if (patch.colors.secondary_color !== before.secondaryColor)
+      changes.push(
+        copy.secondaryChanged(
+          color(before.secondaryColor),
+          color(patch.colors.secondary_color),
+        ),
+      );
+  }
+  if (patch.icon !== undefined)
+    changes.push(copy.iconChanged(escapeMarkdown(attachment.name)));
+  return [
+    changes.length ? copy.saved : copy.unchanged,
+    copy.changedRole(roleId),
+    ...changes,
+  ].join('\n');
+}
 
 export function personalRoleCommand() {
   return new SlashCommandBuilder()
@@ -304,7 +342,7 @@ export async function handlePersonalRoleInteraction(
       ['name-submit', 'color-submit', 'icon-submit'].includes(action)
     ) {
       const instanceId = match[4]?.startsWith('m') ? match[4] : undefined;
-      let patch;
+      let patch, attachment;
       if (action === 'name-submit')
         patch = {
           name: interaction.fields.getTextInputValue(
@@ -332,16 +370,16 @@ export async function handlePersonalRoleInteraction(
             tertiary_color: null,
           },
         };
-      } else
+      } else {
+        attachment = interaction.fields.getUploadedFiles('icon', true).first();
         patch = {
-          icon: await personalRoleIcon(
-            interaction.fields.getUploadedFiles('icon', true).first(),
-          ),
+          icon: await personalRoleIcon(attachment),
         };
-      await service.edit(context, roleId, patch);
+      }
+      const result = await service.edit(context, roleId, patch);
       response = {
         ...(await personalRolePanel(service, context, roleId)),
-        content: copy.saved,
+        content: roleEditContent(roleId, patch, result.before, attachment),
       };
     } else if (action === 'give') {
       if (roleId !== owner.sharedRoleId) fail('PERSONAL_ROLE_STALE');
