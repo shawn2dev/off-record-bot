@@ -321,7 +321,15 @@ export function createXpDiscord(client, guildId, store) {
       cacheRead(`member:${value.userId}`, value);
       return value;
     },
-    async sanction(kind, userId, reason, guard, { joinedAt = null } = {}) {
+    async sanction(
+      kind,
+      userId,
+      reason,
+      guard,
+      { joinedAt = null, until = null } = {},
+    ) {
+      if (!['kick', 'ban', 'timeout'].includes(kind))
+        throw new XpError('INVALID_ACTION');
       const currentGuild = guild();
       if (userId === client.user.id || userId === currentGuild.ownerId)
         throw new XpError('SANCTION_TARGET_PROTECTED');
@@ -355,22 +363,42 @@ export function createXpDiscord(client, guildId, store) {
         !self.permissions.has(
           kind === 'kick'
             ? PermissionFlagsBits.KickMembers
-            : PermissionFlagsBits.BanMembers,
+            : kind === 'timeout'
+              ? PermissionFlagsBits.ModerateMembers
+              : PermissionFlagsBits.BanMembers,
         )
       )
         throw new XpError('SANCTION_BOT_PERMISSION');
       if (
-        kind === 'kick' &&
+        ['kick', 'timeout'].includes(kind) &&
         target &&
         joinedAt !== null &&
         target.joinedTimestamp !== joinedAt
       )
         throw new XpError('SANCTION_TARGET_CHANGED');
-      if (target && !(kind === 'kick' ? target.kickable : target.bannable))
+      if (kind === 'timeout' && !target)
+        throw new XpError('SANCTION_TARGET_CHANGED');
+      if (
+        target &&
+        !(kind === 'kick'
+          ? target.kickable
+          : kind === 'timeout'
+            ? target.moderatable
+            : target.bannable)
+      )
         throw new XpError('SANCTION_TARGET_PROTECTED');
       guard();
       const auditReason = reason.slice(0, 500);
-      if (kind === 'kick') {
+      if (kind === 'timeout') {
+        if (!Number.isSafeInteger(until))
+          throw new XpError('SANCTION_TIMEOUT_INVALID');
+        const updated = await bounded(() =>
+          target.disableCommunicationUntil(until, auditReason),
+        );
+        if (updated.communicationDisabledUntilTimestamp !== until)
+          throw new XpError('SANCTION_DELIVERY_FAILED');
+        invalidateReadCache(userId);
+      } else if (kind === 'kick') {
         if (target)
           await bounded(() => currentGuild.members.kick(userId, auditReason));
       } else {

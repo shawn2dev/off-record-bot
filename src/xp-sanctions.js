@@ -1,7 +1,14 @@
 import { XpError } from './xp-errors.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 
-export const SANCTION_COMMANDS = ['warn', 'deduct', 'kick', 'ban', 'check'];
+export const SANCTION_COMMANDS = [
+  'warn',
+  'deduct',
+  'kick',
+  'ban',
+  'check',
+  'timeout',
+];
 const snowflake = (value) =>
   typeof value === 'string' && /^\d{17,20}$/.test(value);
 const fail = (code) => {
@@ -12,6 +19,22 @@ const validRoles = (roles) =>
   roles.length <= 100 &&
   roles.every(snowflake) &&
   new Set(roles).size === roles.length;
+export function parseTimeoutDuration(value) {
+  if (typeof value !== 'string' || value.length > 100)
+    fail('SANCTION_TIMEOUT_INVALID');
+  const match =
+    /^(?:(\d+)\s*일\s*)?(?:(\d+)\s*시간\s*)?(?:(\d+)\s*분\s*)?$/.exec(
+      value.trim(),
+    );
+  if (!match) fail('SANCTION_TIMEOUT_INVALID');
+  const minutes =
+    Number(match[1] ?? 0) * 1440 +
+    Number(match[2] ?? 0) * 60 +
+    Number(match[3] ?? 0);
+  if (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 28 * 1440)
+    fail('SANCTION_TIMEOUT_INVALID');
+  return minutes * 60000;
+}
 export function validSanctionSettings(value) {
   return Boolean(
     value &&
@@ -40,6 +63,12 @@ const shape = (row) => ({
   state: row.state,
   errorCode: row.error_code,
   createdAt: row.created_at,
+  ...(row.kind === 'timeout'
+    ? {
+        durationMs: row.duration_ms,
+        timeoutUntil: row.created_at + row.duration_ms,
+      }
+    : {}),
 });
 
 export class XpSanctions {
@@ -47,6 +76,7 @@ export class XpSanctions {
     this.e = economy;
     this.db = economy.db;
     this.processing = new Map();
+    this.timeoutDeliveries = new Map();
     this.running = null;
   }
 
@@ -93,13 +123,14 @@ export class XpSanctions {
     threshold = 0,
     targetJoinedAt = null,
     warningType = 'warn',
+    durationMs = 0,
   ) {
     return Number(
       this.db
         .prepare(
           `INSERT INTO xp_sanction_events
-      (guild_id,request_id,actor_id,user_id,kind,amount,count_after,reason,threshold,target_joined_at,state,created_at,updated_at,warning_type)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      (guild_id,request_id,actor_id,user_id,kind,amount,count_after,reason,threshold,target_joined_at,state,created_at,updated_at,warning_type,duration_ms)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           this.e.guildId,
@@ -116,6 +147,7 @@ export class XpSanctions {
           this.e.clock(),
           this.e.clock(),
           warningType,
+          durationMs,
         ).lastInsertRowid,
     );
   }
@@ -211,6 +243,8 @@ export class XpSanctions {
       };
     }
     if (!snowflake(input.requestId)) fail('STALE_REQUEST');
+    const durationMs =
+      command === 'timeout' ? parseTimeoutDuration(input.duration) : 0;
     const warningType = ['warn', 'deduct'].includes(command)
       ? (input.warningType ?? 'warn')
       : 'warn';
@@ -243,6 +277,7 @@ export class XpSanctions {
         saved.user_id !== userId ||
         saved.actor_id !== actor.userId ||
         saved.amount !== amount ||
+        saved.duration_ms !== durationMs ||
         saved.reason !== reason
       )
         fail('STALE_REQUEST');
@@ -268,6 +303,7 @@ export class XpSanctions {
           duplicate.user_id !== userId ||
           duplicate.actor_id !== actor.userId ||
           duplicate.amount !== amount ||
+          duplicate.duration_ms !== durationMs ||
           duplicate.reason !== reason
         )
           fail('STALE_REQUEST');
@@ -307,8 +343,9 @@ export class XpSanctions {
         next,
         reason,
         0,
-        command === 'kick' ? target.joinedAt : null,
+        ['kick', 'timeout'].includes(command) ? target.joinedAt : null,
         warningType,
+        durationMs,
       );
       this.audit(this.event(eventId));
       const threshold = this.settings().value.banThreshold;
@@ -332,7 +369,7 @@ export class XpSanctions {
   }
 
   async result(event) {
-    if (['kick', 'ban'].includes(event.kind)) {
+    if (['kick', 'ban', 'timeout'].includes(event.kind)) {
       if (event.state === 'pending') await this.deliver(event.id);
       return shape(this.event(event.id));
     }
@@ -354,8 +391,20 @@ export class XpSanctions {
 
   deliver(id) {
     if (this.processing.has(id)) return this.processing.get(id);
-    const task = this.runDelivery(id).finally(() => this.processing.delete(id));
+    const event = this.event(id);
+    const userId = event?.kind === 'timeout' ? event.user_id : null;
+    const previous =
+      userId === null ? null : this.timeoutDeliveries.get(userId);
+    const delivery = previous
+      ? previous.then(() => this.runDelivery(id))
+      : this.runDelivery(id);
+    const task = delivery.finally(() => {
+      this.processing.delete(id);
+      if (userId !== null && this.timeoutDeliveries.get(userId) === task)
+        this.timeoutDeliveries.delete(userId);
+    });
     this.processing.set(id, task);
+    if (userId !== null) this.timeoutDeliveries.set(userId, task);
     return task;
   }
 
@@ -371,6 +420,16 @@ export class XpSanctions {
       const guard = () => {
         this.e.assertAvailable();
         if (actor) this.authorize(actor, event.kind);
+        if (
+          event.kind === 'timeout' &&
+          (this.e.clock() >= event.created_at + event.duration_ms ||
+            this.db
+              .prepare(
+                "SELECT id FROM xp_sanction_events WHERE guild_id=? AND user_id=? AND kind='timeout' AND id>? LIMIT 1",
+              )
+              .get(this.e.guildId, event.user_id, event.id))
+        )
+          fail('SANCTION_NO_LONGER_REQUIRED');
         if (event.kind === 'auto-ban') {
           const current = this.settings().value.banThreshold;
           if (
@@ -383,11 +442,16 @@ export class XpSanctions {
       };
       guard();
       await this.e.discord.sanction(
-        event.kind === 'kick' ? 'kick' : 'ban',
+        event.kind === 'auto-ban' ? 'ban' : event.kind,
         event.user_id,
         event.reason,
         guard,
-        { joinedAt: event.target_joined_at },
+        {
+          joinedAt: event.target_joined_at,
+          ...(event.kind === 'timeout'
+            ? { until: event.created_at + event.duration_ms }
+            : {}),
+        },
       );
     } catch (error) {
       if (error.code === 'SANCTION_NO_LONGER_REQUIRED') state = 'cancelled';
@@ -485,7 +549,7 @@ export class XpSanctions {
     const rows = this.db
       .prepare(
         `SELECT * FROM xp_sanction_events WHERE guild_id=?
-      ${userId === null ? '' : "AND user_id=? AND kind IN ('warn','deduct')"}
+      ${userId === null ? '' : "AND user_id=? AND kind IN ('warn','deduct','timeout')"}
       ${before === null ? '' : 'AND id<?'} ORDER BY id DESC LIMIT ?`,
       )
       .all(

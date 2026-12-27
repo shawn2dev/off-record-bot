@@ -198,6 +198,11 @@ export class XpStore {
     const value = row ? JSON.parse(row.value_json) : fallback;
     if (section === 'sanctions' && !Object.hasOwn(value, 'verbalCheckRoles'))
       value.verbalCheckRoles = fallback.verbalCheckRoles;
+    if (
+      section === 'sanctions' &&
+      !Object.hasOwn(value.commandRoles, 'timeout')
+    )
+      value.commandRoles.timeout = fallback.commandRoles.timeout;
     if (section === 'activity' && !Object.hasOwn(value, 'excludedRoleIds'))
       value.excludedRoleIds = [];
     if (

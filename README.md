@@ -18,7 +18,8 @@ and a reason (1–500 characters). Both accept optional `종류` choices `경고
 (the default when omitted) and `구두경고`. Totals and deductions are isolated
 by type; deduction cannot exceed that type's current count. Verbal warnings never
 contribute to automatic bans or convert into ordinary warnings.
-`/추방` and `/차단` require a target. `/경고확인` defaults to the invoking
+`/추방` and `/차단` require a target. `/제재기록` replaces `/경고확인`, retaining
+its configured `commandRoles.check` authorization. `/제재기록` defaults to the invoking
 member and shows only the ordinary warning count and up to ten recent non-verbal
 events in a green ephemeral embed. Inline target/current-count fields accompany
 dated history fields; each event shows its recorded date/time and the footer shows
@@ -27,12 +28,12 @@ The footer labels the timezone `(KST)`. Ordinary recorded entries omit the
 redundant status label, while actual delivery states such as failures stay visible.
 Empty history remains explicit. Verbal grants and deductions are filtered before the history
 limit, so they cannot displace ordinary records. Verbal counts and events remain
-available in the administrator dashboard and hidden from `/경고확인` by default.
+available in the administrator dashboard and hidden from `/제재기록` by default.
 The separate `sanctions.verbalCheckRoles` multi-role list allows matching actors
-to see verbal totals and verbal grant/deduction events in `/경고확인`.
+to see verbal totals and verbal grant/deduction events in `/제재기록`.
 An empty list allows nobody; owner/administrator status is not an implicit bypass,
 and the ordinary command-role gate still applies. Non-matching actors retain the
-ordinary-only view with filtering before the recent-history limit. Both views
+non-verbal view with filtering before the recent-history limit. Both views
 remain private, dated, and limited to ten recent events; dashboard history still
 uses 50-record cursor pagination. Legacy settings gain an empty list on read
 without rewriting saved JSON or incrementing its version.
@@ -45,22 +46,37 @@ denominator and explain the policy in the footer. Native embed fields preserve
 the two-column layout rather than flattening it into a compact description.
 Deduction, kick and ban replies retain their existing format.
 Failed grant responses explicitly state that the warning was saved, directing
-ordinary warnings to `/경고확인` and verbal warnings to administrator dashboard
+ordinary warnings to `/제재기록` and verbal warnings to administrator dashboard
 records rather than suggesting another grant.
 Each command independently checks its
 configured role list; an empty list deliberately allows every server member,
-including kicking and banning. Discord bot permissions and hierarchy still apply.
+including kicking, banning and timeouts. Discord bot permissions and hierarchy still apply.
 
-Schema 32 keeps warning totals and immutable event inputs separately from XP.
-Migration preserves existing warnings as ordinary warnings and initializes verbal
-counts to zero without changing existing settings, XP or sanction delivery states.
+`/타임아웃` requires `대상` and a string `시간`, such as `1일 1시간 10분`.
+Integer days/hours/minutes may be omitted, but the total must be 1 minute through
+28 days; seconds, duplicate units and malformed input are rejected. Input is
+normalized to `x일 x시간 x분` in public result embeds, private record embeds and
+dashboard history. Timeouts require the bot's Moderate Members permission and
+a moderatable member, including owner/administrator/hierarchy protections.
+They do not change warning counts or XP. A new request replaces the current
+timeout; duplicate deliveries and retries retain the originally recorded expiry.
+Expired or superseded requests are cancelled, and rejoined targets are protected.
+Per-member delivery ordering prevents an older in-flight timeout from overwriting
+a newer request. Failed delivery remains explicit and retryable. No new timers
+or whole-guild member reads are added.
+
+Schema 33 adds immutable timeout durations and rebuilds only the event table to
+permit the new kind, preserving IDs, inputs, states, counts, indexes and XP.
+Legacy settings initialize only missing timeout-role lists on read without a
+stored JSON rewrite or version change. Register the updated guild command list
+after backend deployment and before publishing the matching dashboard.
 Counts survive leaving/rejoining; the dashboard ranking includes only currently
 active members with either positive count, ordered by ordinary count descending
 and user ID ascending. Interaction IDs deduplicate warning changes, including type,
 and sanctions. Failed Discord delivery preserves warning counts and records an
 explicit failure; administrators can retry it from the history table.
 `GET /api/sanctions/history?userId=...` returns only that member's warning and
-deduction events, including both warning types, with the same cursor pagination
+deduction and timeout events, including both warning types, with the same cursor pagination
 and `sanctions.manage` authorization. It uses the existing member-history index.
 
 The **서버 운영 → 제재 설정** page controls the automatic-ban threshold

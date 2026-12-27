@@ -47,6 +47,14 @@ export function sanctionCommands() {
           ),
       );
     }
+    if (key === 'timeout')
+      command.addStringOption((option) =>
+        option
+          .setName(copy.duration)
+          .setDescription(copy.durationDescription)
+          .setRequired(true)
+          .setMaxLength(100),
+      );
     return command.toJSON();
   });
 }
@@ -59,7 +67,38 @@ export function isSanctionInteraction(interaction) {
 }
 
 const eventLine = (event) =>
-  `${copy.amount}: ${event.amount || '—'}${event.state === 'recorded' ? '' : ` · ${copy.states[event.state]}`}\n${copy.reason}: ${escapeMarkdown((copy.systemReasons[event.reason] ?? event.reason).slice(0, 60))}`;
+  event.kind === 'timeout'
+    ? `${copy.duration}: ${copy.timeoutDuration(event.durationMs)} · ${copy.states[event.state]}\n${copy.timeoutEnd}: ${copy.historyTime(event.timeoutUntil)}`
+    : `${copy.amount}: ${event.amount || '—'}${event.state === 'recorded' ? '' : ` · ${copy.states[event.state]}`}\n${copy.reason}: ${escapeMarkdown((copy.systemReasons[event.reason] ?? event.reason).slice(0, 60))}`;
+
+function timeoutReply(result) {
+  const embed = new EmbedBuilder()
+    .setColor(result.state === 'succeeded' ? 0x43b581 : 0xe67e22)
+    .setTitle(copy.timeoutTitle[result.state])
+    .addFields(
+      { name: copy.target, value: `<@${result.userId}>`, inline: true },
+      {
+        name: copy.duration,
+        value: copy.timeoutDuration(result.durationMs),
+        inline: true,
+      },
+      {
+        name: copy.timeoutEnd,
+        value: copy.historyTime(result.timeoutUntil),
+        inline: false,
+      },
+    );
+  if (result.errorCode)
+    embed.addFields({
+      name: copy.processingResult,
+      value: XP_KO.errors[result.errorCode],
+    });
+  return {
+    content: '',
+    embeds: [embed.toJSON()],
+    allowedMentions: { parse: [] },
+  };
+}
 
 function checkReply(result, checkedAt) {
   const embed = new EmbedBuilder()
@@ -149,6 +188,7 @@ export async function handleSanctionInteraction(
     (key) => copy.commands[key] === interaction.commandName,
   );
   let recordedWarningType;
+  let recordedTimeout = false;
   try {
     await interaction.deferReply(
       command === 'check' ? { flags: MessageFlags.Ephemeral } : {},
@@ -174,6 +214,9 @@ export async function handleSanctionInteraction(
               interaction.options.getString(copy.warningType) ?? 'warn',
           }
         : {}),
+      ...(command === 'timeout'
+        ? { duration: interaction.options.getString(copy.duration, true) }
+        : {}),
     });
     if (command === 'warn') {
       recordedWarningType = result.warningType;
@@ -184,6 +227,11 @@ export async function handleSanctionInteraction(
     }
     if (command === 'check') {
       await interaction.editReply(checkReply(result, service.e.clock()));
+      return;
+    }
+    if (command === 'timeout') {
+      recordedTimeout = true;
+      await interaction.editReply(timeoutReply(result));
       return;
     }
     let content = copy.result(result, command);
@@ -208,7 +256,9 @@ export async function handleSanctionInteraction(
     const failure = XP_KO.errors[error.code] ?? XP_KO.errors.SANCTION_FAILED;
     const content = recordedWarningType
       ? `${copy.grantDisplayFailed[recordedWarningType]}\n${failure}`
-      : failure;
+      : recordedTimeout
+        ? `${copy.timeoutDisplayFailed}\n${failure}`
+        : failure;
     if (interaction.deferred || interaction.replied) {
       await interaction.editReply({
         content,

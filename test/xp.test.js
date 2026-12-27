@@ -528,7 +528,8 @@ describe('XP commands and configuration', () => {
       '경고차감',
       '추방',
       '차단',
-      '경고확인',
+      '제재기록',
+      '타임아웃',
     ]);
     for (const command of commands) {
       expect(command.description).to.match(/[가-힣]/u);
@@ -551,6 +552,7 @@ describe('XP commands and configuration', () => {
           '선택',
           '옵션',
           '시간',
+          '종류',
           '최소레벨',
           '최고레벨',
           '경험치차감',

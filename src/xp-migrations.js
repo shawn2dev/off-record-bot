@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 32;
+const SCHEMA_VERSION = 33;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -896,6 +896,34 @@ export function migrateXpDatabase(database, onBalanceRounded) {
           "ALTER TABLE xp_sanction_events ADD COLUMN warning_type TEXT NOT NULL DEFAULT 'warn' CHECK(warning_type IN ('warn','verbal'));",
         );
     }
+    if (version < 33)
+      database.exec(`
+        CREATE TABLE xp_sanction_events_v33 (
+          id INTEGER PRIMARY KEY,guild_id TEXT NOT NULL,request_id TEXT NOT NULL,
+          actor_id TEXT NOT NULL,user_id TEXT NOT NULL,kind TEXT NOT NULL
+            CHECK(kind IN ('warn','deduct','kick','ban','auto-ban','timeout')),
+          amount INTEGER NOT NULL CHECK(amount>=0),count_after INTEGER NOT NULL CHECK(count_after>=0),
+          reason TEXT NOT NULL,threshold INTEGER NOT NULL DEFAULT 0,target_joined_at INTEGER,
+          state TEXT NOT NULL CHECK(state IN ('recorded','pending','succeeded','failed','cancelled')),
+          error_code TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,
+          warning_type TEXT NOT NULL DEFAULT 'warn' CHECK(warning_type IN ('warn','verbal')),
+          duration_ms INTEGER NOT NULL DEFAULT 0 CHECK(typeof(duration_ms)='integer' AND
+            ((kind='timeout' AND duration_ms BETWEEN 60000 AND 2419200000 AND duration_ms%60000=0)
+              OR (kind!='timeout' AND duration_ms=0))),
+          UNIQUE(guild_id,request_id)
+        );
+        INSERT INTO xp_sanction_events_v33
+          (id,guild_id,request_id,actor_id,user_id,kind,amount,count_after,reason,threshold,
+            target_joined_at,state,error_code,created_at,updated_at,warning_type)
+          SELECT id,guild_id,request_id,actor_id,user_id,kind,amount,count_after,reason,threshold,
+            target_joined_at,state,error_code,created_at,updated_at,warning_type
+          FROM xp_sanction_events;
+        DROP TABLE xp_sanction_events;
+        ALTER TABLE xp_sanction_events_v33 RENAME TO xp_sanction_events;
+        CREATE INDEX xp_sanction_history ON xp_sanction_events(guild_id,user_id,id DESC);
+        CREATE INDEX xp_sanction_server_history ON xp_sanction_events(guild_id,id DESC);
+        CREATE INDEX xp_sanction_pending ON xp_sanction_events(guild_id,state,id);
+      `);
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {
     database.exec('ROLLBACK');

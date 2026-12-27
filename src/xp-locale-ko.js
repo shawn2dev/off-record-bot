@@ -38,7 +38,8 @@ export const XP_KO = Object.freeze({
       deduct: '경고차감',
       kick: '추방',
       ban: '차단',
-      check: '경고확인',
+      check: '제재기록',
+      timeout: '타임아웃',
     },
     descriptions: {
       warn: '대상에게 경고 또는 구두경고를 부여하고 사유를 기록합니다.',
@@ -46,6 +47,7 @@ export const XP_KO = Object.freeze({
       kick: '대상을 서버에서 추방합니다.',
       ban: '대상을 서버에서 차단합니다.',
       check: '나 또는 대상의 경고와 최근 제재 기록을 나만 보기로 확인합니다.',
+      timeout: '대상에게 입력한 기간 동안 타임아웃을 적용합니다.',
     },
     target: '대상',
     targetDescription: '제재하거나 기록을 확인할 사용자',
@@ -53,6 +55,19 @@ export const XP_KO = Object.freeze({
     amountDescription: '부여하거나 차감할 경고 개수 (1~1,000)',
     reason: '사유',
     reasonDescription: '경고 부여 또는 차감 사유',
+    duration: '시간',
+    durationDescription: '예: 1일 1시간 10분 (1분~28일)',
+    timeoutDuration: (milliseconds) =>
+      `${Math.floor(milliseconds / 86400000)}일 ${Math.floor(milliseconds / 3600000) % 24}시간 ${Math.floor(milliseconds / 60000) % 60}분`,
+    timeoutEnd: '종료 일시 (KST)',
+    timeoutDisplayFailed:
+      '타임아웃 처리 기록은 저장됐지만 결과 메시지 표시가 실패했어요. 중복 실행하지 말고 /제재기록에서 처리 결과를 확인해 주세요.',
+    timeoutTitle: {
+      succeeded: '✅ 타임아웃을 적용했어요',
+      pending: '타임아웃 처리 대기',
+      failed: '타임아웃 적용 실패',
+      cancelled: '타임아웃 취소됨',
+    },
     warningType: '종류',
     warningTypeDescription:
       '경고 종류 (생략하면 경고 · 구두경고는 자동 차단 제외)',
@@ -67,7 +82,7 @@ export const XP_KO = Object.freeze({
     verbalWarningHelp: '구두경고는 자동 차단 기준에 포함되지 않아요.',
     automaticDisabled: '자동 차단 꺼짐',
     grantDisplayFailed: {
-      warn: '경고는 기록되었지만 결과 메시지 표시가 실패했어요. 다시 지급하지 말고 /경고확인으로 확인해 주세요.',
+      warn: '경고는 기록되었지만 결과 메시지 표시가 실패했어요. 다시 지급하지 말고 /제재기록으로 확인해 주세요.',
       verbal:
         '구두경고는 기록되었지만 결과 메시지 표시가 실패했어요. 다시 지급하지 말고 관리자에게 제재 설정 기록 확인을 요청해 주세요.',
     },
@@ -79,6 +94,7 @@ export const XP_KO = Object.freeze({
       deduct: '경고차감',
       kick: '추방',
       ban: '차단',
+      timeout: '타임아웃',
       'auto-ban': '자동 차단',
     },
     states: {
@@ -93,10 +109,11 @@ export const XP_KO = Object.freeze({
     systemReasons: {
       kick: '추방',
       ban: '차단',
+      timeout: '타임아웃',
       SANCTION_THRESHOLD_CHANGED: '자동 차단 기준 변경',
       SANCTION_THRESHOLD_REACHED: '자동 차단 기준 도달',
     },
-    checkTitle: '경고 확인',
+    checkTitle: '제재 기록',
     checkedCount: (count, threshold) =>
       `${numberValue(count)}${threshold ? ` / ${numberValue(threshold)}` : '개'}`,
     automaticPolicy: (threshold) =>

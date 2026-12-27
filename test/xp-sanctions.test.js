@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 import { beforeEach, afterEach, describe, it } from 'mocha';
-import { MessageFlags } from 'discord.js';
+import { MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
@@ -9,6 +10,7 @@ import { XP_KO } from '../src/xp-locale-ko.js';
 import { XpApi } from '../src/xp-api.js';
 import { createXpDiscord } from '../src/xp-discord.js';
 import { migrateXpDatabase } from '../src/xp-migrations.js';
+import { parseTimeoutDuration } from '../src/xp-sanctions.js';
 import {
   sanctionCommands,
   handleSanctionInteraction,
@@ -84,9 +86,14 @@ describe('Warning and server sanctions', () => {
       discord: {
         member: async (id) => structuredClone(members.get(id) ?? null),
         roles: async () => [{ id: staffRole, name: '관리 역할' }],
-        sanction: async (kind, id, reason, guard) => {
+        sanction: async (kind, id, reason, guard, options) => {
           guard();
-          calls.push({ kind, id, reason });
+          calls.push({
+            kind,
+            id,
+            reason,
+            ...(kind === 'timeout' ? { options } : {}),
+          });
         },
       },
     });
@@ -111,7 +118,7 @@ describe('Warning and server sanctions', () => {
     db.exec('DROP VIEW xp_sanction_events');
     migrateXpDatabase(db);
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 32);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 33);
     assert.deepEqual(snapshot(), before);
   });
 
@@ -126,14 +133,15 @@ describe('Warning and server sanctions', () => {
     );
     const db = store.database;
     db.exec(`ALTER TABLE xp_sanction_counts DROP COLUMN verbal_count;
-      ALTER TABLE xp_sanction_events DROP COLUMN warning_type; PRAGMA user_version=31;`);
+      ALTER TABLE xp_sanction_events DROP COLUMN warning_type;
+      ALTER TABLE xp_sanction_events DROP COLUMN duration_ms; PRAGMA user_version=31;`);
     const beforeCount = db.prepare('SELECT * FROM xp_sanction_counts').get();
     const beforeEvents = db
       .prepare('SELECT * FROM xp_sanction_events ORDER BY id')
       .all();
     migrateXpDatabase(db);
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 32);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 33);
     assert.deepEqual(
       { ...db.prepare('SELECT * FROM xp_sanction_counts').get() },
       {
@@ -146,7 +154,11 @@ describe('Warning and server sanctions', () => {
         .prepare('SELECT * FROM xp_sanction_events ORDER BY id')
         .all()
         .map((event) => ({ ...event })),
-      beforeEvents.map((event) => ({ ...event, warning_type: 'warn' })),
+      beforeEvents.map((event) => ({
+        ...event,
+        warning_type: 'warn',
+        duration_ms: 0,
+      })),
     );
   });
 
@@ -234,7 +246,7 @@ describe('Warning and server sanctions', () => {
 
   it('applies role restrictions to every command while an empty list permits everyone', async () => {
     const commandRoles = Object.fromEntries(
-      ['warn', 'deduct', 'kick', 'ban', 'check'].map((key) => [
+      ['warn', 'deduct', 'kick', 'ban', 'check', 'timeout'].map((key) => [
         key,
         [staffRole],
       ]),
@@ -318,7 +330,7 @@ describe('Warning and server sanctions', () => {
     members.get(actorId).roleIds = [staffRole];
     const interaction = {
       ...warningInteraction(),
-      commandName: '경고확인',
+      commandName: '제재기록',
       options: { getUser: () => ({ id: targetId }) },
     };
     await handleSanctionInteraction(
@@ -344,7 +356,7 @@ describe('Warning and server sanctions', () => {
     assert.deepEqual(interaction.response.allowedMentions, { parse: [] });
     const empty = {
       ...warningInteraction(),
-      commandName: '경고확인',
+      commandName: '제재기록',
       options: { getUser: () => null },
     };
     await handleSanctionInteraction(
@@ -397,7 +409,11 @@ describe('Warning and server sanctions', () => {
     ).run(guildId, 'sanctions', 7, raw, now, XP_OWNER_ID);
     const read = store.settings(guildId, 'sanctions');
     assert.equal(read.version, 7);
-    assert.deepEqual(read.value, { ...legacy, verbalCheckRoles: [] });
+    const compatible = {
+      ...legacy,
+      commandRoles: { ...legacy.commandRoles, timeout: [] },
+    };
+    assert.deepEqual(read.value, { ...compatible, verbalCheckRoles: [] });
     assert.equal(
       db
         .prepare("SELECT value_json FROM xp_settings WHERE section='sanctions'")
@@ -424,7 +440,10 @@ describe('Warning and server sanctions', () => {
     await save({ verbalCheckRoles: [staffRole] });
     const saved = store.settings(guildId, 'sanctions');
     assert.equal(saved.version, 8);
-    assert.deepEqual(saved.value, { ...legacy, verbalCheckRoles: [staffRole] });
+    assert.deepEqual(saved.value, {
+      ...compatible,
+      verbalCheckRoles: [staffRole],
+    });
   });
 
   it('deduplicates simultaneous deliveries and rejects reuse of an interaction for different data', async () => {
@@ -718,6 +737,21 @@ describe('Warning and server sanctions', () => {
         ],
       );
     }
+    assert.ok(!commands.some((command) => command.name === '경고확인'));
+    assert.deepEqual(
+      commands
+        .find((command) => command.name === '타임아웃')
+        .options.map((option) => [option.name, option.required]),
+      [
+        ['대상', true],
+        ['시간', true],
+      ],
+    );
+    assert.equal(
+      commands.find((command) => command.name === '제재기록').options[0]
+        .required,
+      false,
+    );
     await execute('warn', {
       ...input(2),
       userId: actorId,
@@ -732,7 +766,7 @@ describe('Warning and server sanctions', () => {
       id: requestId(),
       guildId,
       user: { id: actorId },
-      commandName: '경고확인',
+      commandName: '제재기록',
       options: { getUser: () => null },
       async deferReply(value) {
         this.deferred = true;
@@ -751,7 +785,7 @@ describe('Warning and server sanctions', () => {
     assert.equal(interaction.flags, MessageFlags.Ephemeral);
     assert.equal(interaction.response.content, '');
     const [embed] = interaction.response.embeds;
-    assert.equal(embed.title, '경고 확인');
+    assert.equal(embed.title, '제재 기록');
     assert.deepEqual(embed.fields, [
       { name: '대상', value: `<@${actorId}>`, inline: true },
       { name: '현재 경고', value: '0개', inline: true },
@@ -780,7 +814,7 @@ describe('Warning and server sanctions', () => {
     });
     const interaction = {
       ...warningInteraction(),
-      commandName: '경고확인',
+      commandName: '제재기록',
       options: { getUser: () => ({ id: targetId }) },
     };
     await handleSanctionInteraction(
@@ -817,7 +851,7 @@ describe('Warning and server sanctions', () => {
     now += 60_000;
     const interaction = {
       ...warningInteraction(),
-      commandName: '경고확인',
+      commandName: '제재기록',
       options: { getUser: () => ({ id: targetId }) },
     };
     await handleSanctionInteraction(
@@ -847,7 +881,7 @@ describe('Warning and server sanctions', () => {
     }
     const interaction = {
       ...warningInteraction(),
-      commandName: '경고확인',
+      commandName: '제재기록',
       options: { getUser: () => ({ id: targetId }) },
     };
     await handleSanctionInteraction(
@@ -964,7 +998,7 @@ describe('Warning and server sanctions', () => {
     assert.equal(verbal.response.embeds[0].fields.length, 3);
     const check = {
       ...warningInteraction(),
-      commandName: '경고확인',
+      commandName: '제재기록',
       options: { getUser: () => ({ id: targetId }) },
     };
     await handleSanctionInteraction(
@@ -1002,11 +1036,395 @@ describe('Warning and server sanctions', () => {
         interaction.response.content.includes(XP_KO.errors.SANCTION_FAILED),
       );
       assert.equal(
-        interaction.response.content.includes('/경고확인'),
+        interaction.response.content.includes('/제재기록'),
         type === 'warn',
       );
     }
     assert.equal(economy.sanctions.count(targetId), 2);
     assert.equal(economy.sanctions.count(targetId, 'verbal'), 2);
+  });
+
+  it('upgrades schema32 transactionally while preserving events, delivery states, settings and XP', async () => {
+    await save({
+      verbalCheckRoles: [staffRole],
+      commandRoles: {
+        ...store.settings(guildId, 'sanctions').value.commandRoles,
+        check: [staffRole],
+      },
+    });
+    await execute('warn', input(3));
+    await execute('warn', { ...input(2), warningType: 'verbal' });
+    economy.sanctions.queueBan(
+      actorId,
+      targetId,
+      'migration-timeout',
+      3,
+      'SANCTION_THRESHOLD_REACHED',
+    );
+    const db = store.database;
+    db.prepare(
+      'UPDATE xp_members SET xp_milli=123456 WHERE guild_id=? AND user_id=?',
+    ).run(guildId, targetId);
+    db.exec(
+      'ALTER TABLE xp_sanction_events DROP COLUMN duration_ms; PRAGMA user_version=32;',
+    );
+    const events = db
+      .prepare('SELECT * FROM xp_sanction_events ORDER BY id')
+      .all();
+    const snapshot = () =>
+      ['xp_sanction_counts', 'xp_settings', 'xp_members', 'xp_ledger'].map(
+        (name) => db.prepare(`SELECT * FROM ${name} ORDER BY rowid`).all(),
+      );
+    const before = snapshot();
+    db.exec('CREATE TABLE xp_sanction_events_v33(blocked INTEGER)');
+    assert.throws(() => migrateXpDatabase(db), /already exists/);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 32);
+    assert.deepEqual(
+      db.prepare('SELECT * FROM xp_sanction_events ORDER BY id').all(),
+      events,
+    );
+    db.exec('DROP TABLE xp_sanction_events_v33');
+    migrateXpDatabase(db);
+    migrateXpDatabase(db);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 33);
+    assert.deepEqual(snapshot(), before);
+    assert.deepEqual(
+      db
+        .prepare('SELECT * FROM xp_sanction_events ORDER BY id')
+        .all()
+        .map((event) => ({ ...event })),
+      events.map((event) => ({ ...event, duration_ms: 0 })),
+    );
+    assert.equal(
+      db
+        .prepare(
+          "SELECT COUNT(*) AS total FROM sqlite_master WHERE type='index' AND name LIKE 'xp_sanction_%history'",
+        )
+        .get().total,
+      2,
+    );
+    const result = await execute('timeout', { ...input(), duration: '1분' });
+    assert.equal(result.state, 'succeeded');
+  });
+
+  it('parses minute-precision Korean durations and rejects invalid or over-limit requests without effects', async () => {
+    for (const [value, expected] of [
+      ['1일 1시간 10분', 90600000],
+      ['1일1시간10분', 90600000],
+      [' 1분 ', 60000],
+      ['28일', 2419200000],
+      ['672시간', 2419200000],
+      ['40320분', 2419200000],
+    ])
+      assert.equal(parseTimeoutDuration(value), expected);
+    for (const duration of [
+      undefined,
+      '',
+      '0분',
+      '28일 1분',
+      '40321분',
+      '-1시간',
+      '1.5시간',
+      '10초',
+      '1분 1일',
+      '1일 1일',
+      '1일 뒤',
+      '999999999999999999999일',
+    ]) {
+      await assert.rejects(execute('timeout', { ...input(), duration }), {
+        code: 'SANCTION_TIMEOUT_INVALID',
+      });
+    }
+    assert.equal(
+      store.database
+        .prepare('SELECT COUNT(*) AS total FROM xp_sanction_events')
+        .get().total,
+      0,
+    );
+    assert.equal(calls.length, 0);
+    await save({
+      commandRoles: {
+        ...store.settings(guildId, 'sanctions').value.commandRoles,
+        timeout: [staffRole],
+      },
+    });
+    await assert.rejects(execute('timeout', { ...input(), duration: '1분' }), {
+      code: 'SANCTION_FORBIDDEN',
+    });
+    members.get(actorId).roleIds = [staffRole];
+    assert.equal(
+      (await execute('timeout', { ...input(), duration: '1분' })).state,
+      'succeeded',
+    );
+    const maximum = await execute('timeout', { ...input(), duration: '28일' });
+    assert.equal(maximum.state, 'succeeded');
+    assert.equal(maximum.durationMs, 2419200000);
+  });
+
+  it('records timeouts without changing warnings or XP and shows durations in public results and private records', async () => {
+    await execute('warn', input(2));
+    const xp = store.member(guildId, targetId).xp_milli;
+    const value = { ...input(), duration: '1일 1시간 10분' };
+    const result = await execute('timeout', value);
+    assert.equal(result.state, 'succeeded');
+    assert.equal(result.durationMs, 90600000);
+    assert.equal(result.timeoutUntil, now + 90600000);
+    assert.equal(result.countAfter, 2);
+    assert.equal(store.member(guildId, targetId).xp_milli, xp);
+    assert.equal(economy.sanctions.count(targetId), 2);
+    assert.deepEqual(calls[0].options, {
+      joinedAt: 1,
+      until: result.timeoutUntil,
+    });
+    assert.deepEqual(
+      await execute('timeout', { ...value, duration: '25시간 10분' }),
+      result,
+    );
+    assert.equal(calls.length, 1);
+    await assert.rejects(execute('timeout', { ...value, duration: '1분' }), {
+      code: 'STALE_REQUEST',
+    });
+    for (let index = 0; index < 11; index += 1)
+      await execute('warn', { ...input(), warningType: 'verbal' });
+    const records = await execute('check', { userId: targetId });
+    assert.ok(!('verbalCount' in records));
+    assert.deepEqual(
+      records.items.map((item) => item.kind),
+      ['timeout', 'warn'],
+    );
+    assert.ok(
+      economy.sanctions
+        .history({ userId: targetId })
+        .items.some((item) => item.kind === 'timeout'),
+    );
+    const check = {
+      ...warningInteraction(),
+      commandName: '제재기록',
+      options: { getUser: () => ({ id: targetId }) },
+    };
+    await handleSanctionInteraction(
+      economy.sanctions,
+      check,
+      { active: true },
+      () => false,
+    );
+    assert.equal(check.flags, MessageFlags.Ephemeral);
+    const recordField = check.response.embeds[0].fields.find((field) =>
+      field.name.startsWith('타임아웃 ·'),
+    );
+    assert.ok(recordField.value.includes('시간: 1일 1시간 10분 · 완료'));
+    assert.ok(recordField.value.includes('종료 일시 (KST)'));
+    assert.ok(!JSON.stringify(check.response.embeds).includes('구두경고'));
+    const interaction = {
+      ...warningInteraction(),
+      commandName: '타임아웃',
+      options: { getUser: () => ({ id: targetId }), getString: () => '1분' },
+    };
+    await handleSanctionInteraction(
+      economy.sanctions,
+      interaction,
+      { active: true },
+      () => false,
+    );
+    assert.equal(interaction.flags, undefined);
+    assert.equal(
+      interaction.response.embeds[0].fields[1].value,
+      '0일 0시간 1분',
+    );
+    assert.deepEqual(interaction.response.allowedMentions, { parse: [] });
+  });
+
+  it('retries timeouts at their original expiry and cancels expired, superseded or unauthorized delivery', async () => {
+    let failDelivery = true;
+    const attempts = [];
+    economy.discord.sanction = async (kind, id, reason, guard, options) => {
+      guard();
+      attempts.push(options.until);
+      if (failDelivery) throw new XpError('SANCTION_BOT_PERMISSION');
+    };
+    const first = await execute('timeout', { ...input(), duration: '10분' });
+    assert.equal(first.state, 'failed');
+    now += 60000;
+    const owner = await economy.trusted(XP_OWNER_ID);
+    economy.sanctions.retry(owner, first.id);
+    failDelivery = false;
+    await economy.sanctions.tick();
+    assert.equal(economy.sanctions.event(first.id).state, 'succeeded');
+    assert.deepEqual(attempts, [first.timeoutUntil, first.timeoutUntil]);
+    failDelivery = true;
+    const expired = await execute('timeout', { ...input(), duration: '1분' });
+    now += 60000;
+    economy.sanctions.retry(owner, expired.id);
+    await economy.sanctions.tick();
+    assert.equal(economy.sanctions.event(expired.id).state, 'cancelled');
+    const old = await execute('timeout', { ...input(), duration: '1일' });
+    const latest = await execute('timeout', { ...input(), duration: '1분' });
+    const before = attempts.length;
+    economy.sanctions.retry(owner, old.id);
+    await economy.sanctions.tick();
+    assert.equal(economy.sanctions.event(old.id).state, 'cancelled');
+    assert.equal(attempts.length, before);
+    await save({
+      commandRoles: {
+        ...store.settings(guildId, 'sanctions').value.commandRoles,
+        timeout: [staffRole],
+      },
+    });
+    economy.sanctions.retry(owner, latest.id);
+    await economy.sanctions.tick();
+    assert.equal(
+      economy.sanctions.event(latest.id).error_code,
+      'SANCTION_FORBIDDEN',
+    );
+    assert.equal(attempts.length, before);
+  });
+
+  it('reports failed timeouts without a success embed and makes reply failures explicitly refer to saved records', async () => {
+    economy.discord.sanction = async () => {
+      throw new XpError('SANCTION_BOT_PERMISSION');
+    };
+    const failed = {
+      ...warningInteraction(),
+      commandName: '타임아웃',
+      options: { getUser: () => ({ id: targetId }), getString: () => '1분' },
+    };
+    await handleSanctionInteraction(
+      economy.sanctions,
+      failed,
+      { active: true },
+      () => false,
+    );
+    assert.equal(failed.response.embeds[0].title, '타임아웃 적용 실패');
+    assert.equal(failed.response.embeds[0].color, 0xe67e22);
+    assert.ok(
+      failed.response.embeds[0].fields.some((field) =>
+        field.value.includes('멤버 타임아웃'),
+      ),
+    );
+    economy.discord.sanction = async (kind, id, reason, guard) => {
+      guard();
+    };
+    let replies = 0;
+    const saved = {
+      ...failed,
+      id: requestId(),
+      async editReply(value) {
+        if (++replies === 1) throw new Error('Display failed');
+        this.response = value;
+      },
+    };
+    await handleSanctionInteraction(
+      economy.sanctions,
+      saved,
+      { active: true },
+      () => false,
+    );
+    assert.ok(saved.response.content.includes('중복 실행하지 말고 /제재기록'));
+    assert.deepEqual(saved.response.embeds, []);
+    assert.equal(economy.sanctions.history().items[0].state, 'succeeded');
+    assert.equal(economy.sanctions.history().items.length, 2);
+  });
+
+  it('serializes in-flight timeouts so the newest requested expiry wins', async () => {
+    let enter, release;
+    const entered = new Promise((resolve) => {
+      enter = resolve;
+    });
+    const blocked = new Promise((resolve) => {
+      release = resolve;
+    });
+    const applied = [];
+    let active = false;
+    economy.discord.sanction = async (kind, id, reason, guard, options) => {
+      assert.equal(active, false);
+      active = true;
+      guard();
+      if (!applied.length) {
+        enter();
+        await blocked;
+      }
+      applied.push(options.until);
+      active = false;
+    };
+    const first = execute('timeout', { ...input(), duration: '1일' });
+    await entered;
+    const second = execute('timeout', { ...input(), duration: '1분' });
+    await setImmediate();
+    assert.equal(
+      store.database
+        .prepare(
+          "SELECT COUNT(*) AS total FROM xp_sanction_events WHERE kind='timeout'",
+        )
+        .get().total,
+      2,
+    );
+    release();
+    const results = await Promise.all([first, second]);
+    assert.deepEqual(
+      results.map((result) => result.state),
+      ['succeeded', 'succeeded'],
+    );
+    assert.deepEqual(applied, [now + 86400000, now + 60000]);
+    assert.equal(economy.sanctions.timeoutDeliveries.size, 0);
+  });
+
+  it('requires timeout permissions and moderatability, protects rejoined members and verifies the returned expiry', async () => {
+    let permission = false,
+      moderatable = false,
+      returnedOffset = 0;
+    const target = {
+      joinedTimestamp: 1,
+      get moderatable() {
+        return moderatable;
+      },
+      async disableCommunicationUntil(until) {
+        calls.push(until);
+        return { communicationDisabledUntilTimestamp: until + returnedOffset };
+      },
+    };
+    const guild = {
+      available: true,
+      ownerId: XP_OWNER_ID,
+      members: {
+        fetch: async (options) => {
+          assert.deepEqual(options, {
+            user: targetId,
+            force: true,
+            cache: false,
+          });
+          return target;
+        },
+        fetchMe: async () => ({
+          permissions: {
+            has: (flag) =>
+              permission && flag === PermissionFlagsBits.ModerateMembers,
+          },
+        }),
+      },
+    };
+    const discord = createXpDiscord(
+      {
+        user: { id: '777777777777777777' },
+        isReady: () => true,
+        guilds: { cache: new Map([[guildId, guild]]) },
+      },
+      guildId,
+      store,
+    );
+    const options = { joinedAt: 1, until: now + 60000 };
+    const invoke = () =>
+      discord.sanction('timeout', targetId, 'timeout', () => {}, options);
+    await assert.rejects(invoke(), { code: 'SANCTION_BOT_PERMISSION' });
+    permission = true;
+    await assert.rejects(invoke(), { code: 'SANCTION_TARGET_PROTECTED' });
+    moderatable = true;
+    target.joinedTimestamp = 2;
+    await assert.rejects(invoke(), { code: 'SANCTION_TARGET_CHANGED' });
+    target.joinedTimestamp = 1;
+    returnedOffset = 1;
+    await assert.rejects(invoke(), { code: 'SANCTION_DELIVERY_FAILED' });
+    returnedOffset = 0;
+    await invoke();
+    assert.deepEqual(calls, [options.until, options.until]);
   });
 });
