@@ -168,7 +168,8 @@ The base management embed no longer contains promotion instructions.
 **갠역 상점** offers promotion, **나눔 한도 +1** (default 100,000 XP),
 and **전용 채널 개설** (default 500,000 XP). Configure each product's
 availability and prices on the personal-role dashboard. Quota purchases
-increase the registered limit by exactly one, up to 1,000; they require a
+increase the registered limit by exactly one, up to the configured purchase
+cap (default 15, configurable from 1 to 1,000); they require a
 registered shared role. Dedicated-channel purchases set the registration's
 channel flag and cannot be repeated while it is set. Administrators can edit
 this flag for existing channels. Actual channel creation remains manual.
@@ -185,6 +186,10 @@ notices. Sent notices use the existing bounded 30-day cleanup; pending notices
 are preserved. Existing tables, product orders and other balances are untouched.
 Deploy schema-34 backend before this dashboard; no command re-registration
 is necessary for this update.
+Changing the purchase cap never reduces existing owner quotas. Older shop
+settings and drafts acquire the default; legacy settings saves preserve a
+previously configured cap. Other users clicking personal-shop controls receive
+private guidance to open their own shop, without a public error or purchase.
 
 Schema 29 adds only `xp_personal_role_moves` and its pending, cooldown and
 terminal-history indexes. Existing tables and balances are unchanged.

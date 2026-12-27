@@ -192,6 +192,166 @@ describe('Personal and shared role management', () => {
     store.close();
   });
 
+  it('enforces the exact default and configured quota purchase cap without reducing existing owner limits', async () => {
+    const service = economy.personalRoles;
+    assert.equal(service.settings().value.shop.quotaMaxRecipients, 15);
+    store.transaction(() =>
+      store.applyXp(guildId, alice, 300000000, {
+        kind: 'adjust',
+        key: 'cap-funds',
+        timestamp: now,
+      }),
+    );
+    await save({
+      owners: [{ ...service.registration(alice), maxRecipients: 14 }],
+    });
+    const initial = balance();
+    const first = await service.purchase(
+      await authorize(),
+      request(),
+      'quota',
+      100000,
+    );
+    assert.equal(first.maxRecipients, 15);
+    await rejected(
+      service.purchase(await authorize(), request(), 'quota', 100000),
+      'PERSONAL_ROLE_MAXIMUM',
+    );
+    assert.equal(balance(), initial - 100000000);
+    const shop = interaction(`xppr:shop:${alice}:${personal}`, {
+      values: ['quota'],
+    });
+    await handlePersonalRoleInteraction(
+      service,
+      shop,
+      { active: true },
+      () => false,
+    );
+    assert.equal(shop.response.components[1].components[0].disabled, true);
+    assert.match(shop.response.embeds[0].fields[1].value, /최대 15명/);
+    await save({
+      shop: { ...service.settings().value.shop, quotaMaxRecipients: 16 },
+    });
+    assert.equal(service.registration(alice).maxRecipients, 15);
+    const second = await service.purchase(
+      await authorize(),
+      request(),
+      'quota',
+      100000,
+    );
+    assert.equal(second.maxRecipients, 16);
+    assert.equal(balance(), initial - 200000000);
+    await save({
+      shop: { ...service.settings().value.shop, quotaMaxRecipients: 1 },
+    });
+    assert.equal(service.registration(alice).maxRecipients, 16);
+    await rejected(
+      service.purchase(await authorize(), request(), 'quota', 100000),
+      'PERSONAL_ROLE_MAXIMUM',
+    );
+    assert.equal(balance(), initial - 200000000);
+  });
+
+  it('normalizes legacy shop settings on reads and preserves a configured cap on old-client saves', async () => {
+    const service = economy.personalRoles;
+    const value = service.settings().value;
+    delete value.shop.quotaMaxRecipients;
+    const raw = JSON.stringify(value);
+    store.database
+      .prepare(
+        "UPDATE xp_settings SET value_json=? WHERE guild_id=? AND section='personalroles'",
+      )
+      .run(raw, guildId);
+    assert.equal(service.settings().value.shop.quotaMaxRecipients, 15);
+    assert.equal(
+      store.database
+        .prepare(
+          "SELECT value_json FROM xp_settings WHERE guild_id=? AND section='personalroles'",
+        )
+        .get(guildId).value_json,
+      raw,
+    );
+    await save({ shop: { ...value.shop, quotaMaxRecipients: 20 } });
+    await save({ shop: { ...value.shop, quotaCostXp: 7 } });
+    assert.equal(service.settings().value.shop.quotaMaxRecipients, 20);
+    assert.equal(service.settings().value.shop.quotaCostXp, 7);
+    for (const quotaMaxRecipients of [0, 1001, 1.5, null]) {
+      const next = {
+        ...service.settings().value,
+        shop: { ...value.shop, quotaMaxRecipients },
+      };
+      assert.equal(validPersonalRoleSettings(next), false);
+      await rejected(save({ shop: next.shop }), 'INVALID_SETTINGS');
+    }
+  });
+
+  it('privately explains other-user shop controls before authorization, deferral or purchasing', async () => {
+    const service = economy.personalRoles;
+    const authorizeSpy = sinon.spy(service, 'authorize');
+    const initial = balance();
+    for (const action of [
+      'shop',
+      'buy-quota',
+      'buy-channel',
+      'promote',
+      'confirm-quota',
+      'confirm-channel',
+    ]) {
+      const other = interaction(
+        `xppr:${action}:${alice}:${personal}:100000:${request()}`,
+        {
+          user: { id: bob },
+        },
+      );
+      await handlePersonalRoleInteraction(
+        service,
+        other,
+        { active: true },
+        () => false,
+      );
+      assert.equal(
+        other.response.content,
+        XP_KO.errors.PERSONAL_ROLE_OTHER_SHOP,
+      );
+      assert.equal(other.response.flags, 64);
+      assert.equal(other.deferred, undefined);
+      assert.deepEqual(other.response.allowedMentions, { parse: [] });
+    }
+    assert.equal(authorizeSpy.callCount, 0);
+    assert.equal(balance(), initial);
+    assert.equal(service.registration(alice).maxRecipients, 2);
+    assert.equal(
+      store.database
+        .prepare(
+          "SELECT count(*) AS n FROM xp_requests WHERE action='personalroles.purchase'",
+        )
+        .get().n,
+      0,
+    );
+  });
+
+  it('uses a private follow-up instead of editing a public acknowledged interaction for another shopper', async () => {
+    const other = interaction(`xppr:buy-quota:${alice}:${personal}`, {
+      user: { id: bob },
+      deferred: true,
+      async followUp(value) {
+        this.privateResponse = value;
+      },
+    });
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      other,
+      { active: true },
+      () => false,
+    );
+    assert.equal(other.response, undefined);
+    assert.equal(
+      other.privateResponse.content,
+      XP_KO.errors.PERSONAL_ROLE_OTHER_SHOP,
+    );
+    assert.equal(other.privateResponse.flags, 64);
+  });
+
   it('purchases cumulative quota upgrades atomically and replays a confirmation without another debit', async () => {
     store.transaction(() =>
       store.applyXp(guildId, alice, 300000000, {
@@ -414,7 +574,11 @@ describe('Personal and shared role management', () => {
     assert.equal(balance(), 0);
     const forged = interaction(customId, { user: { id: bob } });
     await handle(forged);
-    assert.equal(forged.response.content, XP_KO.errors.PERSONAL_ROLE_STALE);
+    assert.equal(
+      forged.response.content,
+      XP_KO.errors.PERSONAL_ROLE_OTHER_SHOP,
+    );
+    assert.equal(forged.response.flags, 64);
   });
 
   it('archives sent channel notices while preserving unresolved notifications', async () => {

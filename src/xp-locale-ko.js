@@ -171,8 +171,8 @@ export const XP_KO = Object.freeze({
     shopHelp: '상품을 선택하고 구매를 진행해 주세요.',
     promotionProduct:
       '나눔역 순서를 한 칸 올립니다. 성공 후 12시간에 한 번 구매할 수 있습니다.',
-    quotaProduct:
-      '나눔 인원 한도가 1명 늘어납니다. 반복 구매할 수 있으며 최대 1,000명까지 가능합니다.',
+    quotaProduct: (maximum) =>
+      `나눔 인원 한도가 1명 늘어납니다. 반복 구매할 수 있으며 최대 ${numberValue(maximum)}명까지 가능합니다.`,
     channelProduct:
       '전용 채널 개설을 신청합니다. 구매 후 관리자에게 알림이 전송되며, 관리자가 실제 채널을 개설합니다.',
     shopPrice: (cost) => `${numberValue(cost)}xp`,

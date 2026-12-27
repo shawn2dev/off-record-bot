@@ -35,8 +35,13 @@ export function validPersonalRoleSettings(value) {
     const shop = value.shop;
     if (
       !shop ||
-      Object.keys(shop).sort().join(',') !==
+      Object.keys(shop)
+        .filter((key) => key !== 'quotaMaxRecipients')
+        .sort()
+        .join(',') !==
         'channelCostXp,channelEnabled,promotionEnabled,quotaCostXp,quotaEnabled' ||
+      (Object.hasOwn(shop, 'quotaMaxRecipients') &&
+        !integer(shop.quotaMaxRecipients, 1, 1000)) ||
       !integer(shop.quotaCostXp, 1, 1000000000) ||
       !integer(shop.channelCostXp, 1, 1000000000) ||
       ['promotionEnabled', 'quotaEnabled', 'channelEnabled'].some(
@@ -597,7 +602,10 @@ export class XpPersonalRoles {
             fail('PERSONAL_ROLE_PRODUCT_DISABLED');
           if (quotedCost !== shop[`${product}CostXp`])
             fail('PERSONAL_ROLE_STALE');
-          if (product === 'quota' && owner.maxRecipients >= 1000)
+          if (
+            product === 'quota' &&
+            owner.maxRecipients >= shop.quotaMaxRecipients
+          )
             fail('PERSONAL_ROLE_MAXIMUM');
           if (product === 'channel' && owner.hasDedicatedChannel)
             fail('PERSONAL_ROLE_CHANNEL_OWNED');

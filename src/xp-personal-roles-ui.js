@@ -1,11 +1,21 @@
 import { Buffer } from 'node:buffer';
-import { escapeMarkdown, SlashCommandBuilder } from 'discord.js';
+import { escapeMarkdown, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { XpError } from './xp-errors.js';
 import { XP_KO } from './xp-locale-ko.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { assertXpDiscordEpoch } from './xp-data-epoch.js';
 
 const copy = XP_KO.personalRoles;
+const shopActions = new Set([
+  'shop',
+  'buy-quota',
+  'buy-channel',
+  'confirm-quota',
+  'confirm-channel',
+  'promote',
+  'confirm',
+  'cancel',
+]);
 const fail = (code) => {
   throw new XpError(code);
 };
@@ -249,7 +259,7 @@ export async function personalRoleShopPanel(service, context, product) {
       id: 'quota',
       name: copy.quota,
       cost: shop.quotaCostXp,
-      help: copy.quotaProduct,
+      help: copy.quotaProduct(shop.quotaMaxRecipients),
     },
     {
       id: 'channel',
@@ -263,7 +273,8 @@ export async function personalRoleShopPanel(service, context, product) {
     ? 'PERSONAL_ROLE_PRODUCT_DISABLED'
     : selected !== 'channel' && !context.owner.sharedRoleId
       ? 'PERSONAL_ROLE_NO_SHARED'
-      : selected === 'quota' && context.owner.maxRecipients >= 1000
+      : selected === 'quota' &&
+          context.owner.maxRecipients >= shop.quotaMaxRecipients
         ? 'PERSONAL_ROLE_MAXIMUM'
         : selected === 'channel' && context.owner.hasDedicatedChannel
           ? 'PERSONAL_ROLE_CHANNEL_OWNED'
@@ -387,10 +398,15 @@ export async function handlePersonalRoleInteraction(
       : /^xppr:([A-Za-z-]+):(\d{17,20}):(\d{17,20})(?::(\d{1,10}|m\d{17,20}))?(?::(\d{17,20}))?$/.exec(
           interaction.customId ?? '',
         );
-    if (!command && (!match || match[2] !== interaction.user.id))
-      fail('PERSONAL_ROLE_STALE');
+    if (!command && !match) fail('PERSONAL_ROLE_STALE');
     const action = command ? 'panel' : match[1];
     componentAction = action;
+    if (!command && match[2] !== interaction.user.id)
+      fail(
+        shopActions.has(action)
+          ? 'PERSONAL_ROLE_OTHER_SHOP'
+          : 'PERSONAL_ROLE_STALE',
+      );
     let roleId = command ? null : match[3];
     const openingModal =
       interaction.isButton?.() && ['name', 'color', 'icon'].includes(action);
@@ -461,7 +477,11 @@ export async function handlePersonalRoleInteraction(
             color: 0x49dccf,
             description: [
               copy.shopPurchaseConfirm(copy[product], cost),
-              product === 'quota' ? copy.quotaProduct : copy.channelProduct,
+              product === 'quota'
+                ? copy.quotaProduct(
+                    context.settings.value.shop.quotaMaxRecipients,
+                  )
+                : copy.channelProduct,
             ].join('\n\n'),
           },
         ],
@@ -698,8 +718,13 @@ export async function handlePersonalRoleInteraction(
           : (XP_KO.errors[error.code] ?? XP_KO.commandFailure)
         : XP_KO.commandFailure,
     );
+    const privateError =
+      error instanceof XpError && error.code === 'PERSONAL_ROLE_OTHER_SHOP';
+    if (privateError) response.flags = MessageFlags.Ephemeral;
     try {
-      if (interaction.deferred || interaction.replied)
+      if (privateError && (interaction.deferred || interaction.replied))
+        await interaction.followUp(response);
+      else if (interaction.deferred || interaction.replied)
         await interaction.editReply(response);
       else await interaction.reply(response);
     } catch (replyError) {

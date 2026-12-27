@@ -34,13 +34,15 @@ export const XP_ERRORS_KO = Object.freeze({
     '나눔역할은 지정된 위·아래 기준 역할 사이에 있어야 합니다. 관리자에게 역할 순서를 확인해 달라고 요청해 주세요.',
   PERSONAL_ROLE_STALE:
     '설정이나 역할 순서가 바뀌었습니다. /갠역관리를 다시 열어 주세요.',
+  PERSONAL_ROLE_OTHER_SHOP:
+    '다른 유저의 갠역 상점에서는 구매할 수 없습니다. /갠역관리로 본인의 갠역 상점을 열어 주세요.',
   PERSONAL_ROLE_BUSY:
     '다른 갠역 변경을 처리 중입니다. 잠시 후 다시 시도해 주세요.',
   PERSONAL_ROLE_NO_SHARED: '등록된 나눔역할이 없습니다.',
   PERSONAL_ROLE_PRODUCT: '갠역 상점 상품을 다시 선택해 주세요.',
   PERSONAL_ROLE_PRODUCT_DISABLED: '현재 판매 중지된 갠역 상점 상품입니다.',
   PERSONAL_ROLE_MAXIMUM:
-    '나눔 인원 한도는 최대 1,000명입니다. 경험치를 차감하지 않았습니다.',
+    '설정된 나눔 인원 구매 상한에 도달했습니다. 경험치를 차감하지 않았습니다.',
   PERSONAL_ROLE_CHANNEL_OWNED:
     '이미 전용 채널을 구매하거나 보유 중입니다. 경험치를 차감하지 않았습니다.',
   PERSONAL_ROLE_NOTICE_CHANNEL:
