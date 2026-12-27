@@ -65,6 +65,7 @@ const errorNames = new Set([
   'DiscordAPIError',
   'HTTPError',
   'RateLimitError',
+  'GatewayRateLimitError',
   'XpError',
   'XpApiError',
 ]);
@@ -175,7 +176,10 @@ export function diagnosticError(error, depth = 0) {
     typeof error.name === 'string' ? error.name.split('[')[0] : 'Error';
   const result = {
     name: errorNames.has(rawName) ? rawName : 'Error',
-    code: code(error.code) ?? code(error.rawError?.code),
+    code:
+      code(error.code) ??
+      code(error.rawError?.code) ??
+      (rawName === 'GatewayRateLimitError' ? 'GATEWAY_RATE_LIMITED' : null),
   };
   const status = error.status ?? error.httpStatus;
   if (Number.isInteger(status) && status >= 100 && status <= 599)
@@ -183,7 +187,11 @@ export function diagnosticError(error, depth = 0) {
   const retryAfter =
     error instanceof XpApiError
       ? error.retryAfter * 1000
-      : (error.retryAfter ?? error.timeToReset);
+      : (error.retryAfter ??
+        error.timeToReset ??
+        (rawName === 'GatewayRateLimitError'
+          ? error.data?.retry_after * 1000
+          : undefined));
   if (Number.isFinite(retryAfter) && retryAfter >= 0)
     result.retryAfterMs = Math.min(86400000, Math.ceil(retryAfter));
   if (typeof error.stack === 'string') {

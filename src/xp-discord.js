@@ -874,12 +874,27 @@ export function createXpDiscord(client, guildId, store) {
       });
     },
     async personalRoleMembers(roleId) {
-      const members = await bounded(() =>
-        guild().members.fetch({ withPresences: false, time: 4000 }),
-      );
-      return [...members.values()]
-        .filter((member) => member.roles.cache.has(roleId))
-        .map(normalizeDiscordMember);
+      const holders = [];
+      let after;
+      for (;;) {
+        const members = [
+          ...(
+            await bounded(() =>
+              guild().members.list({ limit: 1000, after, cache: false }),
+            )
+          ).values(),
+        ];
+        holders.push(
+          ...members
+            .filter((member) => member.roles.cache.has(roleId))
+            .map(normalizeDiscordMember),
+        );
+        if (members.length < 1000) return holders;
+        const next = members.at(-1).id;
+        if (after && BigInt(next) <= BigInt(after))
+          throw new XpError('UNAVAILABLE');
+        after = next;
+      }
     },
     async editPersonalRole(roleId, body, expected) {
       assertSafeShopRole(

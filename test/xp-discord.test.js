@@ -14,6 +14,7 @@ import {
 import { XP_OWNER_ID } from '../src/xp-settings.js';
 import { XpStore } from '../src/xp-store.js';
 import { XpError } from '../src/xp-errors.js';
+import { diagnosticError } from '../src/xp-audit.js';
 import { DEFAULT_BLOCKED_ROLE_PERMISSIONS } from '../src/xp-role-policy.js';
 
 describe('Owner guild administration Discord adapter', () => {
@@ -151,6 +152,12 @@ function fixture(store) {
     },
     members: {
       me: self,
+      async list() {
+        return new Map([
+          [member.id, member],
+          [bot.id, bot],
+        ]);
+      },
       async fetchMe() {
         return self;
       },
@@ -250,6 +257,89 @@ describe('Trusted Discord economy adapter', () => {
       (await discord.personalRoleMembers(roleId)).map((member) => member.bot),
     ).to.deep.equal([false, true]);
     expect(await discord.members(roleId)).to.have.length(1);
+  });
+
+  it('pages fresh shared-role holders through REST without gateway requests or a first-page cap', async () => {
+    const { discord, guild, member } = fixture();
+    const gateway = sinon.spy(guild.members, 'fetch');
+    const first = Array.from({ length: 1000 }, (_, index) => ({
+      ...member,
+      id: String(600000000000000000n + BigInt(index)),
+      roles: { cache: new Map(index === 999 ? [[roleId, {}]] : []) },
+    }));
+    const last = {
+      ...member,
+      id: '600000000000001000',
+      user: { ...member.user, bot: true },
+    };
+    const list = sinon.stub(guild.members, 'list');
+    list.onFirstCall().resolves(new Map(first.map((item) => [item.id, item])));
+    list.onSecondCall().resolves(new Map([[last.id, last]]));
+    expect(
+      (await discord.personalRoleMembers(roleId)).map(({ userId: id, bot }) => [
+        id,
+        bot,
+      ]),
+    ).to.deep.equal([
+      [first.at(-1).id, false],
+      [last.id, true],
+    ]);
+    expect(list.firstCall.args[0]).to.deep.equal({
+      limit: 1000,
+      after: undefined,
+      cache: false,
+    });
+    expect(list.secondCall.args[0]).to.deep.equal({
+      limit: 1000,
+      after: first.at(-1).id,
+      cache: false,
+    });
+    expect(gateway.called).to.equal(false);
+  });
+
+  it('rejects incomplete or nonadvancing holder pages instead of returning a partial quota count', async () => {
+    const { discord, guild, member } = fixture();
+    const first = Array.from({ length: 1000 }, (_, index) => ({
+      ...member,
+      id: String(600000000000000000n + BigInt(index)),
+    }));
+    const page = new Map(first.map((item) => [item.id, item]));
+    const list = sinon.stub(guild.members, 'list');
+    list.onFirstCall().resolves(page);
+    list.onSecondCall().rejects(new Error('REST unavailable'));
+    let caught;
+    try {
+      await discord.personalRoleMembers(roleId);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.message).to.equal('REST unavailable');
+    list.reset();
+    list.resolves(page);
+    try {
+      await discord.personalRoleMembers(roleId);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught?.code).to.equal('UNAVAILABLE');
+    expect(list.callCount).to.equal(2);
+  });
+
+  it('retains gateway rate-limit identity and retry delay without recording member-request payloads', () => {
+    const error = Object.assign(new Error('private request details'), {
+      name: 'GatewayRateLimitError',
+      data: { opcode: 8, retry_after: 12.5, meta: { nonce: 'private nonce' } },
+      payload: { user_ids: [userId] },
+    });
+    const detail = diagnosticError(error);
+    expect(detail).to.include({
+      name: 'GatewayRateLimitError',
+      code: 'GATEWAY_RATE_LIMITED',
+      retryAfterMs: 12500,
+    });
+    expect(JSON.stringify(detail)).not.to.include('private');
+    expect(detail).not.to.have.property('payload');
+    expect(detail).not.to.have.property('data');
   });
 
   it('keeps the personal-role exception scoped and rechecks dangerous permissions before grants', async () => {

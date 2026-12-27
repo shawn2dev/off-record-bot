@@ -139,10 +139,17 @@ fetched only when the owner acts; there is no new periodic Discord polling.
 Giving retains Discord's native user picker. Removal lists only current human
 holders including the owner when applicable, using nickname labels and user-ID descriptions,
 with 25 entries per page. Opening or paging that list adds an action-time guild
-member fetch and role lookup; submission rechecks actual ownership before
+member fetch and role lookup. Holder lookups use fresh uncached REST pages of up
+to 1,000 members rather than Gateway full-member requests, avoiding repeated
+Gateway request rate limits. Every page is required before returning a quota count;
+failed or nonadvancing pages never produce partial successful results.
+Submission rechecks actual ownership before
 removing anything. Empty lists provide an explicit message, and manual grants
 above the configured recipient quota remain removable.
 Administrator changes can still race with a manual quota count.
+Failure diagnostics identify the control action and processing stage; native
+Gateway rate-limit errors retain their identity and retry delay without recording
+request payloads or error messages.
 
 Shared roles must remain exclusively between upper marker
 `1575755637856403456` and lower marker `1559964813814272020`.

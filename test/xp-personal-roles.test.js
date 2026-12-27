@@ -705,6 +705,39 @@ describe('Personal and shared role management', () => {
     assert.deepEqual(empty.response.components, []);
   });
 
+  it('records the failed recipient-submission stage and never mutates roles when the holder lookup fails', async () => {
+    discord.personalRoleMembers = async () => {
+      throw Object.assign(new Error('private request'), {
+        name: 'GatewayRateLimitError',
+        data: { retry_after: 5 },
+      });
+    };
+    const submitted = interaction(`xppr:give-submit:${alice}:${shared}`, {
+      isButton: () => false,
+      values: [bob],
+    });
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      submitted,
+      { active: true },
+      () => false,
+    );
+    assert.deepEqual(calls, []);
+    assert.equal(submitted.response.content, XP_KO.commandFailure);
+    const record = JSON.parse(
+      store.database
+        .prepare(
+          "SELECT details_json FROM xp_audit WHERE action='diagnostic.interaction' ORDER BY id DESC LIMIT 1",
+        )
+        .get().details_json,
+    );
+    assert.equal(record.componentAction, 'give-submit');
+    assert.equal(record.phase, 'share');
+    assert.equal(record.deferred, true);
+    assert.equal(record.error.code, 'GATEWAY_RATE_LIMITED');
+    assert.equal(record.error.retryAfterMs, 5000);
+  });
+
   it('paginates all current holders even over quota and rejects registrations changed during lookup', async () => {
     const ids = Array.from({ length: 27 }, (_, index) =>
       String(900000000000000000n + BigInt(index)),

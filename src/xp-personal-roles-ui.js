@@ -293,6 +293,8 @@ export async function handlePersonalRoleInteraction(
   isStopping,
 ) {
   const receivedAt = Date.now();
+  let phase = 'acknowledgement',
+    componentAction;
   try {
     const command = interaction.isChatInputCommand?.();
     const match = command
@@ -303,10 +305,12 @@ export async function handlePersonalRoleInteraction(
     if (!command && (!match || match[2] !== interaction.user.id))
       fail('PERSONAL_ROLE_STALE');
     const action = command ? 'panel' : match[1];
+    componentAction = action;
     let roleId = command ? null : match[3];
     const openingModal =
       interaction.isButton?.() && ['name', 'color', 'icon'].includes(action);
     if (!openingModal) await interaction.deferReply();
+    phase = 'authorization';
     const owner = localAccess(
       service,
       interaction,
@@ -316,6 +320,7 @@ export async function handlePersonalRoleInteraction(
     );
     roleId ??= owner.personalRoleId;
     if (openingModal) {
+      phase = 'modal';
       await interaction.showModal(
         personalRoleModal(
           action,
@@ -392,6 +397,7 @@ export async function handlePersonalRoleInteraction(
         }),
       ]);
     } else if (action === 'remove') {
+      phase = 'recipients';
       if (roleId !== owner.sharedRoleId) fail('PERSONAL_ROLE_STALE');
       const recipients = await service.recipients(context);
       const page = Number(match[4] ?? 0);
@@ -437,6 +443,7 @@ export async function handlePersonalRoleInteraction(
         controls,
       );
     } else if (['give-submit', 'remove-submit'].includes(action)) {
+      phase = 'share';
       if (roleId !== owner.sharedRoleId) fail('PERSONAL_ROLE_STALE');
       const result = await service.share(
         context,
@@ -500,6 +507,7 @@ export async function handlePersonalRoleInteraction(
         controls.length ? [row(...controls)] : [],
       );
     } else fail('PERSONAL_ROLE_STALE');
+    phase = 'result-reply';
     await interaction.editReply(response);
   } catch (error) {
     const primary = recordXpDiagnostic(
@@ -510,6 +518,10 @@ export async function handlePersonalRoleInteraction(
         code: 'PERSONAL_ROLE_INTERACTION_FAILED',
         level: error instanceof XpError ? 'warning' : 'error',
         command: copy.command,
+        phase,
+        componentAction,
+        deferred: interaction.deferred === true,
+        replied: interaction.replied === true,
         actorId: interaction.user.id,
         interactionId: interaction.id,
         receivedAt,
