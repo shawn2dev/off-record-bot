@@ -268,10 +268,11 @@ describe('Personal and shared role management', () => {
     assert.equal(balance(), initial - 200000000);
   });
 
-  it('normalizes legacy shop settings on reads and preserves a configured cap on old-client saves', async () => {
+  it('normalizes legacy shop settings on reads and preserves configured limits on old-client saves', async () => {
     const service = economy.personalRoles;
     const value = service.settings().value;
     delete value.shop.quotaMaxRecipients;
+    delete value.shop.channelMinRecipients;
     const raw = JSON.stringify(value);
     store.database
       .prepare(
@@ -279,6 +280,7 @@ describe('Personal and shared role management', () => {
       )
       .run(raw, guildId);
     assert.equal(service.settings().value.shop.quotaMaxRecipients, 15);
+    assert.equal(service.settings().value.shop.channelMinRecipients, 5);
     assert.equal(
       store.database
         .prepare(
@@ -287,18 +289,111 @@ describe('Personal and shared role management', () => {
         .get(guildId).value_json,
       raw,
     );
-    await save({ shop: { ...value.shop, quotaMaxRecipients: 20 } });
+    await save({
+      shop: { ...value.shop, quotaMaxRecipients: 20, channelMinRecipients: 7 },
+    });
     await save({ shop: { ...value.shop, quotaCostXp: 7 } });
     assert.equal(service.settings().value.shop.quotaMaxRecipients, 20);
+    assert.equal(service.settings().value.shop.channelMinRecipients, 7);
     assert.equal(service.settings().value.shop.quotaCostXp, 7);
-    for (const quotaMaxRecipients of [0, 1001, 1.5, null]) {
-      const next = {
-        ...service.settings().value,
-        shop: { ...value.shop, quotaMaxRecipients },
-      };
-      assert.equal(validPersonalRoleSettings(next), false);
-      await rejected(save({ shop: next.shop }), 'INVALID_SETTINGS');
+    for (const key of ['quotaMaxRecipients', 'channelMinRecipients'])
+      for (const invalid of [0, 1001, 1.5, null]) {
+        const next = {
+          ...service.settings().value,
+          shop: { ...service.settings().value.shop, [key]: invalid },
+        };
+        assert.equal(validPersonalRoleSettings(next), false);
+        await rejected(save({ shop: next.shop }), 'INVALID_SETTINGS');
+      }
+  });
+
+  it('enforces the default and configured channel quota minimum before charging and shows the exact condition in both shop embeds', async () => {
+    const service = economy.personalRoles;
+    store.transaction(() =>
+      store.applyXp(guildId, alice, 1000000000, {
+        kind: 'adjust',
+        key: 'minimum-funds',
+        timestamp: now,
+      }),
+    );
+    const initial = balance();
+    const handle = (value) =>
+      handlePersonalRoleInteraction(
+        service,
+        value,
+        { active: true },
+        () => false,
+      );
+    for (const [quota, minimum] of [
+      [4, 5],
+      [5, 6],
+    ]) {
+      await save({
+        owners: [{ ...service.registration(alice), maxRecipients: quota }],
+        ...(minimum === 6
+          ? {
+              shop: {
+                ...service.settings().value.shop,
+                channelMinRecipients: minimum,
+              },
+            }
+          : {}),
+      });
+      await rejected(
+        service.purchase(await authorize(), request(), 'channel', 500000),
+        'PERSONAL_ROLE_CHANNEL_MINIMUM',
+      );
+      const shop = interaction(`xppr:shop:${alice}:${personal}`, {
+        values: ['channel'],
+      });
+      await handle(shop);
+      assert.equal(shop.response.components[1].components[0].disabled, true);
+      assert.match(
+        shop.response.embeds[0].fields[2].value,
+        new RegExp(`${minimum}명 이상`),
+      );
+      const confirmation = interaction(`xppr:buy-channel:${alice}:${personal}`);
+      await handle(confirmation);
+      assert.match(
+        confirmation.response.embeds[0].description,
+        new RegExp(`${minimum}명 이상`),
+      );
+      assert.equal(balance(), initial);
+      assert.equal(service.registration(alice).hasDedicatedChannel, false);
     }
+    assert.equal(
+      store.database
+        .prepare('SELECT count(*) AS n FROM xp_personal_role_notices')
+        .get().n,
+      0,
+    );
+    await save({
+      shop: { ...service.settings().value.shop, channelMinRecipients: 5 },
+    });
+    const shop = interaction(`xppr:shop:${alice}:${personal}`, {
+      values: ['channel'],
+    });
+    await handle(shop);
+    assert.equal(shop.response.components[1].components[0].disabled, false);
+    const key = request();
+    const result = await service.purchase(
+      await authorize(),
+      key,
+      'channel',
+      500000,
+    );
+    assert.equal(result.hasDedicatedChannel, true);
+    assert.equal(balance(), initial - 500000000);
+    await save({
+      shop: { ...service.settings().value.shop, channelMinRecipients: 8 },
+    });
+    assert.equal(service.registration(alice).hasDedicatedChannel, true);
+    assert.equal(service.registration(alice).maxRecipients, 5);
+    assert.deepEqual(
+      await service.purchase(await authorize(), key, 'channel', 500000),
+      result,
+    );
+    assert.equal(balance(), initial - 500000000);
   });
 
   it('privately explains all other-user management controls before authorization, acknowledgment or mutation', async () => {
@@ -385,7 +480,12 @@ describe('Personal and shared role management', () => {
 
   for (const product of ['quota', 'channel']) {
     it(`updates the original shop through ${product} selection, confirmation and repeat clicks`, async () => {
-      if (product === 'channel')
+      if (product === 'channel') {
+        await save({
+          owners: [
+            { ...economy.personalRoles.registration(alice), maxRecipients: 5 },
+          ],
+        });
         store.transaction(() =>
           store.applyXp(guildId, alice, 500000000, {
             kind: 'adjust',
@@ -393,6 +493,7 @@ describe('Personal and shared role management', () => {
             timestamp: now,
           }),
         );
+      }
       const initial = balance();
       const message = {
         id: request(),
@@ -441,7 +542,7 @@ describe('Personal and shared role management', () => {
       );
       assert.equal(
         economy.personalRoles.registration(alice).maxRecipients,
-        product === 'quota' ? 3 : 2,
+        product === 'quota' ? 3 : 5,
       );
       assert.equal(
         economy.personalRoles.registration(alice).hasDedicatedChannel,
@@ -665,6 +766,9 @@ describe('Personal and shared role management', () => {
 
   it('rejects unavailable, stale, capped and unaffordable shop purchases without changing XP or registration', async () => {
     const service = economy.personalRoles;
+    await save({
+      owners: [{ ...service.registration(alice), maxRecipients: 5 }],
+    });
     const initial = balance();
     await rejected(
       service.purchase(await authorize(), request(), 'channel', 500000),
@@ -723,6 +827,9 @@ describe('Personal and shared role management', () => {
       }),
     );
     const service = economy.personalRoles;
+    await save({
+      owners: [{ ...service.registration(alice), maxRecipients: 5 }],
+    });
     const context = await authorize();
     const key = request();
     const initial = balance();
@@ -774,6 +881,8 @@ describe('Personal and shared role management', () => {
       attempts[0][1].embeds[0].description,
       new RegExp(`<@${alice}>`),
     );
+    assert.doesNotMatch(attempts[0][1].embeds[0].description, /개인역할|<@&/);
+    assert.match(attempts[0][1].embeds[0].description, /500,000xp/);
     assert.equal(attempts[0][2], `p${key}`);
     assert.equal(attempts[1][2], attempts[0][2]);
     assert.equal(
@@ -782,7 +891,7 @@ describe('Personal and shared role management', () => {
       'sent',
     );
     assert.equal(balance(), initial - 500000000);
-    assert.equal(service.registration(alice).maxRecipients, 2);
+    assert.equal(service.registration(alice).maxRecipients, 5);
     assert.deepEqual(calls, []);
   });
 
@@ -858,6 +967,9 @@ describe('Personal and shared role management', () => {
       }),
     );
     const service = economy.personalRoles;
+    await save({
+      owners: [{ ...service.registration(alice), maxRecipients: 5 }],
+    });
     const first = request();
     await service.purchase(await authorize(), first, 'channel', 500000);
     store.database

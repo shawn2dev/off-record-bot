@@ -174,6 +174,13 @@ cap (default 15, configurable from 1 to 1,000); they require a
 registered shared role. Dedicated-channel purchases set the registration's
 channel flag and cannot be repeated while it is set. Administrators can edit
 this flag for existing channels. Actual channel creation remains manual.
+New dedicated-channel purchases require a registered recipient quota of at least
+5 by default. Configure `shop.channelMinRecipients` from 1 to 1,000 on the
+dashboard; both the shop and confirmation embeds show the current minimum.
+This checks the quota, not the current recipient count, and never removes
+existing channel ownership. The condition is checked before any XP debit or
+notice enqueue. Older settings acquire 5 on reads; older clients preserve
+an already configured minimum on saves. No schema change is required.
 XP debit, settings-version increment, audit, receipt, and channel-notice enqueue
 are atomic. Confirmation-bound request keys prevent double charging on repeated
 clicks while allowing another quota purchase from a new confirmation.
@@ -183,6 +190,7 @@ Schema 34 adds only an indexed durable
 notice queue. Delivery verifies the channel and bot permissions (two fresh
 Discord reads and one message POST), supports threads, uses an enforced stable
 nonce, and retries with bounded backoff across restarts without buying again.
+The request embed shows the buyer and spent XP, without their personal role.
 No polling query runs when the queue is empty; the existing worker checks pending
 notices. Sent notices use the existing bounded 30-day cleanup; pending notices
 are preserved. Existing tables, product orders and other balances are untouched.

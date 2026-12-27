@@ -265,7 +265,7 @@ export async function personalRoleShopPanel(service, context, product) {
       id: 'channel',
       name: copy.channel,
       cost: shop.channelCostXp,
-      help: copy.channelProduct,
+      help: copy.channelProduct(shop.channelMinRecipients),
     },
   ];
   const item = goods.find((good) => good.id === selected);
@@ -278,7 +278,10 @@ export async function personalRoleShopPanel(service, context, product) {
         ? 'PERSONAL_ROLE_MAXIMUM'
         : selected === 'channel' && context.owner.hasDedicatedChannel
           ? 'PERSONAL_ROLE_CHANNEL_OWNED'
-          : null;
+          : selected === 'channel' &&
+              context.owner.maxRecipients < shop.channelMinRecipients
+            ? 'PERSONAL_ROLE_CHANNEL_MINIMUM'
+            : null;
   const purchase = button(
     copy.shopBuy,
     custom(
@@ -485,7 +488,9 @@ export async function handlePersonalRoleInteraction(
                 ? copy.quotaProduct(
                     context.settings.value.shop.quotaMaxRecipients,
                   )
-                : copy.channelProduct,
+                : copy.channelProduct(
+                    context.settings.value.shop.channelMinRecipients,
+                  ),
             ].join('\n\n'),
           },
         ],

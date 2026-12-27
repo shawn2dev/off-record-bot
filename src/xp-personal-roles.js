@@ -36,12 +36,16 @@ export function validPersonalRoleSettings(value) {
     if (
       !shop ||
       Object.keys(shop)
-        .filter((key) => key !== 'quotaMaxRecipients')
+        .filter(
+          (key) =>
+            !['quotaMaxRecipients', 'channelMinRecipients'].includes(key),
+        )
         .sort()
         .join(',') !==
         'channelCostXp,channelEnabled,promotionEnabled,quotaCostXp,quotaEnabled' ||
-      (Object.hasOwn(shop, 'quotaMaxRecipients') &&
-        !integer(shop.quotaMaxRecipients, 1, 1000)) ||
+      ['quotaMaxRecipients', 'channelMinRecipients'].some(
+        (key) => Object.hasOwn(shop, key) && !integer(shop[key], 1, 1000),
+      ) ||
       !integer(shop.quotaCostXp, 1, 1000000000) ||
       !integer(shop.channelCostXp, 1, 1000000000) ||
       ['promotionEnabled', 'quotaEnabled', 'channelEnabled'].some(
@@ -609,6 +613,11 @@ export class XpPersonalRoles {
             fail('PERSONAL_ROLE_MAXIMUM');
           if (product === 'channel' && owner.hasDedicatedChannel)
             fail('PERSONAL_ROLE_CHANNEL_OWNED');
+          if (
+            product === 'channel' &&
+            owner.maxRecipients < shop.channelMinRecipients
+          )
+            fail('PERSONAL_ROLE_CHANNEL_MINIMUM');
           const updated = {
             ...owner,
             ...(product === 'quota'
@@ -729,7 +738,6 @@ export class XpPersonalRoles {
               color: 0x49dccf,
               description: XP_KO.personalRoles.channelNotice(
                 notice.user_id,
-                notice.role_id,
                 notice.amount_xp,
               ),
             },

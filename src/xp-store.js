@@ -198,8 +198,10 @@ export class XpStore {
     const value = row ? JSON.parse(row.value_json) : fallback;
     if (section === 'personalroles') {
       if (!Object.hasOwn(value, 'shop')) value.shop = fallback.shop;
-      if (value.shop && !Object.hasOwn(value.shop, 'quotaMaxRecipients'))
-        value.shop.quotaMaxRecipients = fallback.shop.quotaMaxRecipients;
+      if (value.shop)
+        for (const key of ['quotaMaxRecipients', 'channelMinRecipients'])
+          if (!Object.hasOwn(value.shop, key))
+            value.shop[key] = fallback.shop[key];
       value.owners = value.owners.map((owner) => ({
         hasDedicatedChannel: false,
         ...owner,

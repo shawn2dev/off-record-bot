@@ -94,6 +94,7 @@ const defaults = {
       quotaCostXp: 100000,
       channelCostXp: 500000,
       quotaMaxRecipients: 15,
+      channelMinRecipients: 5,
       promotionEnabled: true,
       quotaEnabled: true,
       channelEnabled: true,
@@ -157,16 +158,11 @@ export function validateXpSettings(section, patch, current) {
     throw new XpError('INVALID_SETTINGS');
   }
   const value = { ...current, ...patch };
-  if (
-    section === 'personalroles' &&
-    isObject(value.shop) &&
-    !Object.hasOwn(value.shop, 'quotaMaxRecipients')
-  ) {
-    value.shop = {
-      ...value.shop,
-      quotaMaxRecipients:
-        current.shop?.quotaMaxRecipients ?? baseline.shop.quotaMaxRecipients,
-    };
+  if (section === 'personalroles' && isObject(value.shop)) {
+    value.shop = { ...value.shop };
+    for (const key of ['quotaMaxRecipients', 'channelMinRecipients'])
+      if (!Object.hasOwn(value.shop, key))
+        value.shop[key] = current.shop?.[key] ?? baseline.shop[key];
   }
   if (section === 'personalroles' && !validPersonalRoleSettings(value))
     throw new XpError('INVALID_SETTINGS');

@@ -47,6 +47,8 @@ export const XP_ERRORS_KO = Object.freeze({
     '설정된 나눔 인원 구매 상한에 도달했습니다. 경험치를 차감하지 않았습니다.',
   PERSONAL_ROLE_CHANNEL_OWNED:
     '이미 전용 채널을 구매하거나 보유 중입니다. 경험치를 차감하지 않았습니다.',
+  PERSONAL_ROLE_CHANNEL_MINIMUM:
+    '전용 채널 개설에 필요한 최소 나눔 인원 한도를 충족하지 못했습니다. 상점에 안내된 조건을 확인해 주세요. 경험치를 차감하지 않았습니다.',
   PERSONAL_ROLE_NOTICE_CHANNEL:
     '전용 채널 개설 알림을 보낼 수 없습니다. 봇의 채널 보기·메시지 보내기·링크 첨부 권한을 확인해 주세요.',
   PERSONAL_ROLE_LIMIT:
