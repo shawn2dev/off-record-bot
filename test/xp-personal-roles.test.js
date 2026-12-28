@@ -126,7 +126,7 @@ describe('Personal and shared role management', () => {
     sequence = 0;
     store = new XpStore(':memory:');
     members = new Map(
-      [XP_OWNER_ID, alice, bob, bot].map((userId) => [
+      [XP_OWNER_ID, alice, bob, bot].map((userId, index) => [
         userId,
         {
           userId,
@@ -134,6 +134,7 @@ describe('Personal and shared role management', () => {
           bot: userId === bot,
           joinedAt: 1,
           displayName: userId,
+          username: `member.${index}`,
           manageable: true,
         },
       ]),
@@ -1863,6 +1864,7 @@ describe('Personal and shared role management', () => {
   it('only lists current removable holders and preserves the native grant picker', async () => {
     for (const userId of [bob, bot]) members.get(userId).roleIds.push(shared);
     members.get(bob).displayName = '나눔 보유자';
+    members.get(bob).username = '.sample.user.';
     const removal = interaction(`xppr:remove:${alice}:${shared}`);
     await handlePersonalRoleInteraction(
       economy.personalRoles,
@@ -1875,7 +1877,7 @@ describe('Personal and shared role management', () => {
     assert.deepEqual(select.options, [
       {
         label: '나눔 보유자',
-        description: XP_KO.personalRoles.recipientId(bob),
+        description: '디스코드 ID: .sample.user.',
         value: bob,
       },
     ]);
@@ -1978,6 +1980,7 @@ describe('Personal and shared role management', () => {
         roleIds: [shared],
         bot: false,
         displayName: `Member ${String(index).padStart(2, '0')}`,
+        username: `member.${index}`,
       }),
     );
     const first = interaction(`xppr:remove:${alice}:${shared}`);

@@ -439,11 +439,15 @@ describe('Trusted Discord economy adapter', () => {
   });
 
   it('counts all shared-role holders including bots without changing ordinary human-only member lists', async () => {
-    const { discord } = fixture();
-    expect(await discord.personalRoleMembers(roleId)).to.have.length(2);
-    expect(
-      (await discord.personalRoleMembers(roleId)).map((member) => member.bot),
-    ).to.deep.equal([false, true]);
+    const { discord, member } = fixture();
+    member.user.username = '.sample.user.';
+    const holders = await discord.personalRoleMembers(roleId);
+    expect(holders).to.have.length(2);
+    expect(holders[0]).to.include({
+      displayName: '별명',
+      username: '.sample.user.',
+    });
+    expect(holders.map((member) => member.bot)).to.deep.equal([false, true]);
     expect(await discord.members(roleId)).to.have.length(1);
   });
 

@@ -991,7 +991,10 @@ export function createXpDiscord(client, guildId, store) {
         holders.push(
           ...members
             .filter((member) => member.roles.cache.has(roleId))
-            .map(normalizeDiscordMember),
+            .map((member) => ({
+              ...normalizeDiscordMember(member),
+              username: member.user.username,
+            })),
         );
         if (members.length < 1000) return holders;
         const next = members.at(-1).id;

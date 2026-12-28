@@ -211,7 +211,7 @@ export const XP_KO = Object.freeze({
     removeTarget: '나눔역할을 제거할 회원 선택',
     noRecipients:
       '제거할 수 있는 나눔역할 보유자가 없습니다. 봇은 목록에서 제외됩니다.',
-    recipientId: (userId) => `유저 ID: ${userId}`,
+    recipientUsername: (username) => `디스코드 ID: ${username}`,
     removalPage: (page, pages, count) =>
       `현재 나눔역할 보유자 중 회원을 선택한 뒤 제거 버튼을 눌러 주세요. 봇은 목록에서 제외됩니다.\n${numberValue(page)} / ${numberValue(pages)}페이지 · ${numberValue(count)}명`,
     saved: '역할을 변경했습니다.',

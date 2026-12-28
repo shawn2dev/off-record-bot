@@ -238,6 +238,9 @@ Shared-role recipient selection only previews the target and role. The owner
 must press the blue **추가** or red **제거** button to apply it; buttons are disabled
 until a recipient is selected. Confirmation rechecks current authorization and
 role ownership, and other users receive private errors without changing roles.
+Removal options retain server display names and show Discord usernames instead
+of numeric IDs. Numeric identifiers remain internal selection values; usernames
+reuse the existing fresh member-list response without another lookup.
 Slash commands and message-less modal submissions create replies as before.
 Dedicated-channel
 notifications remain separate new messages to deliver role notifications.

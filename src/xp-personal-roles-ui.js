@@ -673,7 +673,7 @@ export async function handlePersonalRoleInteraction(
               .slice(page * 25, page * 25 + 25)
               .map((member) => ({
                 label: member.displayName.slice(0, 100),
-                description: copy.recipientId(member.userId),
+                description: copy.recipientUsername(member.username),
                 value: member.userId,
               })),
           }),
