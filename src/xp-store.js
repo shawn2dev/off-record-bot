@@ -199,7 +199,12 @@ export class XpStore {
     if (section === 'personalroles') {
       if (!Object.hasOwn(value, 'shop')) value.shop = fallback.shop;
       if (value.shop)
-        for (const key of ['quotaMaxRecipients', 'channelMinRecipients'])
+        for (const key of [
+          'quotaMaxRecipients',
+          'channelMinRecipients',
+          'creationCostXp',
+          'creationEnabled',
+        ])
           if (!Object.hasOwn(value.shop, key))
             value.shop[key] = fallback.shop[key];
       value.owners = value.owners.map((owner) => ({

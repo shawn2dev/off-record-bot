@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 35;
+const SCHEMA_VERSION = 36;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -956,6 +956,22 @@ export function migrateXpDatabase(database, onBalanceRounded) {
           ON xp_personal_role_welcomes(guild_id,user_id,state);
         CREATE INDEX IF NOT EXISTS xp_personal_role_welcome_history
           ON xp_personal_role_welcomes(finished_at) WHERE state IN ('sent','cancelled');
+      `);
+    if (version < 36)
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_personal_role_creations (
+          guild_id TEXT NOT NULL,request_id TEXT NOT NULL,user_id TEXT NOT NULL,
+          personal_role_id TEXT NOT NULL,role_id TEXT,role_name TEXT NOT NULL,
+          amount_milli INTEGER NOT NULL CHECK(amount_milli>0),reset_version INTEGER NOT NULL,
+          state TEXT NOT NULL CHECK(state IN ('pending','review','completed','refunded','refund_forfeited')),
+          created_at INTEGER NOT NULL,completed_at INTEGER,
+          PRIMARY KEY(guild_id,request_id)
+        );
+        CREATE INDEX IF NOT EXISTS xp_personal_role_creation_pending
+          ON xp_personal_role_creations(guild_id,user_id,state);
+        CREATE INDEX IF NOT EXISTS xp_personal_role_creation_history
+          ON xp_personal_role_creations(completed_at)
+          WHERE state IN ('completed','refunded','refund_forfeited');
       `);
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {

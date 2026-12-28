@@ -1098,6 +1098,19 @@ describe('Authenticated HTTP API', () => {
       (
         await request(base, config, token, '/api/personalroles/review', {
           method: 'POST',
+          body: JSON.stringify({
+            ...body,
+            resolution: 'complete',
+            roleId: '123456789012345679',
+          }),
+        })
+      ).status,
+    ).to.equal(200);
+    expect(calls.at(-1).input.roleId).to.equal('123456789012345679');
+    expect(
+      (
+        await request(base, config, token, '/api/personalroles/review', {
+          method: 'POST',
           body: JSON.stringify({ ...body, userId: USER }),
         })
       ).status,

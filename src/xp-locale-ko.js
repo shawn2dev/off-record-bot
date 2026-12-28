@@ -165,7 +165,7 @@ export const XP_KO = Object.freeze({
     chooseAgain: '다시 선택',
     shareSelection: (userId, roleId, removing) =>
       `선택한 회원: <@${userId}>\n나눔역할: <@&${roleId}>\n아래 ${removing ? '제거' : '추가'} 버튼을 눌러야 처리됩니다.`,
-    ranking: '나눔역 순위',
+    ranking: '나눔역 순서',
     promote: '나눔역 순서 상승',
     shop: '갠역 상점',
     shopChoose: '상품 선택',
@@ -181,6 +181,12 @@ export const XP_KO = Object.freeze({
       '입장 환영 메시지를 저장했습니다. 대시보드 갠역 관리에서 전용 채널을 지정하면 새로 나눔역할을 받는 유저에게 전송됩니다.',
     quota: '나눔 한도 +1',
     channel: '전용 채널 개설',
+    creation: '나눔역 개설',
+    creationName: (name) => `${name} 나눔`,
+    creationProduct:
+      '나눔역이 없는 주인만 구매할 수 있습니다. 개인역할 이름에 「 나눔」을 붙인 역할을 나눔역 순서 가장 마지막에 만들고 자동 등록합니다. 주인에게 역할을 지급하지는 않습니다.',
+    creationPurchased: (cost, roleId) =>
+      `나눔역을 개설했습니다.\n사용 경험치: ${numberValue(cost)}xp\n등록된 나눔역할: <@&${roleId}>\n나눔역 순서 가장 마지막에 배치했습니다.`,
     shopHelp: '상품을 선택하고 구매를 진행해 주세요.',
     promotionProduct:
       '나눔역 순서를 한 칸 올립니다. 성공 후 12시간에 한 번 구매할 수 있습니다.',
@@ -224,7 +230,7 @@ export const XP_KO = Object.freeze({
     unchanged: '이미 요청한 상태입니다.',
     given: '나눔역할을 지급했습니다.',
     removed: '나눔역할을 제거했습니다.',
-    highest: '이미 최고 순위입니다. 경험치를 차감하지 않았습니다.',
+    highest: '이미 가장 앞 순서입니다. 경험치를 차감하지 않았습니다.',
     emptyRanking: '등록된 나눔역할이 없습니다.',
     unregisteredOwner: '미등록 주인',
     help: '이름·색상·아이콘을 변경할 역할을 선택해 주세요. 색상을 두 개 입력하면 그라데이션이 적용됩니다.',
@@ -237,7 +243,7 @@ export const XP_KO = Object.freeze({
     cooldown: (minutes) =>
       `순서 상승은 성공 후 12시간에 한 번 가능합니다. 약 ${numberValue(minutes)}분 뒤 다시 시도해 주세요.`,
     rankingEntry: ({ rank, userId, roleId }) =>
-      `${rank}위: ${userId ? `<@${userId}>` : XP_KO.personalRoles.unregisteredOwner} - <@&${roleId}>`,
+      `${rank}번: ${userId ? `<@${userId}>` : XP_KO.personalRoles.unregisteredOwner} - <@&${roleId}>`,
   }),
   quiz: Object.freeze({
     command: '퀴즈',

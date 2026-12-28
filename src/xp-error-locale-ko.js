@@ -49,6 +49,14 @@ export const XP_ERRORS_KO = Object.freeze({
   PERSONAL_ROLE_BUSY:
     '다른 갠역 변경을 처리 중입니다. 잠시 후 다시 시도해 주세요.',
   PERSONAL_ROLE_NO_SHARED: '등록된 나눔역할이 없습니다.',
+  PERSONAL_ROLE_SHARED_OWNED:
+    '이미 등록된 나눔역할이 있습니다. 경험치를 차감하지 않았습니다.',
+  PERSONAL_ROLE_CREATION_NAME:
+    '개인역할 이름에 「 나눔」을 붙인 이름이 100자를 초과합니다. 개인역할 이름을 줄인 뒤 다시 시도해 주세요.',
+  PERSONAL_ROLE_CREATION_REFUNDED:
+    '나눔역 개설을 완료하지 못해 경험치를 환불했습니다. 봇의 역할 관리 권한과 역할 순서를 확인한 뒤 다시 시도해 주세요.',
+  PERSONAL_ROLE_CREATION_REFUND_FORFEITED:
+    '나눔역 개설을 완료하지 못했습니다. 구매 이후 경험치가 초기화되어 차감된 경험치를 복구하지 않았습니다. 관리자에게 문의해 주세요.',
   PERSONAL_ROLE_PRODUCT: '갠역 상점 상품을 다시 선택해 주세요.',
   PERSONAL_ROLE_PRODUCT_DISABLED: '현재 판매 중지된 갠역 상점 상품입니다.',
   PERSONAL_ROLE_MAXIMUM:
@@ -71,7 +79,7 @@ export const XP_ERRORS_KO = Object.freeze({
   PERSONAL_ROLE_ICON:
     '역할 아이콘은 256 KiB 이하 PNG·JPEG·WebP 파일을 올려 주세요.',
   PERSONAL_ROLE_PENDING:
-    '이전 순서 상승의 처리 결과를 확인해야 합니다. 중복 차감을 막기 위해 잠시 제한했으며, 관리자가 대시보드 갠역 관리에서 확인할 수 있습니다.',
+    '이전 나눔역 개설 또는 순서 상승의 처리 결과를 확인해야 합니다. 중복 생성·차감을 막기 위해 잠시 제한했으며, 관리자가 대시보드 갠역 관리에서 확인할 수 있습니다.',
   SANTA_REPLAY_INVALID:
     '리플레이 입력 기록이 올바르지 않습니다. 새로고침 후 다시 도전해 주세요.',
   SANTA_REPLAY_EXPIRED:

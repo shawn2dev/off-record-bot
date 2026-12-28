@@ -5,6 +5,7 @@ import {
   ChannelType,
   PermissionFlagsBits,
   PermissionsBitField,
+  Routes,
 } from 'discord.js';
 import sinon from 'sinon';
 import {
@@ -412,6 +413,53 @@ function fixture(store) {
 }
 
 describe('Trusted Discord economy adapter', () => {
+  for (const position of [1, 20]) {
+    it(`creates a zero-permission shared role and places it above the lower marker from position ${position}`, async () => {
+      const { discord, guild, client, role } = fixture();
+      const createdId = '999999999999999991';
+      const lower = { ...role, id: '1559964813814272020', position: 10 };
+      const created = {
+        ...role,
+        id: createdId,
+        name: 'Example 나눔',
+        position,
+        permissions: permissions(),
+      };
+      guild.members.me.roles.highest.comparePositionTo = () => 1;
+      guild.roles.fetch = async () =>
+        new Map([
+          [role.id, role],
+          [lower.id, lower],
+          [created.id, created],
+        ]);
+      const post = sinon.spy(async (route, options) => {
+        expect(route).to.equal(Routes.guildRoles(guildId));
+        expect(options.body).to.deep.equal({
+          name: 'Example 나눔',
+          permissions: '0',
+          hoist: false,
+          mentionable: false,
+        });
+        return { id: createdId };
+      });
+      client.rest.post = post;
+      const patch = sinon.stub(client.rest, 'patch').resolves([]);
+      const onCreated = sinon.spy();
+      await discord.createSharedPersonalRole('Example 나눔', {
+        requestId: '888888888888888888',
+        guard() {},
+        onCreated,
+      });
+      expect(post.callCount).to.equal(1);
+      expect(onCreated.firstCall.args).to.deep.equal([createdId]);
+      await discord.positionCreatedPersonalRole(createdId, { guard() {} });
+      expect(patch.firstCall.args[0]).to.equal(Routes.guildRoles(guildId));
+      expect(patch.firstCall.args[1].body).to.deep.equal([
+        { id: createdId, position: position < lower.position ? 10 : 11 },
+      ]);
+    });
+  }
+
   it('reads current modal names and colors from the Gateway role cache without REST calls or stale snapshots', () => {
     const { discord, guild, role, calls } = fixture();
     guild.roles.cache = new Map([[role.id, role]]);

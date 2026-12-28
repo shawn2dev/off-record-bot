@@ -1019,6 +1019,54 @@ export function createXpDiscord(client, guildId, store) {
       });
       invalidateReadCache();
     },
+    async createSharedPersonalRole(name, expected) {
+      expected.guard();
+      const role = await bounded(async (signal) => {
+        expected.guard();
+        return client.rest.post(Routes.guildRoles(guildId), {
+          body: { name, permissions: '0', hoist: false, mentionable: false },
+          reason: `personalrole:creation:${expected.requestId}`,
+          signal,
+        });
+      }).finally(() => invalidateReadCache());
+      if (!/^\d{17,20}$/.test(role?.id ?? '')) throw new XpError('UNAVAILABLE');
+      expected.onCreated(role.id);
+      return role.id;
+    },
+    async positionCreatedPersonalRole(roleId, expected) {
+      const roles = await this.roles();
+      expected.guard(roles);
+      const role = roles.find((item) => item.id === roleId);
+      const lower = roles.find((item) => item.id === '1559964813814272020');
+      if (!role?.manageable || !lower?.manageable || lower.position < 1)
+        throw new XpError('UNSAFE_ROLE');
+      await bounded(async (signal) => {
+        expected.guard(roles);
+        await client.rest.patch(Routes.guildRoles(guildId), {
+          body: [
+            {
+              id: roleId,
+              position:
+                lower.position + (role.position >= lower.position ? 1 : 0),
+            },
+          ],
+          signal,
+        });
+      }).finally(() => invalidateReadCache());
+      return this.roles();
+    },
+    async deleteCreatedPersonalRole(roleId, expected) {
+      await bounded(async (signal) => {
+        expected.guard();
+        try {
+          await client.rest.delete(Routes.guildRole(guildId, roleId), {
+            signal,
+          });
+        } catch (error) {
+          if (error.code !== 10011 && error.status !== 404) throw error;
+        }
+      }).finally(() => invalidateReadCache());
+    },
     async promotePersonalRole(roleId, aboveId, expected) {
       const roles = await this.roles();
       const role = roles.find((item) => item.id === roleId);

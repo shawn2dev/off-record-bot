@@ -50,7 +50,12 @@ export function validPersonalRoleSettings(value) {
       Object.keys(shop)
         .filter(
           (key) =>
-            !['quotaMaxRecipients', 'channelMinRecipients'].includes(key),
+            ![
+              'quotaMaxRecipients',
+              'channelMinRecipients',
+              'creationCostXp',
+              'creationEnabled',
+            ].includes(key),
         )
         .sort()
         .join(',') !==
@@ -60,6 +65,10 @@ export function validPersonalRoleSettings(value) {
       ) ||
       !integer(shop.quotaCostXp, 1, 1000000000) ||
       !integer(shop.channelCostXp, 1, 1000000000) ||
+      (Object.hasOwn(shop, 'creationCostXp') &&
+        !integer(shop.creationCostXp, 1, 1000000000)) ||
+      (Object.hasOwn(shop, 'creationEnabled') &&
+        typeof shop.creationEnabled !== 'boolean') ||
       ['promotionEnabled', 'quotaEnabled', 'channelEnabled'].some(
         (key) => typeof shop[key] !== 'boolean',
       )
@@ -143,7 +152,13 @@ export function assertPersonalRole(store, guildId, role) {
     fail('PERSONAL_ROLE_CONFLICT');
 }
 
-export function validatePersonalRoleRegistration(store, guildId, value, roles) {
+export function validatePersonalRoleRegistration(
+  store,
+  guildId,
+  value,
+  roles,
+  unplacedRoleId = null,
+) {
   const shared = value.owners.some((owner) => owner.sharedRoleId);
   const range = shared ? sharedRoleRange(roles) : [];
   const used = new Set([
@@ -175,6 +190,7 @@ export function validatePersonalRoleRegistration(store, guildId, value, roles) {
     }
     if (
       owner.sharedRoleId &&
+      owner.sharedRoleId !== unplacedRoleId &&
       !range.some((role) => role.id === owner.sharedRoleId)
     )
       fail('PERSONAL_ROLE_BOUNDARIES');
@@ -220,6 +236,13 @@ export class XpPersonalRoles {
       .run(this.e.guildId);
     if (recovered.changes)
       this.diagnostic('PERSONAL_ROLE_RECOVERY_REQUIRED', null);
+    const creations = this.db
+      .prepare(
+        "UPDATE xp_personal_role_creations SET state='review' WHERE guild_id=? AND state='pending'",
+      )
+      .run(this.e.guildId);
+    if (creations.changes)
+      this.diagnostic('PERSONAL_ROLE_CREATION_RECOVERY_REQUIRED', null);
   }
 
   diagnostic(code, error, actorId) {
@@ -819,7 +842,8 @@ export class XpPersonalRoles {
   }
 
   async purchase(context, requestId, product, quotedCost) {
-    if (!['quota', 'channel'].includes(product)) fail('PERSONAL_ROLE_PRODUCT');
+    if (!['quota', 'channel', 'creation'].includes(product))
+      fail('PERSONAL_ROLE_PRODUCT');
     return this.locked(context, async () => {
       this.e.assertAvailable();
       this.e.assertGeneration(context.actor);
@@ -830,13 +854,18 @@ export class XpPersonalRoles {
         context.actor,
         input,
       ).previous;
-      if (previous !== undefined) return previous;
+      if (previous !== undefined) {
+        if (product === 'creation' && previous.state !== 'completed')
+          fail('PERSONAL_ROLE_PENDING');
+        return previous;
+      }
       const roleId =
         product === 'quota'
           ? context.owner.sharedRoleId
           : context.owner.personalRoleId;
       if (!roleId) fail('PERSONAL_ROLE_NO_SHARED');
       await this.role(context, roleId);
+      if (product === 'creation') return this.createSharedRole(context, input);
       const result = this.e.request(
         'personalroles.purchase',
         context.actor,
@@ -915,6 +944,283 @@ export class XpPersonalRoles {
       if (product === 'channel') this.hasNotices = true;
       return result;
     });
+  }
+
+  creation(requestId) {
+    return this.db
+      .prepare(
+        'SELECT * FROM xp_personal_role_creations WHERE guild_id=? AND request_id=?',
+      )
+      .get(this.e.guildId, requestId);
+  }
+
+  finishCreation(creation, actorId, refund, context) {
+    return this.e.store.transaction(() => {
+      const row = this.creation(creation.request_id);
+      if (!row || !['pending', 'review'].includes(row.state))
+        fail('PERSONAL_ROLE_STALE');
+      row.role_id ??= creation.role_id;
+      let state = 'completed';
+      if (refund) {
+        const ledger = this.e.store.refundXp(
+          this.e.guildId,
+          row.user_id,
+          row.amount_milli,
+          `personalrole:creation:${row.request_id}:refund`,
+          row.reset_version,
+          this.e.clock(),
+        );
+        state =
+          ledger.kind === 'refund_forfeited' ? 'refund_forfeited' : 'refunded';
+      } else {
+        this.guard(context, row.personal_role_id);
+        const member = this.e.assertGeneration(context.actor);
+        if (member.reset_version !== row.reset_version)
+          fail('PERSONAL_ROLE_STALE');
+        this.e.store.assertXpActive(this.e.guildId, row.user_id);
+        const owner = this.registration(row.user_id);
+        if (
+          owner.personalRoleId !== row.personal_role_id ||
+          (owner.sharedRoleId && owner.sharedRoleId !== row.role_id)
+        )
+          fail('PERSONAL_ROLE_STALE');
+        this.saveOwner(
+          this.settings(),
+          { ...owner, sharedRoleId: row.role_id },
+          actorId,
+        );
+      }
+      const result = {
+        product: 'creation',
+        state,
+        amountXp: row.amount_milli / 1000,
+        roleId: row.role_id,
+      };
+      this.db
+        .prepare(
+          'UPDATE xp_personal_role_creations SET role_id=?,state=?,completed_at=? WHERE guild_id=? AND request_id=?',
+        )
+        .run(
+          row.role_id,
+          state,
+          this.e.clock(),
+          this.e.guildId,
+          row.request_id,
+        );
+      this.db
+        .prepare(
+          "UPDATE xp_requests SET response_json=? WHERE guild_id=? AND user_id=? AND action='personalroles.purchase' AND request_key=?",
+        )
+        .run(
+          JSON.stringify(result),
+          this.e.guildId,
+          row.user_id,
+          row.request_id,
+        );
+      this.e.audit(actorId, 'personalroles.creation', {
+        requestId: row.request_id,
+        ...result,
+      });
+      return result;
+    });
+  }
+
+  async discardCreationRole(creation) {
+    if (!creation.role_id) return;
+    const guard = () => {
+      if (
+        this.settings().value.owners.some((owner) =>
+          [owner.personalRoleId, owner.sharedRoleId].includes(creation.role_id),
+        )
+      )
+        fail('PERSONAL_ROLE_CONFLICT');
+    };
+    guard();
+    const roles = await this.e.discord.roles();
+    if (roles.some((role) => role.id === creation.role_id)) {
+      const settings = this.settings();
+      const value = {
+        ...settings.value,
+        owners: settings.value.owners.map((owner) =>
+          owner.userId === creation.user_id
+            ? { ...owner, sharedRoleId: creation.role_id }
+            : owner,
+        ),
+      };
+      if (!validPersonalRoleSettings(value)) fail('PERSONAL_ROLE_CONFLICT');
+      validatePersonalRoleRegistration(
+        this.e.store,
+        this.e.guildId,
+        value,
+        roles,
+        creation.role_id,
+      );
+    }
+    await this.e.discord.deleteCreatedPersonalRole(creation.role_id, { guard });
+  }
+
+  async positionCreation(creation, context) {
+    if (
+      this.e.assertGeneration(context.actor).reset_version !==
+      creation.reset_version
+    )
+      fail('PERSONAL_ROLE_STALE');
+    const roles = await this.e.discord.roles();
+    this.guard(context, creation.personal_role_id);
+    if (
+      roles.find((role) => role.id === creation.role_id)?.name !==
+      creation.role_name
+    )
+      fail('PERSONAL_ROLE_STALE');
+    const settings = this.settings();
+    const value = {
+      ...settings.value,
+      owners: settings.value.owners.map((owner) =>
+        owner.userId === creation.user_id
+          ? { ...owner, sharedRoleId: creation.role_id }
+          : owner,
+      ),
+    };
+    if (!validPersonalRoleSettings(value)) fail('PERSONAL_ROLE_CONFLICT');
+    validatePersonalRoleRegistration(
+      this.e.store,
+      this.e.guildId,
+      value,
+      roles,
+      creation.role_id,
+    );
+    const current =
+      sharedRoleRange(roles).at(-1)?.id === creation.role_id
+        ? roles
+        : await this.e.discord.positionCreatedPersonalRole(creation.role_id, {
+            guard: () => this.guard(context, creation.personal_role_id),
+          });
+    this.guard(context, creation.personal_role_id);
+    if (sharedRoleRange(current).at(-1)?.id !== creation.role_id)
+      fail('PERSONAL_ROLE_BOUNDARIES');
+    if (
+      current.find((role) => role.id === creation.role_id)?.name !==
+      creation.role_name
+    )
+      fail('PERSONAL_ROLE_STALE');
+    validatePersonalRoleRegistration(
+      this.e.store,
+      this.e.guildId,
+      {
+        ...settings.value,
+        owners: settings.value.owners.map((owner) =>
+          owner.userId === creation.user_id
+            ? { ...owner, sharedRoleId: creation.role_id }
+            : owner,
+        ),
+      },
+      current,
+    );
+  }
+
+  async createSharedRole(context, input) {
+    const settings = this.settings();
+    const owner = this.registration(context.actor.userId);
+    if (owner.sharedRoleId) fail('PERSONAL_ROLE_SHARED_OWNED');
+    if (!settings.value.shop.creationEnabled)
+      fail('PERSONAL_ROLE_PRODUCT_DISABLED');
+    if (input.quotedCost !== settings.value.shop.creationCostXp)
+      fail('PERSONAL_ROLE_STALE');
+    if (
+      this.db
+        .prepare(
+          "SELECT 1 FROM xp_personal_role_creations WHERE guild_id=? AND user_id=? AND state IN ('pending','review')",
+        )
+        .get(this.e.guildId, owner.userId)
+    )
+      fail('PERSONAL_ROLE_PENDING');
+    const roles = await this.e.discord.roles();
+    sharedRoleRange(roles);
+    const personal = await this.role(context, owner.personalRoleId, roles);
+    const name = XP_KO.personalRoles.creationName(personal.name);
+    if (name.length > 100) fail('PERSONAL_ROLE_CREATION_NAME');
+    this.e.request('personalroles.purchase', context.actor, input, () => {
+      this.guard(context, owner.personalRoleId);
+      const member = this.e.assertGeneration(context.actor);
+      this.e.change(
+        owner.userId,
+        -input.quotedCost * 1000,
+        'purchase',
+        `personalrole:creation:${input.key}:charge`,
+        member,
+      );
+      this.db
+        .prepare(
+          `INSERT INTO xp_personal_role_creations
+        (guild_id,request_id,user_id,personal_role_id,role_name,amount_milli,reset_version,state,created_at)
+        VALUES (?,?,?,?,?,?,?,'pending',?)`,
+        )
+        .run(
+          this.e.guildId,
+          input.key,
+          owner.userId,
+          owner.personalRoleId,
+          name,
+          input.quotedCost * 1000,
+          member.reset_version,
+          this.e.clock(),
+        );
+      return {
+        product: 'creation',
+        state: 'pending',
+        amountXp: input.quotedCost,
+      };
+    });
+    try {
+      await this.e.discord.createSharedPersonalRole(name, {
+        requestId: input.key,
+        guard: () => this.guard(context, owner.personalRoleId),
+        onCreated: (roleId) =>
+          this.db
+            .prepare(
+              'UPDATE xp_personal_role_creations SET role_id=? WHERE guild_id=? AND request_id=?',
+            )
+            .run(roleId, this.e.guildId, input.key),
+      });
+      const creation = this.creation(input.key);
+      if (!id(creation.role_id)) fail('UNAVAILABLE');
+      await this.positionCreation(creation, context);
+      return this.finishCreation(creation, owner.userId, false, context);
+    } catch (error) {
+      const creation = this.creation(input.key);
+      if (
+        creation.role_id ||
+        (error instanceof XpError && error.code !== 'UNAVAILABLE') ||
+        [400, 403, 404].includes(error.status)
+      ) {
+        let refunded;
+        try {
+          await this.discardCreationRole(creation);
+          refunded = this.finishCreation(creation, owner.userId, true);
+        } catch (cleanupError) {
+          this.diagnostic(
+            'PERSONAL_ROLE_CREATION_CLEANUP_FAILED',
+            cleanupError,
+            owner.userId,
+          );
+        }
+        if (refunded) {
+          this.diagnostic('PERSONAL_ROLE_CREATION_FAILED', error, owner.userId);
+          fail(
+            refunded.state === 'refund_forfeited'
+              ? 'PERSONAL_ROLE_CREATION_REFUND_FORFEITED'
+              : 'PERSONAL_ROLE_CREATION_REFUNDED',
+          );
+        }
+      }
+      this.db
+        .prepare(
+          "UPDATE xp_personal_role_creations SET state='review' WHERE guild_id=? AND request_id=?",
+        )
+        .run(this.e.guildId, input.key);
+      this.diagnostic('PERSONAL_ROLE_CREATION_UNCERTAIN', error, owner.userId);
+      fail('PERSONAL_ROLE_PENDING');
+    }
   }
 
   tick() {
@@ -1033,11 +1339,15 @@ export class XpPersonalRoles {
       items: this.db
         .prepare(
           `SELECT request_id AS requestId,user_id AS userId,role_id AS roleId,
-        above_role_id AS aboveRoleId,amount_milli/1000 AS amountXp,state,created_at AS createdAt
+        above_role_id AS aboveRoleId,amount_milli/1000 AS amountXp,state,created_at AS createdAt,
+        'promotion' AS product,NULL AS roleName
         FROM xp_personal_role_moves WHERE guild_id=? AND state IN ('pending','review')
-        ORDER BY created_at LIMIT 100`,
+        UNION ALL
+        SELECT request_id,user_id,role_id,NULL,amount_milli/1000,state,created_at,'creation',role_name
+        FROM xp_personal_role_creations WHERE guild_id=? AND state IN ('pending','review')
+        ORDER BY createdAt LIMIT 100`,
         )
-        .all(this.e.guildId),
+        .all(this.e.guildId, this.e.guildId),
     };
   }
 
@@ -1047,13 +1357,41 @@ export class XpPersonalRoles {
       !id(input.requestId) ||
       !['complete', 'refund'].includes(input.resolution) ||
       Object.keys(input).some(
-        (key) => !['requestId', 'resolution'].includes(key),
-      )
+        (key) => !['requestId', 'resolution', 'roleId'].includes(key),
+      ) ||
+      (input.roleId !== undefined && input.roleId !== null && !id(input.roleId))
     )
       fail('INVALID_TRANSACTION');
     return this.locked({ actor }, async () => {
       const current = await this.e.trusted(actor.userId);
       this.e.allowed(current, 'personalroles.manage');
+      const creation = this.creation(input.requestId);
+      if (creation) {
+        if (!['pending', 'review'].includes(creation.state))
+          fail('PERSONAL_ROLE_STALE');
+        if (
+          input.roleId &&
+          creation.role_id &&
+          input.roleId !== creation.role_id
+        )
+          fail('PERSONAL_ROLE_STALE');
+        if (input.roleId && !creation.role_id) {
+          if (input.resolution !== 'complete') fail('PERSONAL_ROLE_STALE');
+          creation.role_id = input.roleId;
+        }
+        if (input.resolution === 'refund') {
+          await this.discardCreationRole(creation);
+          return this.finishCreation(creation, actor.userId, true);
+        }
+        if (!id(creation.role_id)) fail('PERSONAL_ROLE_STALE');
+        const context = await this.authorize(
+          creation.user_id,
+          this.settings().value.channelIds[0] ?? null,
+        );
+        await this.positionCreation(creation, context);
+        return this.finishCreation(creation, actor.userId, false, context);
+      }
+      if (input.roleId !== undefined) fail('INVALID_TRANSACTION');
       const move = this.move(input.requestId);
       if (!move || !['pending', 'review'].includes(move.state))
         fail('PERSONAL_ROLE_STALE');

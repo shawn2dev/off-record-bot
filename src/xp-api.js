@@ -1233,7 +1233,7 @@ export class XpApi {
         requirePermission('personalroles.manage');
         assertBody(
           body,
-          ['requestId', 'resolution'],
+          ['requestId', 'resolution', 'roleId'],
           ['requestId', 'resolution'],
         );
         return execute('personalroles.review', body);

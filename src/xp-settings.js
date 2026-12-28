@@ -91,6 +91,7 @@ const defaults = {
     channelIds: [],
     promotionCostXp: 25000,
     shop: {
+      creationCostXp: 100000,
       quotaCostXp: 100000,
       channelCostXp: 500000,
       quotaMaxRecipients: 15,
@@ -98,6 +99,7 @@ const defaults = {
       promotionEnabled: true,
       quotaEnabled: true,
       channelEnabled: true,
+      creationEnabled: true,
     },
   },
   sanctions: {
@@ -160,7 +162,12 @@ export function validateXpSettings(section, patch, current) {
   const value = { ...current, ...patch };
   if (section === 'personalroles' && isObject(value.shop)) {
     value.shop = { ...value.shop };
-    for (const key of ['quotaMaxRecipients', 'channelMinRecipients'])
+    for (const key of [
+      'quotaMaxRecipients',
+      'channelMinRecipients',
+      'creationCostXp',
+      'creationEnabled',
+    ])
       if (!Object.hasOwn(value.shop, key))
         value.shop[key] = current.shop?.[key] ?? baseline.shop[key];
   }

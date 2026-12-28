@@ -197,7 +197,7 @@ The request embed shows the buyer and spent XP, without their personal role.
 No polling query runs when the queue is empty; the existing worker checks pending
 notices. Sent notices use the existing bounded 30-day cleanup; pending notices
 are preserved. Existing tables, product orders and other balances are untouched.
-Deploy schema-35 backend before this dashboard; no command re-registration
+Deploy schema-36 backend before this dashboard; no command re-registration
 is necessary for this update.
 Owners marked O, including administrator-registered channels, can use the
 **입장 환영 메시지** modal. Its placeholder is
@@ -241,6 +241,21 @@ role ownership, and other users receive private errors without changing roles.
 Removal options retain server display names and show Discord usernames instead
 of numeric IDs. Numeric identifiers remain internal selection values; usernames
 reuse the existing fresh member-list response without another lookup.
+The ordering button is labeled **나눔역 순서** and entries use **1번, 2번** rather
+than competitive ranks.
+The **나눔역 개설** product defaults to 100,000xp with a dashboard-configurable
+price and sale flag. Only owners without a registered shared role may buy it;
+quota upgrades also require a shared role. Creation makes
+`{personal role name} 나눔` with zero permissions, places it last between the
+existing boundary roles, and automatically registers it without granting it to
+the owner. Names exceeding Discord's 100-character limit fail before charging.
+Schema 36 adds a durable creation receipt table without rewriting existing rows.
+Charges and receipts are atomic; retries cannot create another role or charge
+again. Definitive failures delete the new unregistered role and return the XP,
+respecting account resets. Ambiguous outcomes remain in dashboard review.
+Administrators can confirm a matching created role or return the XP; an unknown
+role ID is never blindly deleted. Creation, placement and verification use the
+existing role reads, not a full member fetch. Terminal receipts use 30-day cleanup.
 Slash commands and message-less modal submissions create replies as before.
 Dedicated-channel
 notifications remain separate new messages to deliver role notifications.

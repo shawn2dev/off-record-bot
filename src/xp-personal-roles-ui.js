@@ -12,6 +12,8 @@ const shopActions = new Set([
   'buy-channel',
   'confirm-quota',
   'confirm-channel',
+  'buy-creation',
+  'confirm-creation',
   'promote',
   'confirm',
   'cancel',
@@ -275,8 +277,8 @@ export async function personalRolePanel(service, context, roleId) {
 export async function personalRoleShopPanel(service, context, product) {
   await service.role(context, context.owner.personalRoleId);
   const selected =
-    product ?? (context.owner.sharedRoleId ? 'promotion' : 'channel');
-  if (!['promotion', 'quota', 'channel'].includes(selected))
+    product ?? (context.owner.sharedRoleId ? 'promotion' : 'creation');
+  if (!['promotion', 'quota', 'channel', 'creation'].includes(selected))
     fail('PERSONAL_ROLE_PRODUCT');
   const shop = context.settings.value.shop;
   const goods = [
@@ -298,21 +300,29 @@ export async function personalRoleShopPanel(service, context, product) {
       cost: shop.channelCostXp,
       help: copy.channelProduct(shop.channelMinRecipients),
     },
+    {
+      id: 'creation',
+      name: copy.creation,
+      cost: shop.creationCostXp,
+      help: copy.creationProduct,
+    },
   ];
   const item = goods.find((good) => good.id === selected);
   const reason = !shop[`${selected}Enabled`]
     ? 'PERSONAL_ROLE_PRODUCT_DISABLED'
-    : selected !== 'channel' && !context.owner.sharedRoleId
+    : ['promotion', 'quota'].includes(selected) && !context.owner.sharedRoleId
       ? 'PERSONAL_ROLE_NO_SHARED'
-      : selected === 'quota' &&
-          context.owner.maxRecipients >= shop.quotaMaxRecipients
-        ? 'PERSONAL_ROLE_MAXIMUM'
-        : selected === 'channel' && context.owner.hasDedicatedChannel
-          ? 'PERSONAL_ROLE_CHANNEL_OWNED'
-          : selected === 'channel' &&
-              context.owner.maxRecipients < shop.channelMinRecipients
-            ? 'PERSONAL_ROLE_CHANNEL_MINIMUM'
-            : null;
+      : selected === 'creation' && context.owner.sharedRoleId
+        ? 'PERSONAL_ROLE_SHARED_OWNED'
+        : selected === 'quota' &&
+            context.owner.maxRecipients >= shop.quotaMaxRecipients
+          ? 'PERSONAL_ROLE_MAXIMUM'
+          : selected === 'channel' && context.owner.hasDedicatedChannel
+            ? 'PERSONAL_ROLE_CHANNEL_OWNED'
+            : selected === 'channel' &&
+                context.owner.maxRecipients < shop.channelMinRecipients
+              ? 'PERSONAL_ROLE_CHANNEL_MINIMUM'
+              : null;
   const purchase = button(
     copy.shopBuy,
     custom(
@@ -514,7 +524,7 @@ export async function handlePersonalRoleInteraction(
         context,
         interaction.values?.[0],
       );
-    } else if (['buy-quota', 'buy-channel'].includes(action)) {
+    } else if (['buy-quota', 'buy-channel', 'buy-creation'].includes(action)) {
       const product = action.slice(4);
       const cost = context.settings.value.shop[`${product}CostXp`];
       response = payload(
@@ -548,14 +558,18 @@ export async function handlePersonalRoleInteraction(
                 ? copy.quotaProduct(
                     context.settings.value.shop.quotaMaxRecipients,
                   )
-                : copy.channelProduct(
-                    context.settings.value.shop.channelMinRecipients,
-                  ),
+                : product === 'creation'
+                  ? copy.creationProduct
+                  : copy.channelProduct(
+                      context.settings.value.shop.channelMinRecipients,
+                    ),
             ].join('\n\n'),
           },
         ],
       );
-    } else if (['confirm-quota', 'confirm-channel'].includes(action)) {
+    } else if (
+      ['confirm-quota', 'confirm-channel', 'confirm-creation'].includes(action)
+    ) {
       if (!match[5]) fail('PERSONAL_ROLE_STALE');
       phase = 'purchase';
       const result = await service.purchase(
@@ -574,7 +588,9 @@ export async function handlePersonalRoleInteraction(
             description:
               result.product === 'quota'
                 ? copy.quotaPurchased(result.amountXp, result.maxRecipients)
-                : copy.channelPurchased(result.amountXp),
+                : result.product === 'creation'
+                  ? copy.creationPurchased(result.amountXp, result.roleId)
+                  : copy.channelPurchased(result.amountXp),
           },
         ],
       );

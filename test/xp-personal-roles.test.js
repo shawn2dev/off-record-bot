@@ -172,6 +172,48 @@ describe('Personal and shared role management', () => {
           member.roleIds.includes(roleId),
         );
       },
+      async createSharedPersonalRole(name, expected) {
+        expected.guard();
+        const roleId = '999999999999999991';
+        calls.push(['create', name]);
+        roles.forEach((role) => {
+          if (role.position >= 1) role.position += 1;
+        });
+        roles.push({ ...safe(roleId, 1), name });
+        expected.onCreated(roleId);
+        return roleId;
+      },
+      async positionCreatedPersonalRole(roleId, expected) {
+        expected.guard();
+        const role = roles.find((item) => item.id === roleId);
+        const lower = roles.find((item) => item.id === SHARED_ROLE_LOWER_ID);
+        const position =
+          lower.position + (role.position >= lower.position ? 1 : 0);
+        const before = role.position;
+        roles.forEach((item) => {
+          if (item.id === roleId) return;
+          if (
+            before < position &&
+            item.position > before &&
+            item.position <= position
+          )
+            item.position -= 1;
+          if (
+            before > position &&
+            item.position >= position &&
+            item.position < before
+          )
+            item.position += 1;
+        });
+        role.position = position;
+        calls.push(['position', roleId]);
+        return structuredClone(roles);
+      },
+      async deleteCreatedPersonalRole(roleId, expected) {
+        expected.guard();
+        calls.push(['delete', roleId]);
+        roles = roles.filter((role) => role.id !== roleId);
+      },
       async addRole(userId, roleId, expected) {
         expected.guard();
         calls.push(['give', userId, roleId]);
@@ -478,7 +520,7 @@ describe('Personal and shared role management', () => {
     );
     assert.equal(
       store.database.prepare('PRAGMA user_version').get().user_version,
-      35,
+      36,
     );
     const service = economy.personalRoles;
     await save({
@@ -1094,6 +1136,238 @@ describe('Personal and shared role management', () => {
     assert.deepEqual(members.get(alice).roleIds, [shared]);
   });
 
+  it('creates and registers the last shared role once without granting it to the owner', async () => {
+    await save({
+      owners: [{ ...configuration().owners[0], sharedRoleId: null }],
+    });
+    roles.find((role) => role.id === personal).name = 'Example Personal';
+    const message = { content: '', embeds: [], components: [] };
+    const handle = (value) =>
+      handlePersonalRoleInteraction(
+        economy.personalRoles,
+        value,
+        { active: true },
+        () => false,
+      );
+    const opening = messageInteraction(
+      `xppr:shop:${alice}:${personal}`,
+      message,
+    );
+    await handle(opening);
+    assert.equal(
+      opening.response.components[0].components[0].options.find(
+        (option) => option.default,
+      ).value,
+      'creation',
+    );
+    assert.equal(opening.response.components[1].components[0].disabled, false);
+    const buy = messageInteraction(
+      opening.response.components[1].components[0].custom_id,
+      message,
+    );
+    await handle(buy);
+    const confirmationId = buy.response.components[0].components[0].custom_id;
+    const confirmation = messageInteraction(confirmationId, message);
+    await handle(confirmation);
+    const createdId = '999999999999999991';
+    assert.equal(
+      economy.personalRoles.registration(alice).sharedRoleId,
+      createdId,
+    );
+    assert.equal(sharedRoleRange(roles).at(-1).id, createdId);
+    assert.equal(
+      roles.find((role) => role.id === createdId).name,
+      'Example Personal 나눔',
+    );
+    assert.equal(balance(), 0);
+    assert.equal(members.get(alice).roleIds.includes(createdId), false);
+    assert.deepEqual(
+      calls.map((call) => call[0]),
+      ['create', 'position'],
+    );
+    assert.match(message.embeds[0].description, /나눔역 순서 가장 마지막/);
+    const repeat = messageInteraction(confirmationId, message);
+    await handle(repeat);
+    assert.deepEqual(repeat.response, confirmation.response);
+    assert.equal(calls.length, 2);
+    assert.equal(balance(), 0);
+  });
+
+  it('blocks creation for existing roles and quota purchases without a shared role before charging', async () => {
+    const service = economy.personalRoles;
+    await rejected(
+      service.purchase(await authorize(), request(), 'creation', 100000),
+      'PERSONAL_ROLE_SHARED_OWNED',
+    );
+    await save({
+      owners: [{ ...configuration().owners[0], sharedRoleId: null }],
+    });
+    await rejected(
+      service.purchase(await authorize(), request(), 'quota', 100000),
+      'PERSONAL_ROLE_NO_SHARED',
+    );
+    const selection = interaction(`xppr:shop:${alice}:${personal}`, {
+      values: ['quota'],
+    });
+    await handlePersonalRoleInteraction(
+      service,
+      selection,
+      { active: true },
+      () => false,
+    );
+    assert.equal(selection.response.components[1].components[0].disabled, true);
+    await rejected(
+      service.purchase(await authorize(), request(), 'creation', 99999),
+      'PERSONAL_ROLE_STALE',
+    );
+    await save({
+      shop: { ...service.settings().value.shop, creationEnabled: false },
+    });
+    await rejected(
+      service.purchase(await authorize(), request(), 'creation', 100000),
+      'PERSONAL_ROLE_PRODUCT_DISABLED',
+    );
+    assert.equal(balance(), 100000000);
+    assert.deepEqual(calls, []);
+  });
+
+  it('deletes a newly created role and refunds a definite positioning failure', async () => {
+    await save({
+      owners: [{ ...configuration().owners[0], sharedRoleId: null }],
+    });
+    discord.positionCreatedPersonalRole = async () => {
+      throw new XpError('UNSAFE_ROLE');
+    };
+    const key = request();
+    await rejected(
+      economy.personalRoles.purchase(
+        await authorize(),
+        key,
+        'creation',
+        100000,
+      ),
+      'PERSONAL_ROLE_CREATION_REFUNDED',
+    );
+    assert.equal(balance(), 100000000);
+    assert.equal(economy.personalRoles.registration(alice).sharedRoleId, null);
+    assert.equal(economy.personalRoles.creation(key).state, 'refunded');
+    assert.deepEqual(
+      calls.map((call) => call[0]),
+      ['create', 'delete'],
+    );
+    assert.equal(
+      roles.some((role) => role.id === '999999999999999991'),
+      false,
+    );
+  });
+
+  it('retains uncertain creations for review and prevents repeated charges or new purchases', async () => {
+    await save({
+      owners: [{ ...configuration().owners[0], sharedRoleId: null }],
+    });
+    discord.createSharedPersonalRole = async () => {
+      throw new Error('connection lost');
+    };
+    const key = request();
+    const service = economy.personalRoles;
+    await rejected(
+      service.purchase(await authorize(), key, 'creation', 100000),
+      'PERSONAL_ROLE_PENDING',
+    );
+    await rejected(
+      service.purchase(await authorize(), key, 'creation', 100000),
+      'PERSONAL_ROLE_PENDING',
+    );
+    await rejected(
+      service.purchase(await authorize(), request(), 'creation', 100000),
+      'PERSONAL_ROLE_PENDING',
+    );
+    assert.equal(balance(), 0);
+    assert.equal(service.creation(key).state, 'review');
+    const admin = await economy.trusted(XP_OWNER_ID);
+    assert.equal(service.status(admin).items[0].product, 'creation');
+    const result = await service.review(admin, {
+      requestId: key,
+      resolution: 'refund',
+    });
+    assert.equal(result.state, 'refunded');
+    assert.equal(balance(), 100000000);
+    assert.deepEqual(calls, []);
+  });
+
+  it('recovers a known created role without deleting an unverified role or charging twice', async () => {
+    await save({
+      owners: [{ ...configuration().owners[0], sharedRoleId: null }],
+      channelIds: [channel],
+    });
+    const create = discord.createSharedPersonalRole;
+    discord.createSharedPersonalRole = async (name, expected) => {
+      await create(name, { ...expected, onCreated() {} });
+      throw new Error('response lost');
+    };
+    const key = request();
+    const service = economy.personalRoles;
+    await rejected(
+      service.purchase(await authorize(), key, 'creation', 100000),
+      'PERSONAL_ROLE_PENDING',
+    );
+    const createdId = '999999999999999991';
+    const admin = await economy.trusted(XP_OWNER_ID);
+    await rejected(
+      service.review(admin, {
+        requestId: key,
+        resolution: 'refund',
+        roleId: createdId,
+      }),
+      'PERSONAL_ROLE_STALE',
+    );
+    assert.equal(service.creation(key).role_id, null);
+    const result = await service.review(admin, {
+      requestId: key,
+      resolution: 'complete',
+      roleId: createdId,
+    });
+    assert.equal(result.roleId, createdId);
+    assert.equal(service.registration(alice).sharedRoleId, createdId);
+    assert.equal(sharedRoleRange(roles).at(-1).id, createdId);
+    assert.equal(balance(), 0);
+    assert.deepEqual(
+      calls.map((call) => call[0]),
+      ['create', 'position'],
+    );
+  });
+
+  it('migrates schema 35 by adding an empty creation queue without changing existing tables', () => {
+    store.database.exec(
+      'DROP TABLE xp_personal_role_creations; PRAGMA user_version=35;',
+    );
+    const tables = store.database
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
+      )
+      .all();
+    const rows = tables.map(({ name }) =>
+      store.database.prepare(`SELECT * FROM "${name}"`).all(),
+    );
+    migrateXpDatabase(store.database);
+    assert.equal(
+      store.database.prepare('PRAGMA user_version').get().user_version,
+      36,
+    );
+    tables.forEach(({ name }, index) =>
+      assert.deepEqual(
+        store.database.prepare(`SELECT * FROM "${name}"`).all(),
+        rows[index],
+      ),
+    );
+    assert.equal(
+      store.database
+        .prepare('SELECT COUNT(*) AS n FROM xp_personal_role_creations')
+        .get().n,
+      0,
+    );
+  });
+
   it('rejects unavailable, stale, capped and unaffordable shop purchases without changing XP or registration', async () => {
     const service = economy.personalRoles;
     await save({
@@ -1225,7 +1499,7 @@ describe('Personal and shared role management', () => {
     assert.deepEqual(calls, []);
   });
 
-  it('shows three personal-shop products and binds purchase receipts to the confirmation, not each click', async () => {
+  it('shows four personal-shop products and binds purchase receipts to the confirmation, not each click', async () => {
     const initial = interaction();
     const handle = (value) =>
       handlePersonalRoleInteraction(
@@ -1256,12 +1530,12 @@ describe('Personal and shared role management', () => {
       values: ['quota'],
     });
     await handle(shop);
-    assert.equal(shop.response.embeds[0].fields.length, 3);
+    assert.equal(shop.response.embeds[0].fields.length, 4);
     assert.deepEqual(
       shop.response.components[0].components[0].options.map(
         (option) => option.value,
       ),
-      ['promotion', 'quota', 'channel'],
+      ['promotion', 'quota', 'channel', 'creation'],
     );
     const buy = interaction(
       shop.response.components[1].components[0].custom_id,
@@ -1338,7 +1612,7 @@ describe('Personal and shared role management', () => {
     migrateXpDatabase(store.database);
     assert.equal(
       store.database.prepare('PRAGMA user_version').get().user_version,
-      35,
+      36,
     );
     tables.forEach((table, index) =>
       assert.deepEqual(
@@ -1805,7 +2079,7 @@ describe('Personal and shared role management', () => {
     );
     assert.equal(
       ranking.response.content,
-      `1위: ${XP_KO.personalRoles.unregisteredOwner} - <@&${above}>\n2위: <@${alice}> - <@&${shared}>`,
+      `1번: ${XP_KO.personalRoles.unregisteredOwner} - <@&${above}>\n2번: <@${alice}> - <@&${shared}>`,
     );
     assert.deepEqual(ranking.response.allowedMentions, { parse: [] });
     const forged = interaction(`xppr:name:${bob}:${personal}`);
