@@ -135,68 +135,78 @@ export function personalRoleModal(
     maxLength,
     value,
     placeholder = value,
-    style = 1,
   ) =>
     row({
       type: 4,
       custom_id: modalFieldId(customId, instanceId),
       label,
-      style,
+      style: 1,
       required,
       max_length: maxLength,
       ...(value === undefined ? {} : { value }),
       ...(placeholder === undefined ? {} : { placeholder }),
     });
+  if (action === 'welcome')
+    return {
+      custom_id: custom('welcome-submit', userId, roleId, instanceId),
+      title: copy.welcome,
+      components: [
+        {
+          type: 18,
+          label: copy.welcome,
+          description: copy.welcomeHelp,
+          component: {
+            type: 4,
+            custom_id: modalFieldId('welcome', instanceId),
+            style: 2,
+            required: false,
+            max_length: 2000,
+            ...(appearance?.welcomeMessage
+              ? { value: appearance.welcomeMessage }
+              : {}),
+            placeholder: copy.welcomePlaceholder,
+          },
+        },
+      ],
+    };
   return {
     custom_id: custom(`${action}-submit`, userId, roleId, instanceId),
     title: copy[action],
     components:
-      action === 'welcome'
+      action === 'icon'
         ? [
-            input(
-              'welcome',
-              copy.welcome,
-              false,
-              2000,
-              appearance?.welcomeMessage || undefined,
-              copy.welcomePlaceholder,
-              2,
-            ),
-          ]
-        : action === 'icon'
-          ? [
-              {
-                type: 18,
-                label: copy.iconInput,
-                component: {
-                  type: 19,
-                  custom_id: 'icon',
-                  min_values: 1,
-                  max_values: 1,
-                  required: true,
-                },
+            {
+              type: 18,
+              label: copy.iconInput,
+              component: {
+                type: 19,
+                custom_id: 'icon',
+                min_values: 1,
+                max_values: 1,
+                required: true,
               },
-            ]
-          : action === 'name'
-            ? [input('name', copy.nameInput, true, 100, appearance?.name)]
-            : [
-                input(
-                  'primary',
-                  copy.primary,
-                  true,
-                  7,
-                  primary,
-                  primary || copy.colorPlaceholder,
-                ),
-                input(
-                  'secondary',
-                  copy.secondary,
-                  false,
-                  7,
-                  secondary,
-                  secondary || copy.colorPlaceholder,
-                ),
-              ],
+            },
+          ]
+        : action === 'name'
+          ? [input('name', copy.nameInput, true, 100, appearance?.name)]
+          : [
+              input(
+                'primary',
+                copy.primary,
+                true,
+                7,
+                primary,
+                primary || copy.colorPlaceholder,
+              ),
+              input(
+                'secondary',
+                copy.secondary,
+                false,
+                7,
+                secondary,
+                secondary || copy.colorPlaceholder,
+              ),
+            ],
   };
 }
 
@@ -629,6 +639,14 @@ export async function handlePersonalRoleInteraction(
           min_values: 1,
           max_values: 1,
         }),
+        row({
+          ...button(
+            copy.giveAction,
+            custom('give-confirm', owner.userId, roleId),
+            1,
+          ),
+          disabled: true,
+        }),
       ]);
     } else if (action === 'remove') {
       phase = 'recipients';
@@ -669,6 +687,16 @@ export async function handlePersonalRoleInteraction(
             button(copy.next, custom('remove', owner.userId, roleId, page + 1)),
           );
         if (navigation.length) controls.push(row(...navigation));
+        controls.push(
+          row({
+            ...button(
+              copy.removeAction,
+              custom('remove-confirm', owner.userId, roleId),
+              4,
+            ),
+            disabled: true,
+          }),
+        );
       }
       response = payload(
         recipients.length
@@ -677,17 +705,43 @@ export async function handlePersonalRoleInteraction(
         controls,
       );
     } else if (['give-submit', 'remove-submit'].includes(action)) {
+      phase = 'recipient-selection';
+      if (roleId !== owner.sharedRoleId) fail('PERSONAL_ROLE_STALE');
+      const targetId = interaction.values?.[0];
+      if (!/^\d{17,20}$/.test(targetId ?? '')) fail('PERSONAL_ROLE_TARGET');
+      const removing = action === 'remove-submit';
+      response = payload(copy.shareSelection(targetId, roleId, removing), [
+        row(
+          button(
+            removing ? copy.removeAction : copy.giveAction,
+            custom(
+              removing ? 'remove-confirm' : 'give-confirm',
+              owner.userId,
+              roleId,
+              0,
+              targetId,
+            ),
+            removing ? 4 : 1,
+          ),
+          button(
+            copy.chooseAgain,
+            custom(removing ? 'remove' : 'give', owner.userId, roleId),
+          ),
+        ),
+      ]);
+    } else if (['give-confirm', 'remove-confirm'].includes(action)) {
       phase = 'share';
       if (roleId !== owner.sharedRoleId) fail('PERSONAL_ROLE_STALE');
+      if (match[4] !== '0' || !match[5]) fail('PERSONAL_ROLE_TARGET');
       const result = await service.share(
         context,
-        interaction.values?.[0],
-        action === 'remove-submit',
+        match[5],
+        action === 'remove-confirm',
       );
       response = payload(
         !result.changed
           ? copy.unchanged
-          : action === 'remove-submit'
+          : action === 'remove-confirm'
             ? copy.removed
             : copy.given,
       );

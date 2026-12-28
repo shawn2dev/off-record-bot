@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { beforeEach, afterEach, describe, it } from 'mocha';
 import sinon from 'sinon';
+import { ModalBuilder } from 'discord.js';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
 import { XpError } from '../src/xp-errors.js';
@@ -244,13 +245,15 @@ describe('Personal and shared role management', () => {
           ...service.registration(alice),
           hasDedicatedChannel: true,
           dedicatedChannelId: channel,
-          welcomeMessage: '{유저}님 {채널}에 어서오세요!',
+          welcomeMessage: '{유저}님 {채널}에 어서오세요! {역할}',
         },
       ],
     });
     const sent = [];
     discord.personalRoleWelcome = async (...args) => {
-      assert.equal(args[4](), true);
+      assert.equal(args[5](), true);
+      assert.equal(args[2], shared);
+      assert.ok(args[3].includes('{역할}'));
       sent.push(args);
       return { id: channel };
     };
@@ -276,8 +279,8 @@ describe('Personal and shared role management', () => {
     now += 1;
     await service.tick();
     assert.equal(sent.length, 2);
-    assert.equal(new Set(sent.map((args) => args[3])).size, 2);
-    assert.ok(sent.every((args) => args[3].length === 25));
+    assert.equal(new Set(sent.map((args) => args[4])).size, 2);
+    assert.ok(sent.every((args) => args[4].length === 25));
     store.observeMemberRoles(guildId, bob, [], now);
     store.observeMemberRoles(guildId, bob, [shared], now);
     store.observeMemberRoles(guildId, bob, [], now);
@@ -309,7 +312,7 @@ describe('Personal and shared role management', () => {
     store.observeMemberRoles(guildId, bob, [shared], now);
     const nonces = [];
     discord.personalRoleWelcome = async (...args) => {
-      nonces.push(args[3]);
+      nonces.push(args[4]);
       if (nonces.length < 3) throw new XpError('UNAVAILABLE');
       return { id: channel };
     };
@@ -387,11 +390,16 @@ describe('Personal and shared role management', () => {
       () => false,
     );
     assert.equal(
-      click.modal.components[0].components[0].placeholder,
+      click.modal.components[0].component.placeholder,
       '{유저}님 {채널}에 어서오세요!',
     );
-    assert.equal(click.modal.components[0].components[0].value, '기존 {유저}');
-    assert.equal(click.modal.components[0].components[0].style, 2);
+    assert.equal(click.modal.components[0].component.value, '기존 {유저}');
+    assert.equal(click.modal.components[0].component.style, 2);
+    assert.ok(click.modal.components[0].description.includes('{유저}'));
+    assert.ok(click.modal.components[0].description.includes('{채널}'));
+    assert.ok(click.modal.components[0].description.includes('{역할}'));
+    assert.ok(click.modal.components[0].description.length <= 100);
+    assert.doesNotThrow(() => new ModalBuilder(click.modal).toJSON());
     for (const value of ['새로운 {유저} {채널}', '']) {
       const submit = messageInteraction(click.modal.custom_id, message, {
         isButton: () => false,
@@ -429,6 +437,8 @@ describe('Personal and shared role management', () => {
     assert.equal(service.registration(alice).dedicatedChannelId, channel);
     assert.equal(validPersonalRoleWelcome('x'.repeat(1800) + '{채널}'), true);
     assert.equal(validPersonalRoleWelcome('x'.repeat(1801) + '{채널}'), false);
+    assert.equal(validPersonalRoleWelcome('x'.repeat(1976) + '{역할}'), true);
+    assert.equal(validPersonalRoleWelcome('x'.repeat(1977) + '{역할}'), false);
     assert.throws(
       () =>
         service.setWelcome(
@@ -702,6 +712,8 @@ describe('Personal and shared role management', () => {
       'remove',
       'give-submit',
       'remove-submit',
+      'give-confirm',
+      'remove-confirm',
       'ranking',
       'name-submit',
       'color-submit',
@@ -917,10 +929,37 @@ describe('Personal and shared role management', () => {
     };
     await handle('choose', { isButton: () => false, values: [shared] });
     await handle('give');
-    await handle('give-submit', { isButton: () => false, values: [bob] });
+    const selectedGive = await handle('give-submit', {
+      isButton: () => false,
+      values: [bob],
+    });
+    assert.equal(members.get(bob).roleIds.includes(shared), false);
+    const giveButton = selectedGive.response.components[0].components[0];
+    assert.equal(giveButton.label, '추가');
+    assert.equal(giveButton.style, 1);
+    const stranger = messageInteraction(giveButton.custom_id, message, {
+      user: { id: bob },
+    });
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      stranger,
+      { active: true },
+      () => false,
+    );
+    assert.ok(stranger.response.flags);
+    assert.equal(members.get(bob).roleIds.includes(shared), false);
+    await handle('give-confirm', { customId: giveButton.custom_id });
     assert.ok(members.get(bob).roleIds.includes(shared));
     await handle('remove');
-    await handle('remove-submit', { isButton: () => false, values: [bob] });
+    const selectedRemove = await handle('remove-submit', {
+      isButton: () => false,
+      values: [bob],
+    });
+    assert.ok(members.get(bob).roleIds.includes(shared));
+    const removeButton = selectedRemove.response.components[0].components[0];
+    assert.equal(removeButton.label, '제거');
+    assert.equal(removeButton.style, 4);
+    await handle('remove-confirm', { customId: removeButton.custom_id });
     assert.equal(members.get(bob).roleIds.includes(shared), false);
     const ranking = await handle('ranking');
     assert.match(
@@ -1835,6 +1874,8 @@ describe('Personal and shared role management', () => {
       },
     ]);
     assert.equal(removal.deferValue.flags ?? 0, 0);
+    assert.equal(removal.response.components[1].components[0].disabled, true);
+    assert.equal(removal.response.components[1].components[0].style, 4);
     const giving = interaction(`xppr:give:${alice}:${shared}`);
     await handlePersonalRoleInteraction(
       economy.personalRoles,
@@ -1843,6 +1884,8 @@ describe('Personal and shared role management', () => {
       () => false,
     );
     assert.equal(giving.response.components[0].components[0].type, 5);
+    assert.equal(giving.response.components[1].components[0].disabled, true);
+    assert.equal(giving.response.components[1].components[0].style, 1);
     members.get(bob).roleIds = [];
     const stale = interaction(select.custom_id, {
       isButton: () => false,
@@ -1854,7 +1897,16 @@ describe('Personal and shared role management', () => {
       { active: true },
       () => false,
     );
-    assert.equal(stale.response.content, XP_KO.personalRoles.unchanged);
+    const confirmation = interaction(
+      stale.response.components[0].components[0].custom_id,
+    );
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      confirmation,
+      { active: true },
+      () => false,
+    );
+    assert.equal(confirmation.response.content, XP_KO.personalRoles.unchanged);
     assert.equal(calls.length, 0);
     const empty = interaction(`xppr:remove:${alice}:${shared}`);
     await handlePersonalRoleInteraction(
@@ -1874,10 +1926,9 @@ describe('Personal and shared role management', () => {
         data: { retry_after: 5 },
       });
     };
-    const submitted = interaction(`xppr:give-submit:${alice}:${shared}`, {
-      isButton: () => false,
-      values: [bob],
-    });
+    const submitted = interaction(
+      `xppr:give-confirm:${alice}:${shared}:0:${bob}`,
+    );
     await handlePersonalRoleInteraction(
       economy.personalRoles,
       submitted,
@@ -1893,7 +1944,7 @@ describe('Personal and shared role management', () => {
         )
         .get().details_json,
     );
-    assert.equal(record.componentAction, 'give-submit');
+    assert.equal(record.componentAction, 'give-confirm');
     assert.equal(record.phase, 'share');
     assert.equal(record.deferred, true);
     assert.equal(record.error.code, 'GATEWAY_RATE_LIMITED');

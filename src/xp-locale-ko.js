@@ -160,6 +160,11 @@ export const XP_KO = Object.freeze({
     icon: '아이콘 변경',
     give: '나눔역할 지급',
     remove: '나눔역할 제거',
+    giveAction: '추가',
+    removeAction: '제거',
+    chooseAgain: '다시 선택',
+    shareSelection: (userId, roleId, removing) =>
+      `선택한 회원: <@${userId}>\n나눔역할: <@&${roleId}>\n아래 ${removing ? '제거' : '추가'} 버튼을 눌러야 처리됩니다.`,
     ranking: '나눔역 순위',
     promote: '나눔역 순서 상승',
     shop: '갠역 상점',
@@ -168,6 +173,8 @@ export const XP_KO = Object.freeze({
     shopConfirm: '구매 확인',
     welcome: '입장 환영 메시지',
     welcomePlaceholder: '{유저}님 {채널}에 어서오세요!',
+    welcomeHelp:
+      '{유저}: 새 나눔역 수령자 멘션\n{채널}: 전용 채널 이름(링크 아님)\n{역할}: 나눔역할 멘션·보유자 전체 알림',
     welcomeSaved:
       '입장 환영 메시지를 저장했습니다. 비워두면 환영 메시지를 보내지 않습니다.',
     welcomeNeedsChannel:
@@ -200,13 +207,13 @@ export const XP_KO = Object.freeze({
     secondary: '두 번째 색상 (그라데이션 · 선택)',
     colorPlaceholder: '#RRGGBB',
     iconInput: 'PNG·JPEG·WebP · 256 KiB 이하',
-    target: '나눔역할을 지급할 회원을 선택해 주세요.',
+    target: '나눔역할을 지급할 회원을 선택한 뒤 추가 버튼을 눌러 주세요.',
     removeTarget: '나눔역할을 제거할 회원 선택',
     noRecipients:
       '제거할 수 있는 나눔역할 보유자가 없습니다. 봇은 목록에서 제외됩니다.',
     recipientId: (userId) => `유저 ID: ${userId}`,
     removalPage: (page, pages, count) =>
-      `현재 나눔역할 보유자 중 제거할 회원을 선택해 주세요. 봇은 목록에서 제외됩니다.\n${numberValue(page)} / ${numberValue(pages)}페이지 · ${numberValue(count)}명`,
+      `현재 나눔역할 보유자 중 회원을 선택한 뒤 제거 버튼을 눌러 주세요. 봇은 목록에서 제외됩니다.\n${numberValue(page)} / ${numberValue(pages)}페이지 · ${numberValue(count)}명`,
     saved: '역할을 변경했습니다.',
     changedRole: (roleId) => `대상 역할: <@&${roleId}>`,
     nameChanged: (before, after) => `이름: ${before} → ${after}`,

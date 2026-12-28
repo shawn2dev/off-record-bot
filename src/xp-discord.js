@@ -294,7 +294,7 @@ export function createXpDiscord(client, guildId, store) {
       throw error;
     }
   };
-  const personalRoleChannel = async (channelId, embeds) => {
+  const personalRoleChannel = async (channelId, embeds, mentionRoleId) => {
     const [channel, self] = await bounded(() =>
       Promise.all([
         client.channels.fetch(channelId, { force: true }),
@@ -315,6 +315,12 @@ export function createXpDiscord(client, guildId, store) {
         ])
     )
       throw new XpError('PERSONAL_ROLE_NOTICE_CHANNEL');
+    if (
+      mentionRoleId &&
+      !channel.permissionsFor(self)?.has(PermissionFlagsBits.MentionEveryone) &&
+      !guild().roles.cache.get(mentionRoleId)?.mentionable
+    )
+      throw new XpError('PERSONAL_ROLE_WELCOME_MENTION');
     return channel;
   };
   return {
@@ -565,19 +571,39 @@ export function createXpDiscord(client, guildId, store) {
         }),
       );
     },
-    async personalRoleWelcome(channelId, userId, template, nonce, isCurrent) {
+    async personalRoleWelcome(
+      channelId,
+      userId,
+      roleId,
+      template,
+      nonce,
+      isCurrent,
+    ) {
       if (
         typeof userId !== 'string' ||
         !/^\d{17,20}$/.test(userId) ||
+        typeof roleId !== 'string' ||
+        !/^\d{17,20}$/.test(roleId) ||
         !validPersonalRoleWelcome(template)
       )
         throw new XpError('PERSONAL_ROLE_WELCOME_INVALID');
-      const channel = await personalRoleChannel(channelId, false);
+      const mentionRole = template.includes('{역할}');
+      const channel = await personalRoleChannel(
+        channelId,
+        false,
+        mentionRole ? roleId : undefined,
+      );
       if (isCurrent && !isCurrent())
         throw new XpError('PERSONAL_ROLE_WELCOME_CANCELLED');
-      const content = template
-        .replaceAll('{유저}', () => `<@${userId}>`)
-        .replaceAll('{채널}', () => escapeMarkdown(channel.name));
+      const replacements = {
+        '{유저}': `<@${userId}>`,
+        '{채널}': escapeMarkdown(channel.name),
+        '{역할}': `<@&${roleId}>`,
+      };
+      const content = template.replace(
+        /\{(?:유저|채널|역할)\}/g,
+        (token) => replacements[token],
+      );
       if (!content.trim() || content.length > 2000)
         throw new XpError('PERSONAL_ROLE_WELCOME_INVALID');
       return bounded((signal) =>
@@ -589,7 +615,7 @@ export function createXpDiscord(client, guildId, store) {
             allowed_mentions: {
               parse: [],
               users: [userId],
-              roles: [],
+              roles: mentionRole ? [roleId] : [],
               replied_user: false,
             },
           },

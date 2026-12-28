@@ -26,7 +26,8 @@ export function validPersonalRoleWelcome(value) {
     value.length <= 2000 &&
     value
       .replaceAll('{유저}', 'x'.repeat(23))
-      .replaceAll('{채널}', 'x'.repeat(200)).length <= 2000
+      .replaceAll('{채널}', 'x'.repeat(200))
+      .replaceAll('{역할}', 'x'.repeat(24)).length <= 2000
   );
 }
 
@@ -412,6 +413,7 @@ export class XpPersonalRoles {
       const message = await this.e.discord.personalRoleWelcome(
         welcome.channel_id,
         welcome.user_id,
+        welcome.role_id,
         welcome.template,
         `w${welcome.request_id}`,
         () => this.welcomeCurrent(welcome),

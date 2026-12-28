@@ -213,8 +213,14 @@ The existing worker sends at most one welcome per second, including ticks
 triggered by purchases, and retries with increasing bounded intervals using
 a stable enforced nonce. Each attempted delivery uses two fresh channel/bot
 permission reads and one message POST. Text messages do not require EmbedLinks.
-`{유저}` mentions only the recipient; `{채널}` uses an escaped channel name, not
-a channel link. Other template mentions cannot notify users, roles or everyone.
+`{유저}` mentions the recipient; `{채널}` uses an escaped channel name, not
+a channel link. `{역할}` mentions the registered shared role and allows
+notifications to all its holders. The modal describes all three tokens and
+preserves the saved default. Role notifications require a mentionable role or
+the bot's MentionEveryone permission; missing permission is logged and retried.
+Only the recipient and, when `{역할}` is present, that shared role may notify;
+other users, roles and everyone remain blocked. Tokens are replaced in one pass
+so channel names containing token-like text remain literal.
 Channel destinations are verified with the existing single channel-list read
 on dashboard saves, not one lookup per owner. Legacy reads do not rewrite JSON;
 old-client saves preserve omitted welcome fields.
@@ -225,6 +231,10 @@ control receive private guidance to open their own menu, without a public error
 or mutation. Buttons, selectors and message-originated modal results update
 the original message; content-only steps are shown in an embed.
 Navigation buttons return to management or the shop in that same message.
+Shared-role recipient selection only previews the target and role. The owner
+must press the blue **추가** or red **제거** button to apply it; buttons are disabled
+until a recipient is selected. Confirmation rechecks current authorization and
+role ownership, and other users receive private errors without changing roles.
 Slash commands and message-less modal submissions create replies as before.
 Dedicated-channel
 notifications remain separate new messages to deliver role notifications.

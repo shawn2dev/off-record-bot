@@ -19,10 +19,11 @@ import { diagnosticError } from '../src/xp-audit.js';
 import { DEFAULT_BLOCKED_ROLE_PERMISSIONS } from '../src/xp-role-policy.js';
 
 describe('Owner guild administration Discord adapter', () => {
-  it('welcomes with literal channel names, recipient-only mentions and no embed permission', async () => {
+  it('welcomes with literal channel names and explicitly allowed recipient and shared-role notifications', async () => {
     const sent = [];
     let reads = 0;
     const recipient = '333333333333333333';
+    const sharedRole = '555555555555555555';
     const channel = {
       id: '888888888888888888',
       guildId,
@@ -37,6 +38,7 @@ describe('Owner guild administration Discord adapter', () => {
     };
     const guild = {
       available: true,
+      roles: { cache: new Map([[sharedRole, { mentionable: true }]]) },
       members: {
         fetchMe: async () => {
           reads += 1;
@@ -66,6 +68,7 @@ describe('Owner guild administration Discord adapter', () => {
     await discord.personalRoleWelcome(
       channel.id,
       recipient,
+      sharedRole,
       '{유저}님 {채널}에 어서오세요! @everyone <@&1448364184684200097>',
       'w123',
       () => true,
@@ -82,17 +85,65 @@ describe('Owner guild administration Discord adapter', () => {
       replied_user: false,
     });
     expect(sent[0][1].body.enforce_nonce).to.equal(true);
+    channel.name = 'room_{역할}_$&';
+    await discord.personalRoleWelcome(
+      channel.id,
+      recipient,
+      sharedRole,
+      '{유저} {채널} {역할} {역할} @everyone <@&1448364184684200097>',
+      'w124',
+      () => true,
+    );
+    expect(reads).to.equal(4);
+    expect(sent[1][1].body.content).to.equal(
+      `<@${recipient}> room\\_{역할}\\_$& <@&${sharedRole}> <@&${sharedRole}> @everyone <@&1448364184684200097>`,
+    );
+    expect(sent[1][1].body.allowed_mentions).to.deep.equal({
+      parse: [],
+      users: [recipient],
+      roles: [sharedRole],
+      replied_user: false,
+    });
+    guild.roles.cache.get(sharedRole).mentionable = false;
     await rejects(
       discord.personalRoleWelcome(
         channel.id,
         recipient,
+        sharedRole,
+        '{역할}',
+        'w125',
+        () => true,
+      ),
+      { message: 'PERSONAL_ROLE_WELCOME_MENTION' },
+    );
+    expect(sent).to.have.length(2);
+    channel.permissionsFor = () =>
+      new PermissionsBitField([
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.MentionEveryone,
+      ]);
+    await discord.personalRoleWelcome(
+      channel.id,
+      recipient,
+      sharedRole,
+      '{역할}',
+      'w125',
+      () => true,
+    );
+    expect(sent[2][1].body.allowed_mentions.roles).to.deep.equal([sharedRole]);
+    await rejects(
+      discord.personalRoleWelcome(
+        channel.id,
+        recipient,
+        sharedRole,
         '{유저}',
         'w123',
         () => false,
       ),
       { message: 'PERSONAL_ROLE_WELCOME_CANCELLED' },
     );
-    expect(sent).to.have.length(1);
+    expect(sent).to.have.length(3);
   });
   it('posts personal-role channel notices as new messages with only the configured role mention, including threads', async () => {
     const administrator = '1448364184684200097';

@@ -31,9 +31,11 @@ export const XP_ERRORS_KO = Object.freeze({
   PERSONAL_ROLE_WELCOME_DISABLED:
     '전용 채널을 보유한 갠역 주인만 입장 환영 메시지를 설정할 수 있습니다.',
   PERSONAL_ROLE_WELCOME_INVALID:
-    '입장 환영 메시지는 유저 멘션과 채널 이름으로 치환한 결과까지 2,000자 이내여야 합니다.',
+    '입장 환영 메시지는 유저·나눔역할 멘션과 채널 이름으로 치환한 결과까지 2,000자 이내여야 합니다.',
   PERSONAL_ROLE_WELCOME_CANCELLED:
     '나눔역할 또는 전용 채널 설정이 변경되어 환영 메시지 전송을 취소했습니다.',
+  PERSONAL_ROLE_WELCOME_MENTION:
+    '나눔역할 전체 알림을 보내려면 역할을 멘션 가능하게 설정하거나 봇에 모든 역할 멘션 권한을 부여해 주세요.',
   PERSONAL_ROLE_CONFLICT:
     '다른 기능에서 사용하는 역할, 관리자·기준 역할 또는 중복 역할은 갠역으로 등록할 수 없습니다.',
   PERSONAL_ROLE_BOUNDARIES:
