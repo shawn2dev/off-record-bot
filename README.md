@@ -110,9 +110,12 @@ grant or remove roles. Empty allowed-channel settings permit every guild
 channel; an allowed parent channel also permits its threads. The dashboard uses
 multi-channel checkboxes and a nickname-based registration table with explicit
 editing. Its personal-role choices exclude the shared-role interval.
-Panels, selection lists, results and errors are public, while controls remain
-bound to the registered owner. Native Discord input/upload modals are visible
-only to their invoker; their submitted results are public.
+Panels, selection lists and successful results are public, while controls remain
+bound to the registered owner. All management errors are ephemeral, including
+unregistered users and failed buttons or modal submissions. Errors do not replace
+the original public panel; failed commands remove their pending public reply.
+Native Discord input/upload modals are visible only to their invoker; their
+successful submitted results are public.
 
 Owners can edit either role's name, one color or two-color gradient, and a
 PNG/JPEG/WebP icon. Icon removal is not exposed, including through older

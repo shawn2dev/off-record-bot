@@ -424,7 +424,8 @@ export async function handlePersonalRoleInteraction(
 ) {
   const receivedAt = Date.now();
   let phase = 'acknowledgement',
-    componentAction;
+    componentAction,
+    deferredNewReply = false;
   try {
     const command = interaction.isChatInputCommand?.();
     const match = command
@@ -446,10 +447,6 @@ export async function handlePersonalRoleInteraction(
       interaction.isButton?.() &&
       ['name', 'color', 'icon', 'welcome'].includes(action);
     const updatingMessage = !command && Boolean(interaction.message);
-    if (!openingModal) {
-      if (updatingMessage) await interaction.deferUpdate();
-      else await interaction.deferReply();
-    }
     phase = 'authorization';
     const owner = localAccess(
       service,
@@ -481,6 +478,13 @@ export async function handlePersonalRoleInteraction(
       );
       return;
     }
+    phase = 'acknowledgement';
+    if (updatingMessage) await interaction.deferUpdate();
+    else {
+      await interaction.deferReply();
+      deferredNewReply = true;
+    }
+    phase = 'authorization';
     const context = await service.authorize(
       interaction.user.id,
       interaction.channelId,
@@ -853,21 +857,12 @@ export async function handlePersonalRoleInteraction(
           : (XP_KO.errors[error.code] ?? XP_KO.commandFailure)
         : XP_KO.commandFailure,
     );
-    const privateError =
-      error instanceof XpError &&
-      [
-        'PERSONAL_ROLE_OTHER_SHOP',
-        'PERSONAL_ROLE_OTHER_CONTROL',
-        'PERSONAL_ROLE_WELCOME_DISABLED',
-        'PERSONAL_ROLE_WELCOME_INVALID',
-      ].includes(error.code);
-    if (privateError) response.flags = MessageFlags.Ephemeral;
+    response.flags = MessageFlags.Ephemeral;
     try {
-      if (privateError && (interaction.deferred || interaction.replied))
+      if (interaction.deferred || interaction.replied) {
         await interaction.followUp(response);
-      else if (interaction.deferred || interaction.replied)
-        await interaction.editReply(response);
-      else await interaction.reply(response);
+        if (deferredNewReply) await interaction.deleteReply();
+      } else await interaction.reply(response);
     } catch (replyError) {
       recordXpDiagnostic(
         service.e.store,

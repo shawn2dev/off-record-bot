@@ -94,6 +94,12 @@ describe('Personal and shared role management', () => {
     async editReply(value) {
       this.response = value;
     },
+    async followUp(value) {
+      this.response = value;
+    },
+    async deleteReply() {
+      this.deletedReply = true;
+    },
     async reply(value) {
       this.replied = true;
       this.response = value;
@@ -1926,8 +1932,15 @@ describe('Personal and shared role management', () => {
         data: { retry_after: 5 },
       });
     };
-    const submitted = interaction(
+    const message = {
+      content: '',
+      embeds: [{ description: XP_KO.personalRoles.title }],
+      components: [],
+    };
+    const original = structuredClone(message);
+    const submitted = messageInteraction(
       `xppr:give-confirm:${alice}:${shared}:0:${bob}`,
+      message,
     );
     await handlePersonalRoleInteraction(
       economy.personalRoles,
@@ -1937,6 +1950,10 @@ describe('Personal and shared role management', () => {
     );
     assert.deepEqual(calls, []);
     assert.equal(submitted.response.content, XP_KO.commandFailure);
+    assert.equal(submitted.response.flags, 64);
+    assert.equal(submitted.updated, true);
+    assert.equal(submitted.deletedReply, undefined);
+    assert.deepEqual(message, original);
     const record = JSON.parse(
       store.database
         .prepare(
@@ -2315,15 +2332,34 @@ describe('Personal and shared role management', () => {
         XP_KO.errors.PERSONAL_ROLE_OWNER_ONLY,
       );
       assert.equal(revoked.modal, undefined);
-      assert.equal(revoked.deferValue?.flags ?? revoked.response.flags ?? 0, 0);
+      assert.equal(revoked.response.flags, 64);
+      assert.equal(revoked.deferred, undefined);
     }
     assert.equal(calls.length, 1);
+  });
+
+  it('privately reports post-acknowledgement command failures and removes only the pending reply', async () => {
+    discord.member = async () => {
+      throw new XpError('UNAVAILABLE');
+    };
+    const initial = interaction();
+    await handlePersonalRoleInteraction(
+      economy.personalRoles,
+      initial,
+      { active: true },
+      () => false,
+    );
+    assert.equal(initial.deferred, true);
+    assert.equal(initial.response.flags, 64);
+    assert.equal(initial.response.content, XP_KO.errors.UNAVAILABLE);
+    assert.equal(initial.deletedReply, true);
+    assert.deepEqual(calls, []);
   });
 
   it('contains failed error replies instead of leaking an unhandled rejection', async () => {
     const initial = interaction(undefined, {
       user: { id: bob },
-      async editReply() {
+      async reply() {
         throw new XpError('UNAVAILABLE');
       },
     });
