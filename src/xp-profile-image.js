@@ -201,6 +201,7 @@ export function profileSvg(data, icon = null, avatar = null) {
     <g transform="scale(${frameScale})">${profileTierFrame(tier, palette, frameHeight)}</g>
     ${profileTierHeader(tier)}
   `;
+  svg += '<g transform="translate(0 16)">';
   svg += `<defs><clipPath id="avatar"><rect x="48" y="88" width="78" height="78" rx="${palette.style === 'arcane' ? 39 : 12}"/></clipPath></defs>`;
   svg += rect(
     47,
@@ -255,17 +256,18 @@ export function profileSvg(data, icon = null, avatar = null) {
     );
   });
   svg += `<g data-profile-hidden-roles="">${fittedGroup(629, 88, 359, 88, columns * 340, 23 + Math.max(1, rows) * 23, roles)}</g>`;
-  svg += panel(40, 184, 960, 122);
+  svg += '</g><g transform="translate(0 14)">';
+  svg += panel(40, 184, 960, 118);
   const currentLevel = `Lv.${number(data.level.currentLevel)}`;
   svg +=
     text(60, 211, copy.level, 18, muted) +
-    text(60, 254, currentLevel, numericSize(currentLevel, 40, 155), ink, 700) +
+    text(60, 254, currentLevel, numericSize(currentLevel, 38, 155), ink, 700) +
     text(235, 213, copy.currentXp, 17, muted) +
     text(
       235,
       250,
       xp(data.level.currentXp),
-      numericSize(xp(data.level.currentXp), 29, 250),
+      numericSize(xp(data.level.currentXp), 27, 250),
       ink,
       700,
     );
@@ -301,33 +303,35 @@ export function profileSvg(data, icon = null, avatar = null) {
     ? copy.completed
     : `Lv.${number(data.level.currentLevel)} → Lv.${number(data.level.targetLevel)}${data.level.progressXp === undefined ? '' : ` · ${number(data.level.progressXp)} / ${xp(data.level.spanXp)}`}`;
   svg +=
-    text(60, 297, gaugeMeta, numericSize(gaugeMeta, 16, 820), muted) +
-    endText(980, 297, `${number(percent)}%`, 16, palette.text, 700);
-  svg += panel(40, 318, 960, 46);
+    text(60, 294, gaugeMeta, numericSize(gaugeMeta, 15, 820), muted) +
+    endText(980, 294, `${number(percent)}%`, 15, palette.text, 700);
+  svg += '</g><g transform="translate(0 10)">';
+  svg += panel(40, 318, 960, 42);
   svg += divider(520, 327, 520, 355);
   const serverRank = rank(data.profile.rank);
   const giftedXp = `${number(data.giftedXp)}${XP_KO.xpUnit}`;
   svg +=
-    text(60, 348, copy.giftedXp, 19, ink) +
+    text(60, 348, copy.giftedXp, 18, ink) +
     endText(
       496,
       349,
       giftedXp,
-      numericSize(giftedXp, 25, 280),
+      numericSize(giftedXp, 23, 280),
       palette.text,
       700,
     ) +
-    text(544, 348, copy.rank, 19, ink) +
+    text(544, 348, copy.rank, 18, ink) +
     endText(
       979,
       351,
       serverRank,
-      numericSize(serverRank, 29, 280),
+      numericSize(serverRank, 27, 280),
       palette.text,
       700,
     );
+  svg += '</g><g transform="translate(0 4)">';
   svg +=
-    text(42, 396, copy.lifetime, 21, ink, 700) +
+    text(42, 396, copy.lifetime, 20, ink, 700) +
     text(245, 396, `· ${copy.period(data.days)}`, 18, muted) +
     text(
       542,
@@ -335,11 +339,11 @@ export function profileSvg(data, icon = null, avatar = null) {
       data.gamesDays == null
         ? copy.games
         : XP_KO.gameRecordsPeriodLabel(data.gamesDays),
-      21,
+      20,
       ink,
       700,
     );
-  svg += panel(40, 408, 480, 146);
+  svg += panel(40, 408, 480, 138);
   svg +=
     text(188, 435, copy.messages, 17, muted) +
     text(341, 435, copy.voice, 17, muted) +
@@ -362,18 +366,18 @@ export function profileSvg(data, icon = null, avatar = null) {
     ],
   ])
     svg +=
-      text(x, 480, overall, numericSize(overall, 25, 150), ink, 700) +
-      text(x, 518, recent, numericSize(recent, 24, 150), ink, 700) +
+      text(x, 480, overall, numericSize(overall, 24, 150), ink, 700) +
+      text(x, 514, recent, numericSize(recent, 23, 150), ink, 700) +
       text(
         x,
-        542,
+        536,
         `${copy.rank} ${rank(ownRank)}`,
         numericSize(`${copy.rank} ${rank(ownRank)}`, 16, 150),
         palette.text,
       );
 
-  svg += panel(538, 408, 462, 146);
-  svg += divider(769, 408, 769, 554) + divider(538, 481, 1000, 481);
+  svg += panel(538, 408, 462, 138);
+  svg += divider(769, 408, 769, 546) + divider(538, 481, 1000, 481);
   const game = data.games;
   for (const [x, row, label, value, color] of [
     [558, 433, copy.rounds, number(game.roundCount), ink],
@@ -395,12 +399,13 @@ export function profileSvg(data, icon = null, avatar = null) {
   ])
     svg +=
       text(x, row, label, 17, muted) +
-      text(x, row + 31, value, numericSize(value, 25, 191), color, 700);
+      text(x, row + 31, value, numericSize(value, 24, 191), color, 700);
 
+  svg += '</g>';
   if (data.tip) {
     let tipSize = 16.5;
     let tipLines = wrap(data.tip, 924 / tipSize);
-    while ((tipLines.length * tipSize * 19) / 16.5 > 74) {
+    while ((tipLines.length * tipSize * 19) / 16.5 > 66) {
       tipSize *= 0.95;
       tipLines = wrap(data.tip, 924 / tipSize);
     }
@@ -417,17 +422,17 @@ export function profileSvg(data, icon = null, avatar = null) {
         ),
       )
       .join('');
-    svg += panel(40, 566, 960, 86);
-    svg += `<g data-profile-tips="">${fittedGroup(58, 574, 924, 74, 924, tipLines.length * tipLineHeight, tips)}</g>`;
+    svg += panel(40, 560, 960, 78);
+    svg += `<g data-profile-tips="">${fittedGroup(58, 568, 924, 66, 924, tipLines.length * tipLineHeight, tips)}</g>`;
   }
   svg +=
     text(
       150,
-      665,
+      658,
       `${copy.displayTime} · ${copy.timestamp(data.renderedAt)}`,
-      15,
+      13,
       muted,
-    ) + endText(890, 665, copy.footer, 14, muted);
+    ) + endText(890, 658, copy.footer, 13, muted);
   return (
     svg +
     `<g transform="scale(${frameScale})">${profileTierLight(tier, frameHeight, true)}</g></svg>`

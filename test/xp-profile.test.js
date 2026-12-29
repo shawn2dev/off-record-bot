@@ -525,7 +525,7 @@ describe('Unified recording profile', () => {
       expect(svg).to.include(`>${XP_KO.profileCard.tiers[tier]}</text>`);
       expect(svg).to.match(
         new RegExp(
-          `font-family="Cinzel" font-size="24"[^>]+>${XP_KO.profileCard.tiers[tier]}</text>`,
+          `font-family="Cinzel" font-size="22"[^>]+>${XP_KO.profileCard.tiers[tier]}</text>`,
         ),
       );
       expect([
@@ -539,6 +539,34 @@ describe('Unified recording profile', () => {
         .and.not.to.include('도와줘요 관리자님! 전용');
       expect(svg).to.include('>사용한 XP</text>').and.include('0 XP');
       expect(svg).not.to.include('자금').and.not.to.include(' xp');
+    }
+  });
+
+  it('keeps title and footer ink clear of ornate corners and outer frame edges', async function () {
+    this.timeout(15000);
+    const svg = profileSvg({ ...snapshot(), tier: 'god' });
+    const labels = [
+      [/<text[^>]+>Recording\.\.\.<\/text>/, [156, 36, 380, 70]],
+      [/<text[^>]+>OFF THE RECORD<\/text>/, [140, 638, 900, 663]],
+    ];
+    for (const [pattern, [left, top, right, bottom]] of labels) {
+      const label = pattern.exec(svg)[0];
+      const png = PNG.sync.read(
+        await service.render(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="700">${label}</svg>`,
+        ),
+      );
+      let painted = 0;
+      for (let offset = 3; offset < png.data.length; offset += 4) {
+        if (png.data[offset] <= 16) continue;
+        const pixel = (offset - 3) / 4;
+        const x = pixel % png.width;
+        const y = Math.floor(pixel / png.width);
+        expect(x).to.be.within(left, right);
+        expect(y).to.be.within(top, bottom);
+        painted++;
+      }
+      expect(painted).to.be.greaterThan(100);
     }
   });
 
@@ -846,9 +874,9 @@ describe('Unified recording profile', () => {
     const reply = await service.reply(interaction(), now);
     const card = PNG.sync.read(reply.files[0].attachment);
     for (const [x, y] of [
-      [87, 127],
-      [117, 127],
-      [87, 157],
+      [87, 143],
+      [117, 143],
+      [87, 173],
     ]) {
       const offset = (y * card.width + x) * 4;
       expect([...card.data.subarray(offset, offset + 4)]).to.deep.equal(color);

@@ -139,8 +139,8 @@ export function profileTierLight(tier, height, foreground = false) {
     .map((sprite) => {
       const x = sprite.kind === 'primary' ? 744 : 865;
       const y = sprite.kind === 'primary' ? 103 : height - 320;
-      const targetX = sprite.kind === 'primary' ? 843 : 870;
-      const targetY = sprite.kind === 'primary' ? 43 : height - 35;
+      const targetX = sprite.kind === 'primary' ? 763 : 870;
+      const targetY = sprite.kind === 'primary' ? 49 : height - 35;
       return `<g data-flare-source="${targetX}-${targetY}" data-flare-layer="${layer}" clip-path="url(#tier-boundary)"><g transform="translate(${targetX} ${targetY}) scale(.4) translate(${-x} ${-y})">${image(sprite.bytes, 0, y + sprite.offsetY, 900, sprite.height)}</g></g>`;
     })
     .join('');
@@ -236,14 +236,14 @@ export function profileTierFrame(tier, palette, height) {
 export function profileTierHeader(tier) {
   const { id, edge } = PROFILE_TIERS[tier];
   const copy = XP_KO.profileCard;
-  let result = `<circle cx="104" cy="48" r="5" fill="#ff657b"/>
-    <text x="120" y="57" font-family="JetBrains Mono" font-size="30" font-weight="700" fill="#f3f5ff">${copy.title}</text>
-    <text x="352" y="55" fill="#b6bfd4" font-size="18">${copy.subtitle}</text>`;
-  if (tier >= 3) result += image(glows.get(id).emblem, 921, 13, 106, 75);
-  result += `<g transform="translate(974 50) scale(.34) translate(-744 -103)" opacity="${tier === 0 ? 0.42 : tier === 5 ? 0.95 : 0.8}">${emblem(tier)}</g>`;
-  result += `<text x="930" y="55" text-anchor="end" font-family="Cinzel" font-size="24" font-weight="700" fill="${tier >= 4 ? 'url(#tier-metal)' : edge}">${copy.tiers[id]}</text>`;
+  let result = `<circle cx="160" cy="54" r="4" fill="#ff657b"/>
+    <text x="176" y="63" font-family="JetBrains Mono" font-size="26" font-weight="700" fill="#f3f5ff">${copy.title}</text>
+    <text x="390" y="61" fill="#b6bfd4" font-size="16">${copy.subtitle}</text>`;
+  if (tier >= 3) result += image(glows.get(id).emblem, 839, 27, 87, 62);
+  result += `<g transform="translate(882 56) scale(.28) translate(-744 -103)" opacity="${tier === 0 ? 0.42 : tier === 5 ? 0.95 : 0.8}">${emblem(tier)}</g>`;
+  result += `<text x="830" y="61" text-anchor="end" font-family="Cinzel" font-size="22" font-weight="700" fill="${tier >= 4 ? 'url(#tier-metal)' : edge}">${copy.tiers[id]}</text>`;
   return (
     result +
-    `<path d="M40 72H1000" fill="none" stroke="${edge}" stroke-opacity="${tier === 0 ? 0.18 : 0.35}"/>`
+    `<path d="M40 84H1000" fill="none" stroke="${edge}" stroke-opacity="${tier === 0 ? 0.18 : 0.35}"/>`
   );
 }

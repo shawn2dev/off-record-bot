@@ -1876,7 +1876,9 @@ panel and XP-bar theme. Missing or unset role colors retain the tier palette.
 Role colors never change tier geometry, typography or effects, and static
 frame caches distinguish color themes. Legendary has one
 diagonal light source and God two; lower tiers have none. Tier names use
-Cinzel Bold at 24px beside the compact header crest. Light sources move with
+Cinzel Bold at 22px beside the compact header crest. The 26px Recording title
+and crest are inset from ornate corners, with extra header and footer clearance.
+Light sources move with
 the crest and lower frame ornament in the landscape layout. Palette text retains at least 4.5:1
 contrast against dark panels and role chips.
 Profile numbers show at most two decimal places; XP remains integral. Voice
@@ -1888,7 +1890,7 @@ neutral gray. Section headings have no numeric prefixes. The panel below level
 progress keeps **선물한 경험치** on the left and **서버 순위** on the right in the
 same panel. Each half displays its label on the left and its value on the right,
 on one line, shrinking long values to fit without increasing the card height.
-Gifted XP uses a 25px base font size beside its label.
+Gifted XP uses a 23px base font size beside its label.
 Gift totals sum all sent XP before fee deduction, independently of
 the activity/game period. The card uses uppercase **XP**, including **사용한 XP**
 instead of the former funds label, except for gift totals' lowercase **xp**.
