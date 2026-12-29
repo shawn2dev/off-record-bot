@@ -1884,7 +1884,8 @@ contrast against dark panels and role chips.
 Profile numbers show at most two decimal places; XP remains integral. Voice
 activity is shown in whole hours and minutes.
 The compact gender badge shows only **여자**, **남자** or **미확인**, at 19px
-with readable padding below the avatar, separately from the nickname and hidden-role list.
+with readable padding below the representative role, aligned with the nickname
+and separated from the enlarged avatar and hidden-role list.
 Its width follows the label; male uses muted blue, female muted pink and unknown
 neutral gray. Section headings have no numeric prefixes. The panel below level
 progress keeps **선물한 경험치** on the left and **서버 순위** on the right in the
@@ -1935,14 +1936,18 @@ Cards never set attachment descriptions/ALT. Rendering runs synchronously and
 serially inside one isolated child process, leaving the bot event loop responsive.
 It retains all bundled fonts and lossless PNG output. Cards render at
 1200×700 pixels for a 600×350 target landscape preview: identity and hidden roles
-share the top row, activity and game totals sit side by side, and configured
-tips appear across the bottom. Long identity text, larger role lists and long
+share the top row in equal-width columns, activity and game totals sit side by side, and configured
+tips appear across the bottom. Long nicknames, larger role lists and long
 tips reflow only inside their own regions without dropping entries or changing
 the aspect ratio; unusually dense content therefore uses smaller text. Nicknames
 and representative roles fit independently. The hidden-role list uses full,
-wrapping names across its enlarged region instead of scaling a fixed-column
-group, so adding a fourth role no longer shrinks every label and leaves empty
-vertical space. The compact XP panel gives the identity/role row more height.
+wrapping between complete names in each role's own contrast-adjusted color
+instead of scaling a fixed-column group. A name never splits across lines;
+an individually over-wide name alone gets a smaller font. Completed rows spread
+their labels across the available width without stretching glyphs. Representative
+role names also remain on one line. The compact XP panel gives the identity/role
+row more height, with balanced top/bottom clearance around the gender badge and
+role list. The avatar has equal clearance above and below.
 With at most four outstanding jobs, excess requests
 receive a localized busy response. Allocation limits use both actual root image
 dimensions. The process is recycled after 8 MiB of cumulative rendered pixels
@@ -1950,7 +1955,7 @@ and after 60 seconds idle, bounding native allocations outside the JS heap.
 Current role metadata is read from the Gateway cache without REST; membership
 uses the existing five-second cache with Gateway invalidation. The avatar uses
 the member's guild avatar, falling back to their user/default avatar. The photo
-is displayed at 78×78 pixels beside the identity text, without overlapping
+is displayed at 112×112 pixels beside the identity text, without overlapping
 the name, gender badge or level panel.
 Immutable icon and avatar
 downloads are shared, limited to four in flight and 128 KiB each. Custom avatars
@@ -1983,6 +1988,13 @@ New fonts are loaded only in the
 isolated renderer; final-image caching and process recycling remain unchanged.
 No browser, system fonts or runtime font download is
 needed. Installers and release archives must include `assets/profile/`.
+Text wrapping uses a compact Unicode advance-width table from those same fonts,
+including mathematical styled letters, punctuation and spaces, rather than a
+fixed Latin/non-Latin width estimate. The table follows the rendered fallback
+order, is loaded once, and never requires font parsing in the bot process or
+extra per-request rendering/API calls. Regenerate it with
+`node scripts/build-profile-text-metrics.mjs` after changing the bundled body
+fonts or their fallback order.
 
 The card preserves the 12:7 landscape aspect ratio. The 600×350 target is not a
 universal Discord limit: the client, message type and available column width

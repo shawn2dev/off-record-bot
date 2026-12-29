@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { XP_KO } from './xp-locale-ko.js';
 import {
   PROFILE_TIERS,
@@ -10,6 +11,12 @@ const copy = XP_KO.profileCard;
 const segmenter = new Intl.Segmenter('ko', { granularity: 'grapheme' });
 const ink = '#f3f5ff';
 const muted = '#b6bfd4';
+const fontMetrics = JSON.parse(
+  readFileSync(
+    new URL('../assets/profile/text-widths.json', import.meta.url),
+    'utf8',
+  ),
+);
 
 const escape = (value) =>
   String(value)
@@ -71,14 +78,37 @@ export function profilePalette(color) {
   };
 }
 
-const unitWidth = (segment) =>
-  /^(?:[\u0020-\u007e]|\p{Script=Latin})+$/u.test(segment) ? 0.62 : 1;
+function glyphWidth(code) {
+  let low = 0;
+  let high = fontMetrics.ranges.length - 1;
+  while (low <= high) {
+    const index = (low + high) >>> 1;
+    const [start, end, advance] = fontMetrics.ranges[index];
+    if (code < start) high = index - 1;
+    else if (code > end) low = index + 1;
+    else return advance / 1000000;
+  }
+  return 1;
+}
 
-function wrap(value, units) {
+function unitWidth(segment) {
+  const widths = [...segment.normalize('NFC')].map((character) =>
+    /\p{Default_Ignorable_Code_Point}/u.test(character)
+      ? 0
+      : glyphWidth(character.codePointAt(0)),
+  );
+  if (
+    segment.includes('\u200d') ||
+    /\p{Emoji_Modifier}|\u20e3|^\p{Regional_Indicator}{2}$/u.test(segment)
+  )
+    return Math.max(glyphWidth(0x1f600), ...widths);
+  return widths.reduce((sum, width) => sum + width, 0);
+}
+
+function wrap(segments, units) {
   const lines = [''];
   let width = 0;
-  for (const { segment } of segmenter.segment(value)) {
-    const size = unitWidth(segment);
+  for (const { segment, size } of segments) {
     if (segment === '\n' || width + size > units) {
       lines.push('');
       width = 0;
@@ -91,15 +121,26 @@ function wrap(value, units) {
 }
 
 function wrappedLayout(value, width, height, maximumSize, leading = 1.15) {
-  const layout = (size) => {
-    const lines = wrap(value, width / size);
-    return {
-      lines,
-      size,
-      lineHeight: size * leading,
-      height: lines.length * size * leading,
-    };
-  };
+  const segments = [...segmenter.segment(value)].map(({ segment }) => ({
+    segment,
+    size: unitWidth(segment),
+  }));
+  return fitLayout(
+    (size) => {
+      const lines = wrap(segments, width / size);
+      return {
+        lines,
+        size,
+        lineHeight: size * leading,
+        height: lines.length * size * leading,
+      };
+    },
+    height,
+    maximumSize,
+  );
+}
+
+function fitLayout(layout, height, maximumSize) {
   const maximum = layout(maximumSize);
   if (maximum.height <= height) return maximum;
   let low = 0;
@@ -114,6 +155,63 @@ function wrappedLayout(value, width, height, maximumSize, leading = 1.15) {
   }
   if (!best) throw new RangeError('Profile text cannot fit its region.');
   return best;
+}
+
+function hiddenRoleLayout(entries) {
+  const width = 524;
+  const items = entries.map((entry) => {
+    const value = `· ${entry.name.replaceAll('\n', ' ')}`;
+    return {
+      value,
+      units: [...segmenter.segment(value)].reduce(
+        (sum, { segment }) => sum + unitWidth(segment),
+        0,
+      ),
+      color: entry.color ? profilePalette(entry.color).text : ink,
+    };
+  });
+  const layout = fitLayout(
+    (size) => {
+      const rows = [];
+      for (const item of items) {
+        const itemSize = Math.min(size, width / item.units);
+        const itemWidth = item.units * itemSize;
+        let row = rows.at(-1);
+        const gap = row?.items.length ? size * 0.6 : 0;
+        if (!row || row.width + gap + itemWidth > width + 0.001) {
+          row = { items: [], width: 0, size: 0 };
+          rows.push(row);
+        }
+        const x = row.width + (row.items.length ? gap : 0);
+        row.items.push({ ...item, x, size: itemSize });
+        row.width = x + itemWidth;
+        row.size = Math.max(row.size, itemSize);
+      }
+      let height = 0;
+      for (const [index, row] of rows.entries()) {
+        const extra =
+          index < rows.length - 1 && row.items.length > 1
+            ? (width - row.width) / (row.items.length - 1)
+            : 0;
+        row.items.forEach((item, index) => {
+          item.x += extra * index;
+          item.y = height + row.size * 0.8;
+        });
+        height += row.size * 1.2;
+      }
+      return { rows, height, size };
+    },
+    94,
+    20,
+  );
+  const gap =
+    layout.rows.length > 1
+      ? (94 - layout.height) / (layout.rows.length - 1)
+      : 0;
+  layout.rows.forEach((row, index) => {
+    for (const item of row.items) item.y += gap * index;
+  });
+  return layout;
 }
 
 const text = (x, y, value, size = 20, color = ink, weight = 500) =>
@@ -164,7 +262,7 @@ function genderBadge(gender) {
   if (!Object.hasOwn(styles, gender))
     throw new RangeError('Unknown profile gender.');
   const style = styles[gender];
-  return `<g data-profile-gender="${escape(gender)}">${rect(87 - style.width / 2, 178, style.width, 32, style.fill, style.stroke, 7)}<text x="87" y="201" text-anchor="middle" font-family="Noto Sans KR" font-size="19" font-weight="600" fill="${style.color}">${escape(gender)}</text></g>`;
+  return `<g data-profile-gender="${escape(gender)}">${rect(184, 176, style.width, 32, style.fill, style.stroke, 7)}<text x="${184 + style.width / 2}" y="199" text-anchor="middle" font-family="Noto Sans KR" font-size="19" font-weight="600" fill="${style.color}">${escape(gender)}</text></g>`;
 }
 
 const voiceTime = (ms) =>
@@ -194,27 +292,27 @@ export function profileSvg(data, icon = null, avatar = null) {
   const frameScale = 1040 / 900;
   const frameWidth = 1200 / frameScale;
   const frameHeight = 700 / frameScale;
-  let svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="700" viewBox="0 0 1200 700" font-family="Noto Sans KR, Noto Sans Math, Noto Sans Symbols, Noto Sans Symbols 2, Noto Emoji, Noto Sans, Noto Serif Tibetan, Noto Sans Egyptian Hieroglyphs, Noto Sans Sinhala, Noto Sans Arabic, Noto Sans Canadian Aboriginal, Noto Sans Vai">
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="700" viewBox="0 0 1200 700" font-family="${fontMetrics.families.join(', ')}">
     ${rect(0, 0, 1200, 700, '#030911', 'none', 0)}
     <g transform="scale(${frameScale})">${profileTierFrame(tier, palette, frameHeight, frameWidth)}</g>
     ${profileTierHeader(tier, 1200)}
   `;
   svg += '<g transform="translate(0 16)">';
-  svg += `<defs><clipPath id="avatar"><rect x="48" y="88" width="78" height="78" rx="${palette.style === 'arcane' ? 39 : 12}"/></clipPath></defs>`;
+  svg += `<defs><clipPath id="avatar"><rect x="48" y="92" width="112" height="112" rx="${palette.style === 'arcane' ? 56 : 16}"/></clipPath></defs>`;
   svg += rect(
     47,
-    87,
-    80,
-    80,
+    91,
+    114,
+    114,
     palette.panel,
     palette.line,
-    palette.style === 'arcane' ? 40 : 13,
+    palette.style === 'arcane' ? 57 : 17,
   );
   if (avatar)
-    svg += `<image x="48" y="88" width="78" height="78" clip-path="url(#avatar)" xlink:href="data:image/png;base64,${avatar.toString('base64')}"/>`;
+    svg += `<image x="48" y="92" width="112" height="112" clip-path="url(#avatar)" xlink:href="data:image/png;base64,${avatar.toString('base64')}"/>`;
   else
-    svg += `<path d="M87 102l7 18 18 7-18 7-7 18-7-18-18-7 18-7Z" fill="${palette.text}"/>`;
-  const nameLayout = wrappedLayout(data.displayName, 300, 52, 30);
+    svg += `<path d="M104 112l10 26 26 10-26 10-10 26-10-26-26-10 26-10Z" fill="${palette.text}"/>`;
+  const nameLayout = wrappedLayout(data.displayName, 392, 36, 30);
   let identity = text(0, 12, copy.nickname, 16, muted);
   nameLayout.lines.forEach((name, index) => {
     identity += text(
@@ -226,48 +324,34 @@ export function profileSvg(data, icon = null, avatar = null) {
       700,
     );
   });
-  const roleY = 17 + nameLayout.height + 6;
-  const roleLayout = wrappedLayout(
-    role?.name ?? copy.noHiddenRole,
-    hasIcon ? 270 : 300,
-    122 - roleY,
-    22,
-  );
+  const roleY = 56;
+  const roleName = (role?.name ?? copy.noHiddenRole).replaceAll('\n', ' ');
+  const roleSize = numericSize(roleName, 22, hasIcon ? 362 : 392);
   if (icon)
     identity += `<image x="0" y="${roleY}" width="24" height="24" xlink:href="data:image/png;base64,${icon.toString('base64')}"/>`;
   else if (role?.unicodeEmoji)
     identity += `<text x="0" y="${roleY + 19}" fill="${palette.text}" font-family="Noto Emoji" font-size="21">${escape(role.unicodeEmoji)}</text>`;
-  roleLayout.lines.forEach((line, index) => {
-    identity += text(
-      hasIcon ? 30 : 0,
-      roleY + roleLayout.size * 0.8 + index * roleLayout.lineHeight,
-      line,
-      roleLayout.size,
-      palette.text,
-      700,
-    );
-  });
-  svg += `<g data-profile-identity="" transform="translate(145 88)">${identity}</g>`;
+  identity += text(
+    hasIcon ? 30 : 0,
+    roleY + 12 + roleSize * 0.25,
+    roleName,
+    roleSize,
+    palette.text,
+    700,
+  );
+  svg += `<g data-profile-identity="" transform="translate(184 88)">${identity}</g>`;
   svg += genderBadge(data.gender);
-  svg += divider(470, 92, 470, 210);
+  svg += divider(600, 92, 600, 208);
   let roles = text(0, 14, copy.hiddenRoles, 16, muted);
   if (!data.hiddenRoles.length)
     roles += text(0, 37, copy.noHiddenRole, 18, muted);
   else {
-    const value = data.hiddenRoles.map((entry) => `· ${entry.name}`).join('  ');
-    const roleList = wrappedLayout(value, 654, 96, 20);
-    let highlighted = `· ${data.hiddenRoles[0].name}`.replaceAll(
-      '\n',
-      '',
-    ).length;
-    roleList.lines.forEach((line, index) => {
-      const length = Math.min(highlighted, line.length);
-      roles += `<text x="0" y="${26 + roleList.size * 0.8 + index * roleList.lineHeight}" fill="${ink}" font-size="${roleList.size}" font-weight="500"><tspan fill="${palette.text}">${escape(line.slice(0, length))}</tspan>${escape(line.slice(length))}</text>`;
-      highlighted -= length;
-    });
+    for (const row of hiddenRoleLayout(data.hiddenRoles).rows)
+      for (const item of row.items)
+        roles += text(item.x, 26 + item.y, item.value, item.size, item.color);
   }
-  svg += `<g data-profile-hidden-roles="" transform="translate(494 88)">${roles}</g>`;
-  svg += '</g><g transform="translate(0 48)">';
+  svg += `<g data-profile-hidden-roles="" transform="translate(624 88)">${roles}</g>`;
+  svg += '</g><g transform="translate(0 60)">';
   svg += panel(40, 184, 1120, 84);
   const currentLevel = `Lv.${number(data.level.currentLevel)}`;
   svg +=
@@ -316,7 +400,7 @@ export function profileSvg(data, icon = null, avatar = null) {
   svg +=
     text(60, 259, gaugeMeta, numericSize(gaugeMeta, 14, 355), muted) +
     endText(1140, 259, `${number(percent)}%`, 14, palette.text, 700);
-  svg += '</g><g transform="translate(0 10)">';
+  svg += '</g><g transform="translate(0 22)">';
   svg += panel(40, 318, 1120, 42);
   svg += divider(600, 327, 600, 355);
   const serverRank = rank(data.profile.rank);
@@ -340,7 +424,7 @@ export function profileSvg(data, icon = null, avatar = null) {
       palette.text,
       700,
     );
-  svg += '</g><g transform="translate(0 4)">';
+  svg += '</g><g transform="translate(0 16)">';
   svg +=
     text(42, 396, copy.lifetime, 20, ink, 700) +
     text(245, 396, `· ${copy.period(data.days)}`, 18, muted) +
@@ -414,7 +498,7 @@ export function profileSvg(data, icon = null, avatar = null) {
 
   svg += '</g>';
   if (data.tip) {
-    const tipLayout = wrappedLayout(data.tip, 1084, 66, 16.5, 19 / 16.5);
+    const tipLayout = wrappedLayout(data.tip, 1084, 54, 16.5, 19 / 16.5);
     const tips = tipLayout.lines
       .map((line, index) =>
         text(
@@ -427,8 +511,8 @@ export function profileSvg(data, icon = null, avatar = null) {
         ),
       )
       .join('');
-    svg += panel(40, 560, 1120, 78);
-    svg += `<g data-profile-tips="" transform="translate(58 568)">${tips}</g>`;
+    svg += panel(40, 572, 1120, 66);
+    svg += `<g data-profile-tips="" transform="translate(58 580)">${tips}</g>`;
   }
   svg +=
     text(

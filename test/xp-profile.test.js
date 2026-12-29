@@ -612,7 +612,7 @@ describe('Unified recording profile', () => {
     }
   });
 
-  it('fits readable gender labels inside the compact badge without overlapping the name or role list', async function () {
+  it('fits readable gender labels below the representative role and to the right of the larger avatar', async function () {
     this.timeout(15000);
     const fills = new Set();
     for (const gender of ['남자', '여자', '미확인']) {
@@ -649,9 +649,19 @@ describe('Unified recording profile', () => {
         attr('y') + attr('height') - 1 - bottom,
       ];
       expect(Math.min(...padding)).to.be.at.least(5);
-      expect(attr('x')).to.be.at.least(48);
-      expect(attr('x') + attr('width')).to.be.at.most(126);
-      expect(attr('y')).to.be.greaterThan(166);
+      const identity =
+        /data-profile-identity="" transform="translate\((\d+) (\d+)\)/.exec(
+          svg,
+        );
+      expect(attr('x')).to.equal(Number(identity[1]));
+      expect(attr('x') + attr('width')).to.be.lessThan(600);
+      const representativeY =
+        Number(
+          /<text x="0" y="([\d.]+)"[^>]+font-weight="700">일탈의 연금술사<\/text>/.exec(
+            svg,
+          )[1],
+        ) + Number(identity[2]);
+      expect(attr('y')).to.be.greaterThan(representativeY);
     }
     expect(fills.size).to.equal(3);
   });
@@ -875,9 +885,9 @@ describe('Unified recording profile', () => {
     const reply = await service.reply(interaction(), now);
     const card = PNG.sync.read(reply.files[0].attachment);
     for (const [x, y] of [
-      [87, 143],
-      [117, 143],
-      [87, 173],
+      [104, 164],
+      [150, 164],
+      [104, 210],
     ]) {
       const offset = (y * card.width + x) * 4;
       expect([...card.data.subarray(offset, offset + 4)]).to.deep.equal(color);
@@ -890,13 +900,30 @@ describe('Unified recording profile', () => {
     const identity =
       /data-profile-identity="" transform="translate\((\d+) (\d+)\)/.exec(svg);
     const level = /<rect x="40" y="(184)"/.exec(svg);
-    expect(Number(avatarBounds[3])).to.equal(78);
-    expect(Number(avatarBounds[4])).to.equal(78);
+    expect(Number(avatarBounds[3])).to.equal(112);
+    expect(Number(avatarBounds[4])).to.equal(112);
     expect(Number(avatarBounds[1]) + Number(avatarBounds[3])).to.be.lessThan(
       Number(identity[1]),
     );
-    expect(Number(avatarBounds[2]) + Number(avatarBounds[4])).to.be.lessThan(
-      Number(level[1]),
+    expect(
+      Number(avatarBounds[2]) + Number(avatarBounds[4]) + 16,
+    ).to.be.lessThan(Number(level[1]) + 60);
+    const headerY = Number(/<path d="M40 (\d+)H1160"/.exec(svg)[1]);
+    const avatarTop = Number(avatarBounds[2]) + 16;
+    const avatarBottom = avatarTop + Number(avatarBounds[4]);
+    const levelTop = Number(level[1]) + 60;
+    expect(avatarTop - headerY).to.equal(levelTop - avatarBottom);
+    const gender =
+      /<g data-profile-gender="[^"]+"><rect x="[^"]+" y="(\d+)" width="[^"]+" height="(\d+)"/.exec(
+        svg,
+      );
+    expect(levelTop - (Number(gender[1]) + Number(gender[2]) + 16)).to.equal(
+      Number(identity[2]) + 16 - headerY,
+    );
+    const midpoint = Number(/<path d="M(\d+) 92L\1 208"/.exec(svg)[1]);
+    const panel = /<rect x="(\d+)" y="184" width="(\d+)"/.exec(svg);
+    expect(midpoint - Number(panel[1])).to.equal(
+      Number(panel[1]) + Number(panel[2]) - midpoint,
     );
     for (const load of [
       () =>
@@ -1126,7 +1153,7 @@ describe('Unified recording profile', () => {
     }
   });
 
-  it('reflows fourteen mixed-length roles at a readable size without shrinking the nickname, representative or list region', () => {
+  it('flows fourteen whole mixed-length roles without shrinking the nickname, representative or list region', () => {
     const data = snapshot();
     data.displayName = '이'.repeat(13);
     data.hiddenRoles = [3, 4, 6, 4, 4, 15, 17, 27, 12, 18, 25, 8, 12, 8].map(
@@ -1142,15 +1169,15 @@ describe('Unified recording profile', () => {
     const labels = group.replace(/<[^>]+>/g, '');
     for (const role of data.hiddenRoles) expect(labels).to.include(role.name);
     expect(labels).not.to.include('…');
-    const sizes = [...group.matchAll(/font-size="([\d.]+)"/g)].map(([, size]) =>
-      Number(size),
+    const names = [...group.matchAll(/>· ([^<]+)<\/text>/g)].map(
+      ([, name]) => name,
     );
-    expect(Math.min(...sizes)).to.be.at.least(16);
+    expect(names).to.deep.equal(data.hiddenRoles.map(({ name }) => name));
     const baselines = [...group.matchAll(/<text x="0" y="([\d.]+)"/g)].map(
       ([, y]) => Number(y),
     );
     expect(Math.max(...baselines) - Math.min(...baselines)).to.be.at.least(90);
-    expect(Math.max(...baselines)).to.be.lessThan(122);
+    expect(Math.max(...baselines)).to.be.lessThan(120);
     const identity = /<g data-profile-identity=""[^>]*>([\s\S]*?)<\/g>/.exec(
       svg,
     )[1];
@@ -1158,6 +1185,75 @@ describe('Unified recording profile', () => {
       `font-size="22" font-weight="700">${data.representative.name}</text>`,
     );
     expect(identity).not.to.include('scale(');
+  });
+
+  it('fills the role column with whole styled-letter names in each role color', async function () {
+    this.timeout(15000);
+    const data = snapshot();
+    const characters = [...'𝒂𝒃𝒄𝒅𝒆𝒇𝒈𝒉𝒊𝒋𝒌𝒍𝒎𝒏'];
+    data.hiddenRoles = [3, 4, 6, 4, 4, 15, 17, 27, 12, 18, 25, 8, 12, 8].map(
+      (length, index) => ({
+        name: characters[index].repeat(length),
+        color: [0xe14c3c, 0x24b89d, 0x1e92cb, 0][index % 4],
+      }),
+    );
+    const svg = profileSvg(data);
+    const group = /<g data-profile-hidden-roles=""[^>]*>([\s\S]*?)<\/g>/.exec(
+      svg,
+    )[1];
+    const labels = [
+      ...group.matchAll(
+        /<text x="[\d.]+" y="[\d.]+" fill="([^"]+)" font-size="[\d.]+" font-weight="500">· ([^<]+)<\/text>/g,
+      ),
+    ];
+    expect(labels).to.have.length(data.hiddenRoles.length);
+    for (const [index, role] of data.hiddenRoles.entries()) {
+      expect(labels[index][2]).to.equal(role.name);
+      expect(labels[index][1]).to.equal(
+        role.color ? profilePalette(role.color).text : '#f3f5ff',
+      );
+    }
+    const family = /font-family="([^"]+)"/.exec(svg)[1];
+    const png = PNG.sync.read(
+      await service.render(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="150" font-family="${family}"><g transform="translate(8 8)">${group}</g></svg>`,
+      ),
+    );
+    let right = -1;
+    let bottom = -1;
+    for (let offset = 3; offset < png.data.length; offset += 4)
+      if (png.data[offset] > 16) {
+        right = Math.max(right, ((offset - 3) / 4) % png.width);
+        bottom = Math.max(bottom, Math.floor((offset - 3) / 4 / png.width));
+      }
+    expect(right).to.be.within(508, 540);
+    expect(bottom).to.be.at.most(128);
+  });
+
+  it('shrinks only an individually over-wide role and keeps its representative name on one line', () => {
+    const data = snapshot();
+    const long = { name: '긴'.repeat(100), color: 0xe14c3c };
+    data.hiddenRoles = [long, { name: '짧은 역할', color: 0x55adf5 }];
+    data.representative = long;
+    const svg = profileSvg(data);
+    const group = /<g data-profile-hidden-roles=""[^>]*>([\s\S]*?)<\/g>/.exec(
+      svg,
+    )[1];
+    const labels = [
+      ...group.matchAll(
+        /<text[^>]+font-size="([\d.]+)"[^>]*>· ([^<]+)<\/text>/g,
+      ),
+    ];
+    expect(labels).to.have.length(2);
+    expect(labels.map(([, , name]) => name)).to.deep.equal(
+      data.hiddenRoles.map(({ name }) => name),
+    );
+    expect(Number(labels[0][1])).to.be.lessThan(Number(labels[1][1]));
+    expect(Number(labels[1][1])).to.equal(20);
+    const identity = /<g data-profile-identity=""[^>]*>([\s\S]*?)<\/g>/.exec(
+      svg,
+    )[1];
+    expect(identity).to.include(`>${long.name}</text>`);
   });
 
   it('bounds worker pixel allocations using both root dimensions rather than the old portrait width', async () => {
