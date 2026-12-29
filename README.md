@@ -1943,8 +1943,8 @@ the aspect ratio; unusually dense content therefore uses smaller text. Nicknames
 and representative roles fit independently. The hidden-role list uses full,
 wrapping between complete names in each role's own contrast-adjusted color
 instead of scaling a fixed-column group. A name never splits across lines;
-an individually over-wide name alone gets a smaller font. Completed rows spread
-their labels across the available width without stretching glyphs. Representative
+an individually over-wide name alone gets a smaller font. Rows fill from the
+left with a fixed inter-role gap, never stretching gaps to fill the row. Representative
 role names also remain on one line. The compact XP panel gives the identity/role
 row more height, with balanced top/bottom clearance around the gender badge and
 role list. The avatar has equal clearance above and below.

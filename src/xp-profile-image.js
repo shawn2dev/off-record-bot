@@ -188,15 +188,8 @@ function hiddenRoleLayout(entries) {
         row.size = Math.max(row.size, itemSize);
       }
       let height = 0;
-      for (const [index, row] of rows.entries()) {
-        const extra =
-          index < rows.length - 1 && row.items.length > 1
-            ? (width - row.width) / (row.items.length - 1)
-            : 0;
-        row.items.forEach((item, index) => {
-          item.x += extra * index;
-          item.y = height + row.size * 0.8;
-        });
+      for (const row of rows) {
+        for (const item of row.items) item.y = height + row.size * 0.8;
         height += row.size * 1.2;
       }
       return { rows, height, size };

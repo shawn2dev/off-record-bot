@@ -1187,7 +1187,42 @@ describe('Unified recording profile', () => {
     expect(identity).not.to.include('scale(');
   });
 
-  it('fills the role column with whole styled-letter names in each role color', async function () {
+  it('keeps fixed horizontal gaps when wrapped rows contain different numbers of roles', () => {
+    const data = snapshot();
+    data.hiddenRoles = [
+      '가',
+      '나',
+      '다',
+      '장'.repeat(26),
+      '라',
+      '마',
+      '문'.repeat(25),
+    ].map((name) => ({ name }));
+    const svg = profileSvg(data);
+    const group = /<g data-profile-hidden-roles=""[^>]*>([\s\S]*?)<\/g>/.exec(
+      svg,
+    )[1];
+    const labels = [
+      ...group.matchAll(
+        /<text x="([\d.]+)" y="([\d.]+)"[^>]*>· ([^<]+)<\/text>/g,
+      ),
+    ];
+    expect(labels).to.have.length(7);
+    expect(labels[0][2]).to.equal(labels[2][2]);
+    expect(labels[4][2]).to.equal(labels[5][2]).and.not.to.equal(labels[0][2]);
+    expect(Number(labels[0][1])).to.equal(0);
+    expect(Number(labels[4][1])).to.equal(0);
+    expect(Number(labels[1][1]) - Number(labels[0][1])).to.be.closeTo(
+      Number(labels[5][1]) - Number(labels[4][1]),
+      0.001,
+    );
+    expect(Number(labels[2][1]) - Number(labels[1][1])).to.be.closeTo(
+      Number(labels[1][1]) - Number(labels[0][1]),
+      0.001,
+    );
+  });
+
+  it('renders whole styled-letter names in each role color within the role column', async function () {
     this.timeout(15000);
     const data = snapshot();
     const characters = [...'𝒂𝒃𝒄𝒅𝒆𝒇𝒈𝒉𝒊𝒋𝒌𝒍𝒎𝒏'];
