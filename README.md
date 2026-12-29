@@ -1884,7 +1884,7 @@ contrast against dark panels and role chips.
 Profile numbers show at most two decimal places; XP remains integral. Voice
 activity is shown in whole hours and minutes.
 The compact gender badge shows only **여자**, **남자** or **미확인**, at 19px
-with readable padding, separately from the nickname and hidden-role list.
+with readable padding below the avatar, separately from the nickname and hidden-role list.
 Its width follows the label; male uses muted blue, female muted pink and unknown
 neutral gray. Section headings have no numeric prefixes. The panel below level
 progress keeps **선물한 경험치** on the left and **서버 순위** on the right in the
@@ -1934,11 +1934,15 @@ the query itself does not change balances, attendance, receipts or history.
 Cards never set attachment descriptions/ALT. Rendering runs synchronously and
 serially inside one isolated child process, leaving the bot event loop responsive.
 It retains all bundled fonts and lossless PNG output. Cards render at
-1040×700 pixels for a 520×350 landscape preview: identity and hidden roles
+1200×700 pixels for a 600×350 target landscape preview: identity and hidden roles
 share the top row, activity and game totals sit side by side, and configured
 tips appear across the bottom. Long identity text, larger role lists and long
-tips scale only inside their own regions without dropping entries or changing
-the aspect ratio; unusually dense content therefore uses smaller text.
+tips reflow only inside their own regions without dropping entries or changing
+the aspect ratio; unusually dense content therefore uses smaller text. Nicknames
+and representative roles fit independently. The hidden-role list uses full,
+wrapping names across its enlarged region instead of scaling a fixed-column
+group, so adding a fourth role no longer shrinks every label and leaves empty
+vertical space. The compact XP panel gives the identity/role row more height.
 With at most four outstanding jobs, excess requests
 receive a localized busy response. Allocation limits use both actual root image
 dimensions. The process is recycled after 8 MiB of cumulative rendered pixels
@@ -1980,8 +1984,9 @@ isolated renderer; final-image caching and process recycling remain unchanged.
 No browser, system fonts or runtime font download is
 needed. Installers and release archives must include `assets/profile/`.
 
-The card preserves the approved 52:35 landscape aspect ratio. Discord still
-controls the exact chat preview dimensions. Clicking the attached image opens
+The card preserves the 12:7 landscape aspect ratio. The 600×350 target is not a
+universal Discord limit: the client, message type and available column width
+still control the exact preview dimensions. Clicking the attached image opens
 the full-resolution card; no embed sizing or attachment descriptions are used.
 
 The profile's bottom panel shows the dashboard-configured personalized tips for the current

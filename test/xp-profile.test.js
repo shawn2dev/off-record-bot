@@ -135,7 +135,7 @@ describe('Unified recording profile', () => {
       [giftLabel, giftValue, rankLabel, rankValue].map((node) =>
         Number(node[1]),
       ),
-    ).to.deep.equal([60, 496, 544, 979]);
+    ).to.deep.equal([60, 576, 624, 1139]);
     expect(giftLabel[2]).to.equal(rankLabel[2]);
     expect(Number(giftValue[2]) - Number(giftLabel[2])).to.equal(1);
     expect(Number(rankValue[2]) - Number(rankLabel[2])).to.equal(3);
@@ -547,13 +547,13 @@ describe('Unified recording profile', () => {
     const svg = profileSvg({ ...snapshot(), tier: 'god' });
     const labels = [
       [/<text[^>]+>Recording\.\.\.<\/text>/, [156, 36, 380, 70]],
-      [/<text[^>]+>OFF THE RECORD<\/text>/, [140, 638, 900, 663]],
+      [/<text[^>]+>OFF THE RECORD<\/text>/, [140, 638, 1060, 663]],
     ];
     for (const [pattern, [left, top, right, bottom]] of labels) {
       const label = pattern.exec(svg)[0];
       const png = PNG.sync.read(
         await service.render(
-          `<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="700">${label}</svg>`,
+          `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700">${label}</svg>`,
         ),
       );
       let painted = 0;
@@ -586,7 +586,7 @@ describe('Unified recording profile', () => {
           `<linearGradient id="bar"><stop stop-color="${palette.accent}"`,
         );
         expect(svg).to.include(
-          `fill="${palette.text}" font-size="21" font-weight="700">${data.representative.name}</text>`,
+          `fill="${palette.text}" font-size="22" font-weight="700">${data.representative.name}</text>`,
         );
         expect(svg).to.include(
           `fill="${palette.panel}" stroke="${palette.line}"`,
@@ -649,8 +649,9 @@ describe('Unified recording profile', () => {
         attr('y') + attr('height') - 1 - bottom,
       ];
       expect(Math.min(...padding)).to.be.at.least(5);
-      expect(attr('x')).to.be.greaterThan(475);
-      expect(attr('x') + attr('width')).to.be.lessThan(605);
+      expect(attr('x')).to.be.at.least(48);
+      expect(attr('x') + attr('width')).to.be.at.most(126);
+      expect(attr('y')).to.be.greaterThan(166);
     }
     expect(fills.size).to.equal(3);
   });
@@ -729,7 +730,7 @@ describe('Unified recording profile', () => {
     }));
     const long = profileSvg(data);
     expect(long).to.include('히든249');
-    expect(long).to.include('width="1040" height="700"');
+    expect(long).to.include('width="1200" height="700"');
   });
 
   it('coalesces identical images while invalidating immediately on XP, activity, role color or tier, nickname or Admin changes', async () => {
@@ -887,9 +888,7 @@ describe('Unified recording profile', () => {
         svg,
       );
     const identity =
-      /data-profile-identity=""><g transform="translate\((\d+) (\d+)\)/.exec(
-        svg,
-      );
+      /data-profile-identity="" transform="translate\((\d+) (\d+)\)/.exec(svg);
     const level = /<rect x="40" y="(184)"/.exec(svg);
     expect(Number(avatarBounds[3])).to.equal(78);
     expect(Number(avatarBounds[4])).to.equal(78);
@@ -990,7 +989,7 @@ describe('Unified recording profile', () => {
         );
       }
     const image = PNG.sync.read(await service.render(svg));
-    expect(image.width).to.equal(1040);
+    expect(image.width).to.equal(1200);
     expect(image.height).to.equal(700);
   });
 
@@ -1070,7 +1069,7 @@ describe('Unified recording profile', () => {
     this.timeout(15000);
     const reply = await service.reply(interaction(), now);
     const image = PNG.sync.read(reply.files[0].attachment);
-    expect(image.width).to.equal(1040);
+    expect(image.width).to.equal(1200);
     expect(image.height).to.equal(700);
     const pending = Array.from({ length: 4 }, () =>
       service.render(profileSvg(snapshot())),
@@ -1086,7 +1085,7 @@ describe('Unified recording profile', () => {
     expect(service.jobs.size).to.equal(0);
   });
 
-  it('keeps the approved 520:350 ratio and every configured tip line for empty and crowded profiles', async function () {
+  it('keeps the 600:350 target ratio and every configured tip line for empty and crowded profiles', async function () {
     this.timeout(15000);
     for (const crowded of [false, true]) {
       const data = snapshot();
@@ -1102,8 +1101,8 @@ describe('Unified recording profile', () => {
         : '';
       const svg = profileSvg(data);
       const png = PNG.sync.read(await service.render(svg));
-      expect([png.width, png.height]).to.deep.equal([1040, 700]);
-      expect(png.width * 350).to.equal(png.height * 520);
+      expect([png.width, png.height]).to.deep.equal([1200, 700]);
+      expect(png.width * 350).to.equal(png.height * 600);
       if (crowded) {
         expect(svg).to.include('히든249').and.include('💬 마지막 안내 줄');
         const content = [...svg.matchAll(/>([^<>]*)<\/text>/g)]
@@ -1113,21 +1112,52 @@ describe('Unified recording profile', () => {
           .to.include(data.displayName)
           .and.include(data.representative.name)
           .and.include(data.tip.replaceAll('\n', ''));
-        const scales = [
+        const regions = [
           ...svg.matchAll(
-            /data-profile-(?:identity|hidden-roles|tips)=""><g transform="translate\(\d+ \d+\) scale\(([\d.]+)\)/g,
+            /<g data-profile-(?:identity|hidden-roles|tips)="".*?<\/g>/g,
           ),
-        ].map(([, scale]) => Number(scale));
-        expect(scales).to.have.length(3);
-        expect(
-          scales.slice(0, 2).every((scale) => scale > 0 && scale < 1),
-        ).to.equal(true);
-        expect(scales[2]).to.equal(1);
+        ];
+        expect(regions).to.have.length(3);
+        for (const [region] of regions) expect(region).not.to.include('scale(');
       } else {
         expect(svg).to.include(XP_KO.profileCard.noHiddenRole);
         expect(svg).not.to.include('data-profile-tips');
       }
     }
+  });
+
+  it('reflows fourteen mixed-length roles at a readable size without shrinking the nickname, representative or list region', () => {
+    const data = snapshot();
+    data.displayName = '이'.repeat(13);
+    data.hiddenRoles = [3, 4, 6, 4, 4, 15, 17, 27, 12, 18, 25, 8, 12, 8].map(
+      (length, index) => ({
+        name: String.fromCodePoint(0xac00 + index).repeat(length),
+      }),
+    );
+    data.representative = data.hiddenRoles[0];
+    const svg = profileSvg(data);
+    const group = /<g data-profile-hidden-roles=""[^>]*>([\s\S]*?)<\/g>/.exec(
+      svg,
+    )[1];
+    const labels = group.replace(/<[^>]+>/g, '');
+    for (const role of data.hiddenRoles) expect(labels).to.include(role.name);
+    expect(labels).not.to.include('…');
+    const sizes = [...group.matchAll(/font-size="([\d.]+)"/g)].map(([, size]) =>
+      Number(size),
+    );
+    expect(Math.min(...sizes)).to.be.at.least(16);
+    const baselines = [...group.matchAll(/<text x="0" y="([\d.]+)"/g)].map(
+      ([, y]) => Number(y),
+    );
+    expect(Math.max(...baselines) - Math.min(...baselines)).to.be.at.least(90);
+    expect(Math.max(...baselines)).to.be.lessThan(122);
+    const identity = /<g data-profile-identity=""[^>]*>([\s\S]*?)<\/g>/.exec(
+      svg,
+    )[1];
+    expect(identity).to.include(
+      `font-size="22" font-weight="700">${data.representative.name}</text>`,
+    );
+    expect(identity).not.to.include('scale(');
   });
 
   it('bounds worker pixel allocations using both root dimensions rather than the old portrait width', async () => {
@@ -1621,7 +1651,7 @@ describe('Unified recording profile', () => {
     expect(error).to.be.instanceOf(Error);
     expect(service.jobs.size).to.equal(0);
     const reply = await service.reply(interaction(), now);
-    expect(PNG.sync.read(reply.files[0].attachment).width).to.equal(1040);
+    expect(PNG.sync.read(reply.files[0].attachment).width).to.equal(1200);
   });
 
   it('rejects active and queued renders during shutdown and waits until the child exits', async () => {

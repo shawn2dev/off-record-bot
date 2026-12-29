@@ -128,7 +128,12 @@ export function profileTierEmblemSvg(tier) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${744 - radius} ${103 - top} ${radius * 2} ${top + bottom}" aria-hidden="true"><g opacity="${opacity}">${emblem(tier)}</g></svg>`;
 }
 
-export function profileTierLight(tier, height, foreground = false) {
+export function profileTierLight(
+  tier,
+  height,
+  foreground = false,
+  width = 900,
+) {
   if (tier < 4) return '';
   const layer = foreground ? 'foreground' : 'background';
   return lightSprites
@@ -139,20 +144,20 @@ export function profileTierLight(tier, height, foreground = false) {
     .map((sprite) => {
       const x = sprite.kind === 'primary' ? 744 : 865;
       const y = sprite.kind === 'primary' ? 103 : height - 320;
-      const targetX = sprite.kind === 'primary' ? 763 : 870;
+      const targetX = (sprite.kind === 'primary' ? 763 : 870) + width - 900;
       const targetY = sprite.kind === 'primary' ? 49 : height - 35;
       return `<g data-flare-source="${targetX}-${targetY}" data-flare-layer="${layer}" clip-path="url(#tier-boundary)"><g transform="translate(${targetX} ${targetY}) scale(.4) translate(${-x} ${-y})">${image(sprite.bytes, 0, y + sprite.offsetY, 900, sprite.height)}</g></g>`;
     })
     .join('');
 }
 
-export function profileTierFrame(tier, palette, height) {
-  const key = `${tier}:${height}:${palette.accent}`;
+export function profileTierFrame(tier, palette, height, width = 900) {
+  const key = `${tier}:${height}:${width}:${palette.accent}`;
   if (frames.has(key)) return frames.get(key);
   const { id, edge, second } = PROFILE_TIERS[tier];
   const boundedLayers = height > 2400;
   const clip = boundedLayers ? ' clip-path="url(#tier-boundary)"' : '';
-  const outline = `M44 16H856L884 44V${height - 44}L856 ${height - 16}H44L16 ${height - 44}V44Z`;
+  const outline = `M44 16H${width - 44}L${width - 16} 44V${height - 44}L${width - 44} ${height - 16}H44L16 ${height - 44}V44Z`;
   let result = `<defs>
     <linearGradient id="surface" x2=".8" y2="1"><stop stop-color="${tier >= 4 ? '#1d1723' : palette.panel}"/><stop offset="1" stop-color="#060b14"/></linearGradient>
     <linearGradient id="bar"><stop stop-color="${palette.accent}" stop-opacity=".4"/><stop offset="1" stop-color="${palette.text}"/></linearGradient>
@@ -160,60 +165,61 @@ export function profileTierFrame(tier, palette, height) {
     <linearGradient id="tier-metal" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="${second}"/><stop offset=".25" stop-color="${edge}"/><stop offset=".53" stop-color="${second}"/><stop offset=".76" stop-color="${tier === 5 ? '#b293e8' : edge}"/><stop offset="1" stop-color="${second}"/></linearGradient>
     <radialGradient id="tier-aura"><stop stop-color="${edge}" stop-opacity="${[0.015, 0.07, 0.12, 0.17, 0.24, 0.3][tier]}"/><stop offset="1" stop-color="${edge}" stop-opacity="0"/></radialGradient>
     <radialGradient id="tier-secondary"><stop stop-color="${second}" stop-opacity=".18"/><stop offset="1" stop-color="${second}" stop-opacity="0"/></radialGradient>
-    <clipPath id="tier-boundary"><rect x="17" y="17" width="866" height="${height - 34}" rx="${tier === 0 ? 6 : 20}"/></clipPath>
+    <clipPath id="tier-boundary"><rect x="17" y="17" width="${width - 34}" height="${height - 34}" rx="${tier === 0 ? 6 : 20}"/></clipPath>
     <pattern id="tier-grid" width="42" height="42" patternUnits="userSpaceOnUse"><path d="M42 0H0V42" fill="none" stroke="${edge}" stroke-opacity=".025"/></pattern>
   </defs>
-  <rect x="16" y="16" width="868" height="${height - 32}" rx="${tier === 0 ? 6 : 20}" fill="url(#surface)"/>
+  <rect x="16" y="16" width="${width - 32}" height="${height - 32}" rx="${tier === 0 ? 6 : 20}" fill="url(#surface)"/>
   ${boundedLayers ? '' : '<g clip-path="url(#tier-boundary)">'}
-  <ellipse cx="754" cy="80" rx="${220 + tier * 24}" ry="${220 + tier * 25}" fill="url(#tier-aura)"${clip}/>`;
+  <ellipse cx="${width - 146}" cy="80" rx="${220 + tier * 24}" ry="${220 + tier * 25}" fill="url(#tier-aura)"${clip}/>`;
   if (tier > 0)
     result += boundedLayers
-      ? `<rect x="17" y="17" width="866" height="${height - 34}" rx="20" fill="url(#tier-grid)"/>`
-      : `<rect x="16" y="16" width="868" height="${height - 32}" fill="url(#tier-grid)"/>`;
-  result += profileTierLight(tier, height);
+      ? `<rect x="17" y="17" width="${width - 34}" height="${height - 34}" rx="20" fill="url(#tier-grid)"/>`
+      : `<rect x="16" y="16" width="${width - 32}" height="${height - 32}" fill="url(#tier-grid)"/>`;
+  result += profileTierLight(tier, height, false, width);
   if (tier >= 3)
-    result += `<ellipse cx="35" cy="${height * 0.64}" rx="80" ry="380" fill="url(#tier-aura)"${clip}/><ellipse cx="865" cy="${height * 0.45}" rx="85" ry="370" fill="url(#tier-aura)"${clip}/>`;
+    result += `<ellipse cx="35" cy="${height * 0.64}" rx="80" ry="380" fill="url(#tier-aura)"${clip}/><ellipse cx="${width - 35}" cy="${height * 0.45}" rx="85" ry="370" fill="url(#tier-aura)"${clip}/>`;
   if (tier === 5)
-    result += `<ellipse cx="450" cy="-18" rx="480" ry="200" fill="url(#tier-secondary)"${clip}/><ellipse cx="450" cy="${height + 5}" rx="400" ry="180" fill="url(#tier-aura)"${clip}/>`;
+    result += `<ellipse cx="${width / 2}" cy="-18" rx="480" ry="200" fill="url(#tier-secondary)"${clip}/><ellipse cx="${width / 2}" cy="${height + 5}" rx="400" ry="180" fill="url(#tier-aura)"${clip}/>`;
   if (!boundedLayers) result += '</g>';
   if (tier === 0)
-    result += `<rect x="20" y="20" width="860" height="${height - 40}" rx="6" fill="none" stroke="${edge}" stroke-opacity=".32"/>`;
+    result += `<rect x="20" y="20" width="${width - 40}" height="${height - 40}" rx="6" fill="none" stroke="${edge}" stroke-opacity=".32"/>`;
   else {
     if (tier >= 3) {
       const glow = glows.get(id);
       result +=
-        image(glow.top, 0, 0, 900, 96) +
-        image(glow.middle, 0, 96, 900, height - 192) +
-        image(glow.bottom, 0, height - 96, 900, 96);
+        image(glow.top, 0, 0, width, 96) +
+        image(glow.middle, 0, 96, width, height - 192) +
+        image(glow.bottom, 0, height - 96, width, 96);
     }
     result += `<path d="${outline}" fill="none" stroke="${tier >= 4 ? 'url(#tier-metal)' : edge}" stroke-opacity=".9" stroke-width="${tier >= 4 ? 2.5 : 1.5}"/>
-      <rect x="27" y="27" width="846" height="${height - 54}" rx="12" fill="none" stroke="${edge}" stroke-opacity="${tier >= 3 ? 0.4 : 0.18}"/>`;
+      <rect x="27" y="27" width="${width - 54}" height="${height - 54}" rx="12" fill="none" stroke="${edge}" stroke-opacity="${tier >= 3 ? 0.4 : 0.18}"/>`;
     for (const [x, y, sx, sy] of [
       [22, 22, 1, 1],
-      [878, 22, -1, 1],
+      [width - 22, 22, -1, 1],
       [22, height - 22, 1, -1],
-      [878, height - 22, -1, -1],
+      [width - 22, height - 22, -1, -1],
     ])
       result += corner(tier, x, y, sx, sy);
   }
   if (tier >= 3) {
     for (let y = 265; y < height - 140; y += tier >= 4 ? 132 : 240)
-      for (const x of [30, 870])
+      for (const x of [30, width - 30])
         result += `<path d="M${x} ${y - 35}v22l5 13-5 13-5-13 5-13M${x} ${y + 13}v22" fill="none" stroke="${edge}" stroke-opacity="${tier === 5 ? 0.55 : 0.32}"/>`;
-    result += `<g transform="translate(450 ${height - 22})" fill="none" stroke="${edge}"><path d="M-100 0h64l18-8L0 0l18-8 18 8h64" opacity=".8"/>${star(0, -1, tier === 5 ? 15 : 10, second, 0.95)}</g>`;
+    result += `<g transform="translate(${width / 2} ${height - 22})" fill="none" stroke="${edge}"><path d="M-100 0h64l18-8L0 0l18-8 18 8h64" opacity=".8"/>${star(0, -1, tier === 5 ? 15 : 10, second, 0.95)}</g>`;
   }
   if (tier >= 4)
-    result +=
-      '<path d="M315 17h78l18 11 39-17 39 17 18-11h78M335 25h58l18 11 39-17 39 17 18-11h58" fill="none" stroke="url(#tier-metal)" stroke-width="1.4" opacity=".9"/>';
+    result += `<g transform="translate(${(width - 900) / 2} 0)"><path d="M315 17h78l18 11 39-17 39 17 18-11h78M335 25h58l18 11 39-17 39 17 18-11h58" fill="none" stroke="url(#tier-metal)" stroke-width="1.4" opacity=".9"/></g>`;
   if (tier >= 2)
     for (let index = 0; index < tier * 7; index++) {
       const x =
-        index % 2 ? 40 + ((index * 79) % 820) : 40 + ((index * 47) % 820);
+        index % 2
+          ? 40 + ((index * 79) % (width - 80))
+          : 40 + ((index * 47) % (width - 80));
       const y =
         index < tier * 3
           ? 36 + ((index * 43) % 130)
           : 70 + ((index * 197) % (height - 140));
-      if (y > 190 && x > 48 && x < 852) continue;
+      if (y > 190 && x > 48 && x < width - 48) continue;
       result += star(
         x,
         y,
@@ -233,17 +239,17 @@ export function profileTierFrame(tier, palette, height) {
   return result;
 }
 
-export function profileTierHeader(tier) {
+export function profileTierHeader(tier, width = 1040) {
   const { id, edge } = PROFILE_TIERS[tier];
   const copy = XP_KO.profileCard;
   let result = `<circle cx="160" cy="54" r="4" fill="#ff657b"/>
     <text x="176" y="63" font-family="JetBrains Mono" font-size="26" font-weight="700" fill="#f3f5ff">${copy.title}</text>
     <text x="390" y="61" fill="#b6bfd4" font-size="16">${copy.subtitle}</text>`;
-  if (tier >= 3) result += image(glows.get(id).emblem, 839, 27, 87, 62);
-  result += `<g transform="translate(882 56) scale(.28) translate(-744 -103)" opacity="${tier === 0 ? 0.42 : tier === 5 ? 0.95 : 0.8}">${emblem(tier)}</g>`;
-  result += `<text x="830" y="61" text-anchor="end" font-family="Cinzel" font-size="22" font-weight="700" fill="${tier >= 4 ? 'url(#tier-metal)' : edge}">${copy.tiers[id]}</text>`;
+  if (tier >= 3) result += image(glows.get(id).emblem, width - 201, 27, 87, 62);
+  result += `<g transform="translate(${width - 158} 56) scale(.28) translate(-744 -103)" opacity="${tier === 0 ? 0.42 : tier === 5 ? 0.95 : 0.8}">${emblem(tier)}</g>`;
+  result += `<text x="${width - 210}" y="61" text-anchor="end" font-family="Cinzel" font-size="22" font-weight="700" fill="${tier >= 4 ? 'url(#tier-metal)' : edge}">${copy.tiers[id]}</text>`;
   return (
     result +
-    `<path d="M40 84H1000" fill="none" stroke="${edge}" stroke-opacity="${tier === 0 ? 0.18 : 0.35}"/>`
+    `<path d="M40 84H${width - 40}" fill="none" stroke="${edge}" stroke-opacity="${tier === 0 ? 0.18 : 0.35}"/>`
   );
 }
