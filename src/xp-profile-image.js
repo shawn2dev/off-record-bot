@@ -128,25 +128,22 @@ const numericSize = (value, size, width = 340) =>
       ),
   );
 
-function genderBadge(gender, y) {
+function genderBadge(gender) {
   const styles = {
     [copy.male]: {
-      width: 68,
-      textX: 787,
+      width: 57,
       fill: '#172a3d',
       stroke: '#527b9e',
       color: '#b8dbfb',
     },
     [copy.female]: {
-      width: 69,
-      textX: 787,
+      width: 57,
       fill: '#30212f',
       stroke: '#956781',
       color: '#f0bfd7',
     },
     [copy.unknownGender]: {
-      width: 87,
-      textX: 768,
+      width: 72,
       fill: '#222735',
       stroke: '#586477',
       color: '#cad2df',
@@ -155,15 +152,20 @@ function genderBadge(gender, y) {
   if (!Object.hasOwn(styles, gender))
     throw new RangeError('Unknown profile gender.');
   const style = styles[gender];
-  return `<g data-profile-gender="${escape(gender)}">${rect(842 - style.width, y + 58, style.width, 51, style.fill, style.stroke, 8)}<text x="${style.textX}" y="${y + 92}" font-family="Noto Sans KR" font-size="22" font-weight="600" fill="${style.color}">${escape(gender)}</text></g>`;
+  return `<g data-profile-gender="${escape(gender)}">${rect(485, 107, style.width, 32, style.fill, style.stroke, 7)}<text x="${485 + style.width / 2}" y="130" text-anchor="middle" font-family="Noto Sans KR" font-size="19" font-weight="600" fill="${style.color}">${escape(gender)}</text></g>`;
 }
 
-function glyph(x, y, voice, color) {
-  return `<g transform="translate(${x} ${y})" fill="none" stroke="${color}" stroke-width="1.5">${
-    voice
-      ? '<rect x="7" y="1" width="8" height="15" rx="4"/><path d="M3 10v3a8 8 0 0016 0v-3M11 21v4M6 25h10"/>'
-      : '<path d="M1 2h22v16H8l-7 5Z M6 7h12 M6 12h8"/>'
-  }</g>`;
+function fittedGroup(
+  x,
+  y,
+  width,
+  height,
+  contentWidth,
+  contentHeight,
+  content,
+) {
+  const scale = Math.min(1, width / contentWidth, height / contentHeight);
+  return `<g transform="translate(${x} ${y}) scale(${scale})">${content}</g>`;
 }
 
 const voiceTime = (ms) =>
@@ -184,145 +186,114 @@ export function profileSvg(data, icon = null, avatar = null) {
   };
   const radius =
     palette.style === 'arcane' ? 11 : palette.style === 'crimson' ? 2 : 6;
-  const names = wrap(data.displayName, 14);
-  const identityHeight = Math.max(170, 84 + names.length * 34);
+  const panel = (x, y, width, height) =>
+    rect(x, y, width, height, palette.panel, palette.line, radius);
+  const divider = (x1, y1, x2, y2) =>
+    `<path d="M${x1} ${y1}L${x2} ${y2}" stroke="${palette.line}"/>`;
+  const names = wrap(data.displayName, 10);
   const role = data.representative;
   const hasIcon = Boolean(icon || role?.unicodeEmoji);
-  const roleLines = wrap(role?.name ?? copy.noHiddenRole, hasIcon ? 27 : 30);
-  const featuredHeight = 56 + roleLines.length * 32;
-  const roleHeight = Math.max(1, Math.ceil(data.hiddenRoles.length / 3)) * 40;
-  const tipLines = data.tip ? wrap(data.tip, 42) : [];
-  const tipHeight = tipLines.length ? 18 + tipLines.length * 26 : 0;
-  const height =
-    1370 + identityHeight + featuredHeight + roleHeight + tipHeight;
-  let svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="900" height="${height}" viewBox="0 0 900 ${height}" font-family="Noto Sans KR, Noto Sans Math, Noto Sans Symbols, Noto Sans Symbols 2, Noto Emoji, Noto Sans, Noto Serif Tibetan, Noto Sans Egyptian Hieroglyphs, Noto Sans Sinhala, Noto Sans Arabic, Noto Sans Canadian Aboriginal, Noto Sans Vai">
-    ${rect(0, 0, 900, height, '#030911', 'none', 0)}
-    ${profileTierFrame(tier, palette, height)}
+  const roleLines = wrap(role?.name ?? copy.noHiddenRole, hasIcon ? 13 : 14);
+  const frameScale = 1040 / 900;
+  const frameHeight = 700 / frameScale;
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1040" height="700" viewBox="0 0 1040 700" font-family="Noto Sans KR, Noto Sans Math, Noto Sans Symbols, Noto Sans Symbols 2, Noto Emoji, Noto Sans, Noto Serif Tibetan, Noto Sans Egyptian Hieroglyphs, Noto Sans Sinhala, Noto Sans Arabic, Noto Sans Canadian Aboriginal, Noto Sans Vai">
+    ${rect(0, 0, 1040, 700, '#030911', 'none', 0)}
+    <g transform="scale(${frameScale})">${profileTierFrame(tier, palette, frameHeight)}</g>
     ${profileTierHeader(tier)}
   `;
-  let y = 210;
-  const avatarY = y + 8;
-  svg += `<defs><clipPath id="avatar"><rect x="60" y="${avatarY + 2}" width="150" height="150" rx="${palette.style === 'arcane' ? 75 : 24}"/></clipPath></defs>`;
+  svg += `<defs><clipPath id="avatar"><rect x="48" y="88" width="78" height="78" rx="${palette.style === 'arcane' ? 39 : 12}"/></clipPath></defs>`;
   svg += rect(
-    58,
-    avatarY,
-    154,
-    154,
+    47,
+    87,
+    80,
+    80,
     palette.panel,
     palette.line,
-    palette.style === 'arcane' ? 77 : 26,
+    palette.style === 'arcane' ? 40 : 13,
   );
   if (avatar)
-    svg += `<image x="60" y="${avatarY + 2}" width="150" height="150" clip-path="url(#avatar)" xlink:href="data:image/png;base64,${avatar.toString('base64')}"/>`;
+    svg += `<image x="48" y="88" width="78" height="78" clip-path="url(#avatar)" xlink:href="data:image/png;base64,${avatar.toString('base64')}"/>`;
   else
-    svg += `<path d="M135 ${avatarY + 35}l12 30 30 12-30 12-12 30-12-30-30-12 30-12Z" fill="${palette.text}"/>`;
-  svg += text(232, y + 59, copy.nickname, 16, muted);
+    svg += `<path d="M87 102l7 18 18 7-18 7-7 18-7-18-18-7 18-7Z" fill="${palette.text}"/>`;
+  let identity = text(0, 17, copy.nickname, 16, muted);
   names.forEach((name, index) => {
-    svg += text(232, y + 96 + index * 34, name, 30, ink, 700);
+    identity += text(0, 48 + index * 34, name, 31, ink, 700);
   });
-  svg += genderBadge(data.gender, y);
-  y += identityHeight + 16;
-  svg += rect(58, y, 784, featuredHeight, 'url(#featured)', 'none', radius);
-  svg += `<path d="M59 ${y}v${featuredHeight}" stroke="${palette.text}" stroke-width="3"/>`;
-  svg += text(78, y + 26, copy.representative, 16, muted);
+  const roleY = 76 + (names.length - 1) * 34;
   if (icon)
-    svg += `<image x="78" y="${y + 42}" width="32" height="32" xlink:href="data:image/png;base64,${icon.toString('base64')}"/>`;
+    identity += `<image x="0" y="${roleY - 21}" width="24" height="24" xlink:href="data:image/png;base64,${icon.toString('base64')}"/>`;
   else if (role?.unicodeEmoji)
-    svg += `<text x="78" y="${y + 69}" fill="${palette.text}" font-family="Noto Emoji" font-size="30">${escape(role.unicodeEmoji)}</text>`;
+    identity += `<text x="0" y="${roleY}" fill="${palette.text}" font-family="Noto Emoji" font-size="21">${escape(role.unicodeEmoji)}</text>`;
   roleLines.forEach((line, index) => {
-    svg += text(
-      hasIcon ? 124 : 78,
-      y + 68 + index * 32,
+    identity += text(
+      hasIcon ? 30 : 0,
+      roleY + index * 26,
       line,
-      25,
+      21,
       palette.text,
       700,
     );
   });
-  y += featuredHeight + 20;
-  svg += text(58, y + 23, copy.hiddenRoles, 16, muted);
+  svg += `<g data-profile-identity="">${fittedGroup(145, 88, 330, 84, 330, roleY + (roleLines.length - 1) * 26 + 8, identity)}</g>`;
+  svg += genderBadge(data.gender);
+  svg += divider(605, 92, 605, 172);
+  const columns = Math.max(
+    1,
+    Math.ceil(Math.sqrt(data.hiddenRoles.length / 3)),
+  );
+  const rows = Math.ceil(data.hiddenRoles.length / columns);
+  let roles = text(0, 14, copy.hiddenRoles, 16, muted);
   if (!data.hiddenRoles.length)
-    svg += text(180, y + 23, copy.noHiddenRole, 16, muted);
+    roles += text(0, 37, copy.noHiddenRole, 18, muted);
   data.hiddenRoles.forEach((entry, index) => {
-    const x = 180 + (index % 3) * 220,
-      row = y + Math.floor(index / 3) * 40;
-    svg += rect(x, row, 211, 31, palette.chip, palette.line, 4);
-    svg += text(
-      x + 10,
-      row + 22,
-      fit(entry.name, 11.5),
-      16,
+    roles += text(
+      (index % columns) * 340,
+      37 + Math.floor(index / columns) * 23,
+      `· ${fit(entry.name, 18)}`,
+      18,
       index === 0 ? palette.text : ink,
     );
   });
-  y += roleHeight + 22;
-  const section = (label) => {
-    const value =
-      text(58, y + 20, label, 20, ink, 700) +
-      `<path d="M${58 + Math.min(450, [...label].length * 21)} ${y + 15}H842" stroke="${palette.line}"/>`;
-    y += 38;
-    return value;
-  };
-  svg += section(copy.level);
-  svg += rect(58, y, 784, 214 + tipHeight, palette.panel, palette.line, radius);
+  svg += `<g data-profile-hidden-roles="">${fittedGroup(629, 88, 359, 88, columns * 340, 23 + Math.max(1, rows) * 23, roles)}</g>`;
+  svg += panel(40, 184, 960, 122);
+  const currentLevel = `Lv.${number(data.level.currentLevel)}`;
   svg +=
-    text(80, y + 53, `Lv.`, 23, palette.text, 700) +
-    text(128, y + 55, number(data.level.currentLevel), 49, ink, 700);
-  svg += endText(
-    842 - 22,
-    y + 47,
-    copy.targetLevel(data.level.targetLevel),
-    21,
-    ink,
-    700,
-  );
-  svg +=
-    text(80, y + 96, copy.currentXp, 16, muted) +
+    text(60, 211, copy.level, 18, muted) +
+    text(60, 254, currentLevel, numericSize(currentLevel, 40, 155), ink, 700) +
+    text(235, 213, copy.currentXp, 17, muted) +
     text(
-      80,
-      y + 134,
+      235,
+      250,
       xp(data.level.currentXp),
-      numericSize(xp(data.level.currentXp), 31),
+      numericSize(xp(data.level.currentXp), 29, 250),
       ink,
       700,
     );
+  const remaining = `${copy.remainingXp}  ${xp(data.level.remainingXp)}`;
   svg +=
-    endText(820, y + 96, copy.remainingXp, 16, muted) +
+    endText(980, 211, copy.targetLevel(data.level.targetLevel), 19, ink, 700) +
     endText(
-      820,
-      y + 133,
-      xp(data.level.remainingXp),
-      numericSize(xp(data.level.remainingXp), 23),
+      980,
+      248,
+      remaining,
+      numericSize(remaining, 19, 468),
       palette.text,
       700,
     );
-  svg += rect(
-    80,
-    y + 152,
-    740,
-    21,
-    '#060a12',
-    palette.line,
-    palette.style === 'arcane' ? 10 : 0,
-  );
+  svg += rect(60, 267, 920, 12, '#060a12', palette.line, radius);
   if (data.level.progress > 0)
     svg += rect(
-      84,
-      y + 156,
+      63,
+      270,
       Math.max(
         1,
-        Math.min(data.level.completed ? 732 : 730, 732 * data.level.progress),
+        Math.min(data.level.completed ? 914 : 912, 914 * data.level.progress),
       ),
-      13,
+      6,
       'url(#bar)',
       'none',
-      palette.style === 'arcane' ? 7 : 0,
+      radius,
     );
-  for (let i = 1; i < 12; i++)
-    svg +=
-      palette.style === 'crimson'
-        ? `<path d="M${84 + i * 61} ${y + 156}l-6 13" stroke="#060a12" stroke-width="3"/>`
-        : rect(84 + i * 61 - 3, y + 156, 3, 13, '#060a12', 'none', 0);
   const percent = data.level.completed
     ? 100
     : Math.floor(data.level.progress * 10000) / 100;
@@ -330,109 +301,135 @@ export function profileSvg(data, icon = null, avatar = null) {
     ? copy.completed
     : `Lv.${number(data.level.currentLevel)} → Lv.${number(data.level.targetLevel)}${data.level.progressXp === undefined ? '' : ` · ${number(data.level.progressXp)} / ${xp(data.level.spanXp)}`}`;
   svg +=
-    text(80, y + 197, gaugeMeta, 15, muted) +
-    endText(820, y + 197, `${number(percent)}%`, 16, palette.text, 700);
-  tipLines.forEach((line, index) => {
-    svg += text(80, y + 225 + index * 26, line, 17, muted, 400);
-  });
-  y += 232 + tipHeight;
-  svg += rect(58, y, 784, 78, palette.panel, palette.line, radius);
-  svg += `<path d="M450 ${y + 14}v50" stroke="${palette.line}"/>`;
+    text(60, 297, gaugeMeta, numericSize(gaugeMeta, 16, 820), muted) +
+    endText(980, 297, `${number(percent)}%`, 16, palette.text, 700);
+  svg += panel(40, 318, 960, 46);
+  svg += divider(520, 327, 520, 355);
   const serverRank = rank(data.profile.rank);
   const giftedXp = `${number(data.giftedXp)}${XP_KO.xpUnit}`;
   svg +=
-    text(80, y + 48, copy.giftedXp, 18, ink) +
+    text(60, 348, copy.giftedXp, 19, ink) +
     endText(
-      428,
-      y + 48,
+      496,
+      349,
       giftedXp,
-      numericSize(giftedXp, 18, 200),
+      numericSize(giftedXp, 25, 280),
       palette.text,
       700,
     ) +
-    text(472, y + 48, copy.rank, 18, ink) +
+    text(544, 348, copy.rank, 19, ink) +
     endText(
-      820,
-      y + 53,
+      979,
+      351,
       serverRank,
-      numericSize(serverRank, 35, 230),
+      numericSize(serverRank, 29, 280),
       palette.text,
       700,
     );
-  y += 105;
-  const activity = (title, messages, voiceMs, ranks = null) => {
-    let result = section(title);
-    const tileHeight = ranks ? 137 : 109;
-    for (const [x, label, value, voice, ownRank] of [
-      [58, copy.messages, number(messages), false, ranks?.messageRank],
-      [458, copy.voice, voiceTime(voiceMs), true, ranks?.voiceRank],
-    ]) {
-      result += rect(
+  svg +=
+    text(42, 396, copy.lifetime, 21, ink, 700) +
+    text(245, 396, `· ${copy.period(data.days)}`, 18, muted) +
+    text(
+      542,
+      396,
+      data.gamesDays == null
+        ? copy.games
+        : XP_KO.gameRecordsPeriodLabel(data.gamesDays),
+      21,
+      ink,
+      700,
+    );
+  svg += panel(40, 408, 480, 146);
+  svg +=
+    text(188, 435, copy.messages, 17, muted) +
+    text(341, 435, copy.voice, 17, muted) +
+    divider(55, 447, 505, 447) +
+    divider(55, 492, 505, 492) +
+    text(60, 480, copy.lifetimeRow, 18, muted) +
+    text(60, 523, copy.periodRow(data.days), 18, muted);
+  for (const [x, overall, recent, ownRank] of [
+    [
+      188,
+      number(data.profile.messages),
+      number(data.activity.messages),
+      data.activity.messageRank,
+    ],
+    [
+      341,
+      voiceTime(data.profile.voiceMs),
+      voiceTime(data.activity.voiceMs),
+      data.activity.voiceRank,
+    ],
+  ])
+    svg +=
+      text(x, 480, overall, numericSize(overall, 25, 150), ink, 700) +
+      text(x, 518, recent, numericSize(recent, 24, 150), ink, 700) +
+      text(
         x,
-        y,
-        384,
-        tileHeight,
-        palette.panel,
-        palette.line,
-        radius,
+        542,
+        `${copy.rank} ${rank(ownRank)}`,
+        numericSize(`${copy.rank} ${rank(ownRank)}`, 16, 150),
+        palette.text,
       );
-      result +=
-        text(x + 21, y + 33, label, 17, muted) +
-        glyph(x + 339, y + 17, voice, palette.text);
-      result += text(x + 21, y + 75, value, numericSize(value, 29), ink, 700);
-      if (ranks)
-        result += text(
-          x + 21,
-          y + 112,
-          `${voice ? copy.voiceRank : copy.messageRank}  ${rank(ownRank)}`,
-          16,
-          palette.text,
-        );
-    }
-    y += tileHeight + 26;
-    return result;
-  };
-  svg += activity(copy.lifetime, data.profile.messages, data.profile.voiceMs);
-  svg += activity(
-    copy.period(data.days),
-    data.activity.messages,
-    data.activity.voiceMs,
-    data.activity,
-  );
-  svg += section(
-    data.gamesDays == null
-      ? copy.games
-      : XP_KO.gameRecordsPeriodLabel(data.gamesDays),
-  );
-  svg += rect(58, y, 784, 184, palette.panel, palette.line, radius);
-  svg += `<path d="M450 ${y}v184M58 ${y + 92}H842" stroke="${palette.line}"/>`;
+
+  svg += panel(538, 408, 462, 146);
+  svg += divider(769, 408, 769, 554) + divider(538, 481, 1000, 481);
   const game = data.games;
   for (const [x, row, label, value, color] of [
-    [58, 0, copy.rounds, number(game.roundCount), ink],
-    [450, 0, copy.wagered, xp(game.wageredXp), ink],
+    [558, 433, copy.rounds, number(game.roundCount), ink],
+    [789, 433, copy.wagered, xp(game.wageredXp), ink],
     [
-      58,
-      92,
+      558,
+      507,
       copy.net,
       signed(game.netXp, ' XP'),
       game.netXp >= 0 ? '#91e7bf' : '#ff999f',
     ],
     [
-      450,
-      92,
+      789,
+      507,
       copy.rate,
       signed(game.profitRate, '%', 2),
       game.profitRate >= 0 ? '#91e7bf' : '#ff999f',
     ],
   ])
     svg +=
-      text(x + 21, y + row + 30, label, 16, muted) +
-      text(x + 21, y + row + 69, value, numericSize(value, 29), color, 700);
-  y += 212;
-  svg += `<path d="M58 ${y}H842" stroke="${palette.line}"/><circle cx="64" cy="${y + 25}" r="3" fill="${palette.text}"/>`;
+      text(x, row, label, 17, muted) +
+      text(x, row + 31, value, numericSize(value, 25, 191), color, 700);
+
+  if (data.tip) {
+    let tipSize = 16.5;
+    let tipLines = wrap(data.tip, 924 / tipSize);
+    while ((tipLines.length * tipSize * 19) / 16.5 > 74) {
+      tipSize *= 0.95;
+      tipLines = wrap(data.tip, 924 / tipSize);
+    }
+    const tipLineHeight = (tipSize * 19) / 16.5;
+    const tips = tipLines
+      .map((line, index) =>
+        text(
+          0,
+          tipSize * 0.8 + index * tipLineHeight,
+          line,
+          tipSize,
+          muted,
+          400,
+        ),
+      )
+      .join('');
+    svg += panel(40, 566, 960, 86);
+    svg += `<g data-profile-tips="">${fittedGroup(58, 574, 924, 74, 924, tipLines.length * tipLineHeight, tips)}</g>`;
+  }
   svg +=
-    text(tier >= 4 ? 102 : 77, y + 31, copy.displayTime, 14, muted) +
-    endText(842, y + 31, copy.timestamp(data.renderedAt), 14, muted);
-  svg += endText(tier >= 4 ? 793 : 842, height - 42, copy.footer, 12, muted);
-  return svg + profileTierLight(tier, height, true) + '</svg>';
+    text(
+      150,
+      665,
+      `${copy.displayTime} · ${copy.timestamp(data.renderedAt)}`,
+      15,
+      muted,
+    ) + endText(890, 665, copy.footer, 14, muted);
+  return (
+    svg +
+    `<g transform="scale(${frameScale})">${profileTierLight(tier, frameHeight, true)}</g></svg>`
+  );
 }

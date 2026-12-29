@@ -255,7 +255,10 @@ export class XpProfile {
     if (this.closed)
       return Promise.reject(new Error('Profile renderer is closed.'));
     if (this.jobs.size >= 4) return Promise.reject(new XpError('PROFILE_BUSY'));
-    const pixelBytes = 900 * Number(/height="(\d+)"/.exec(svg)?.[1]) * 4;
+    const root = /^<svg\b[^>]*>/.exec(svg)?.[0] ?? '';
+    const width = Number(/\swidth="(\d+)"/.exec(root)?.[1]);
+    const height = Number(/\sheight="(\d+)"/.exec(root)?.[1]);
+    const pixelBytes = width * height * 4;
     if (
       !Number.isSafeInteger(pixelBytes) ||
       pixelBytes <= 0 ||

@@ -316,6 +316,8 @@ export const XP_KO = Object.freeze({
     rank: '서버 순위',
     giftedXp: '선물한 경험치',
     lifetime: '전체 활동',
+    lifetimeRow: '전체',
+    periodRow: (days) => `최근 ${days}일`,
     messages: '메시지 수',
     voice: '누적 음성 시간',
     period: (days) => `최근 ${days}일 활동`,

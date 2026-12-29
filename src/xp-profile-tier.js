@@ -139,7 +139,9 @@ export function profileTierLight(tier, height, foreground = false) {
     .map((sprite) => {
       const x = sprite.kind === 'primary' ? 744 : 865;
       const y = sprite.kind === 'primary' ? 103 : height - 320;
-      return `<g data-flare-source="${x}-${y}" data-flare-layer="${layer}" clip-path="url(#tier-boundary)">${image(sprite.bytes, 0, y + sprite.offsetY, 900, sprite.height)}</g>`;
+      const targetX = sprite.kind === 'primary' ? 843 : 870;
+      const targetY = sprite.kind === 'primary' ? 43 : height - 35;
+      return `<g data-flare-source="${targetX}-${targetY}" data-flare-layer="${layer}" clip-path="url(#tier-boundary)"><g transform="translate(${targetX} ${targetY}) scale(.4) translate(${-x} ${-y})">${image(sprite.bytes, 0, y + sprite.offsetY, 900, sprite.height)}</g></g>`;
     })
     .join('');
 }
@@ -232,18 +234,16 @@ export function profileTierFrame(tier, palette, height) {
 }
 
 export function profileTierHeader(tier) {
-  const { id, edge, second } = PROFILE_TIERS[tier];
+  const { id, edge } = PROFILE_TIERS[tier];
   const copy = XP_KO.profileCard;
-  let result = `<text x="${tier >= 4 ? 106 : 60}" y="58" fill="${edge}" font-size="16" font-weight="700">${copy.brand}</text>
-    <circle cx="65" cy="111" r="6" fill="#ff657b"/>
-    <text x="84" y="124" font-family="JetBrains Mono" font-size="40" font-weight="700" fill="#f3f5ff">${copy.title}</text>
-    <text x="60" y="162" fill="#b6bfd4" font-size="18">${copy.subtitle}</text>`;
-  if (tier >= 3) result += image(glows.get(id).emblem, 590, 0, 310, 220);
-  result += `<g opacity="${tier === 0 ? 0.42 : tier === 5 ? 0.95 : 0.8}">${emblem(tier)}</g>`;
-  result += `<text x="${[737, 728, 720, 703, 705, 666][tier]}" y="126" text-anchor="end" font-family="Cinzel" font-size="40" font-weight="700" fill="${tier >= 4 ? 'url(#tier-metal)' : edge}" opacity="${[0.12, 0.13, 0.14, 0.15, 0.17, 0.3][tier]}" letter-spacing=".4">${copy.tiers[id]}</text>`;
-  result += `<text x="840" y="58" text-anchor="end" font-family="JetBrains Mono" font-size="11" fill="${second}" opacity=".65" letter-spacing="3">${String(tier + 1).padStart(2, '0')} / 06</text>`;
+  let result = `<circle cx="104" cy="48" r="5" fill="#ff657b"/>
+    <text x="120" y="57" font-family="JetBrains Mono" font-size="30" font-weight="700" fill="#f3f5ff">${copy.title}</text>
+    <text x="352" y="55" fill="#b6bfd4" font-size="18">${copy.subtitle}</text>`;
+  if (tier >= 3) result += image(glows.get(id).emblem, 921, 13, 106, 75);
+  result += `<g transform="translate(974 50) scale(.34) translate(-744 -103)" opacity="${tier === 0 ? 0.42 : tier === 5 ? 0.95 : 0.8}">${emblem(tier)}</g>`;
+  result += `<text x="930" y="55" text-anchor="end" font-family="Cinzel" font-size="24" font-weight="700" fill="${tier >= 4 ? 'url(#tier-metal)' : edge}">${copy.tiers[id]}</text>`;
   return (
     result +
-    `<path d="M58 190H842" fill="none" stroke="${edge}" stroke-opacity="${tier === 0 ? 0.18 : 0.35}"/>`
+    `<path d="M40 72H1000" fill="none" stroke="${edge}" stroke-opacity="${tier === 0 ? 0.18 : 0.35}"/>`
   );
 }

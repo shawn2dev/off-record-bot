@@ -1876,19 +1876,19 @@ panel and XP-bar theme. Missing or unset role colors retain the tier palette.
 Role colors never change tier geometry, typography or effects, and static
 frame caches distinguish color themes. Legendary has one
 diagonal light source and God two; lower tiers have none. Tier names use
-Cinzel Bold at 40px, optically centered vertically with Recording..., with the
-approved extra 20px left offset for God. Palette text retains at least 4.5:1
+Cinzel Bold at 24px beside the compact header crest. Light sources move with
+the crest and lower frame ornament in the landscape layout. Palette text retains at least 4.5:1
 contrast against dark panels and role chips.
 Profile numbers show at most two decimal places; XP remains integral. Voice
 activity is shown in whole hours and minutes.
-The gender badge shows only **여자**, **남자** or **미확인**, at 22px with 15px
-padding on all four sides measured from the bundled font's visible glyph bounds.
+The compact gender badge shows only **여자**, **남자** or **미확인**, at 19px
+with readable padding, separately from the nickname and hidden-role list.
 Its width follows the label; male uses muted blue, female muted pink and unknown
 neutral gray. Section headings have no numeric prefixes. The panel below level
 progress keeps **선물한 경험치** on the left and **서버 순위** on the right in the
 same panel. Each half displays its label on the left and its value on the right,
 on one line, shrinking long values to fit without increasing the card height.
-Gifted XP uses the same 18px base font size and baseline as its label.
+Gifted XP uses a 25px base font size beside its label.
 Gift totals sum all sent XP before fee deduction, independently of
 the activity/game period. The card uses uppercase **XP**, including **사용한 XP**
 instead of the former funds label, except for gift totals' lowercase **xp**.
@@ -1931,19 +1931,21 @@ thresholds outside the safe milli-XP balance range return a localized error;
 the query itself does not change balances, attendance, receipts or history.
 Cards never set attachment descriptions/ALT. Rendering runs synchronously and
 serially inside one isolated child process, leaving the bot event loop responsive.
-It retains all bundled fonts and the same lossless PNG resolution.
-On cards taller than 2,400px, tier effects are clipped independently rather than
-into a full-card intermediate surface. The grid uses the same rounded boundary
-directly, bounding native layer allocations without truncating nicknames, roles
-or resolution. Normal-height cards preserve the original compositing order.
+It retains all bundled fonts and lossless PNG output. Cards render at
+1040×700 pixels for a 520×350 landscape preview: identity and hidden roles
+share the top row, activity and game totals sit side by side, and configured
+tips appear across the bottom. Long identity text, larger role lists and long
+tips scale only inside their own regions without dropping entries or changing
+the aspect ratio; unusually dense content therefore uses smaller text.
 With at most four outstanding jobs, excess requests
-receive a localized busy response. The process is recycled after 8 MiB of cumulative rendered pixels
+receive a localized busy response. Allocation limits use both actual root image
+dimensions. The process is recycled after 8 MiB of cumulative rendered pixels
 and after 60 seconds idle, bounding native allocations outside the JS heap.
 Current role metadata is read from the Gateway cache without REST; membership
 uses the existing five-second cache with Gateway invalidation. The avatar uses
 the member's guild avatar, falling back to their user/default avatar. The photo
-is displayed at 150×150 pixels, with identity text and later sections repositioned
-to prevent overlap; the card retains its 900-pixel width and full-size resolution.
+is displayed at 78×78 pixels beside the identity text, without overlapping
+the name, gender badge or level panel.
 Immutable icon and avatar
 downloads are shared, limited to four in flight and 128 KiB each. Custom avatars
 and icons are limited to 128×128 pixels; Discord's six fixed default avatars
@@ -1976,11 +1978,11 @@ isolated renderer; final-image caching and process recycling remain unchanged.
 No browser, system fonts or runtime font download is
 needed. Installers and release archives must include `assets/profile/`.
 
-The card preserves its portrait aspect ratio. Discord controls the chat preview
-dimensions; increasing PNG resolution or setting embed fields cannot force a
-larger portrait preview. Clicking the attached image opens the full-size card.
+The card preserves the approved 52:35 landscape aspect ratio. Discord still
+controls the exact chat preview dimensions. Clicking the attached image opens
+the full-resolution card; no embed sizing or attachment descriptions are used.
 
-The profile's XP panel shows the dashboard-configured personalized tips for the current
+The profile's bottom panel shows the dashboard-configured personalized tips for the current
 Korean calendar day (UTC+9), not the last 24 hours or the selected profile period.
 Emoji, wording and explicit line breaks are preserved from the editable templates;
 only width-based wrapping is added for the image. Every matching tip appears in this
