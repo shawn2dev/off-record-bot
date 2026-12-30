@@ -2622,12 +2622,16 @@ assumption before enabling forwarding trust.
 
 ### Ubuntu Service
 
-Transfer `src/xp*.js`, `deploy/xp`, `.env.example`, and `scripts/*-xp.sh` to
+Transfer `src/xp*.js`, `assets/profile`, `assets/rps`, `deploy/xp`,
+`.env.example`, and `scripts/*-xp.sh` to
 the VM, preserving their relative paths. Run `sudo -n bash scripts/install-xp.sh`.
-The installer installs only Discord runtime dependencies without lifecycle
+The installer installs only production runtime dependencies without lifecycle
 scripts. It prepares a dedicated non-login service user, a persistent database
 directory, and a daily backup timer. It deliberately does not start the bot
 before credentials are configured.
+Runtime dependencies remain readable by the service user even when the caller
+has a restrictive umask; private configuration and state-directory modes remain
+unchanged.
 
 Edit `/etc/off-record-xp.env` directly on the VM using `sudo -n nano`; keep it
 root-owned with mode 600. Do not print or upload the configured file. Then:
