@@ -1266,6 +1266,9 @@ static image. Choosing and post-double cards are static WebP. The badge reads
 the initial contest, first double and numbered subsequent doubles.
 The avatar is
 centered except during hand reveal, which adds the compact fist/V/palm sticker.
+VS is visually centered on the diagonal divider at -5 degrees. Win/loss headings
+sit in the challenger-side header space without overlapping the avatar or crown;
+shared hand and draw prompts keep their central placement.
 Winner-only confetti and loser-only rain are static. Poses 4/7 are mirrored.
 Numbered character crops come from the supplied nine-panel artwork, with panel
 dividers, paper gaps, white fringe and artificial floor shadows removed;

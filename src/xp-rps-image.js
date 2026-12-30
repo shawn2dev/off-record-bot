@@ -127,6 +127,7 @@ export function rpsSvg(match, { avatar = null, stage = 'result' } = {}) {
   const outcome = complete ? match.result.type : match.state;
   const win = complete && outcome === 'win';
   const loss = complete && outcome === 'lose';
+  const resultHeading = win || loss;
   const challengerX = showingHand ? 170 : 290;
   const round = copy.round(match.roundIndex);
   const heading = showingHand
@@ -162,19 +163,25 @@ export function rpsSvg(match, { avatar = null, stage = 'result' } = {}) {
     pose === 4 || pose === 7
       ? `<g transform="translate(1890 0) scale(-1 1)">${sprite}</g>`
       : sprite;
-  svg += text(665, 345, 'VS', 86, {
+  svg += text(594, 345, 'VS', 86, {
     fill: pink,
     outline: ink,
     anchor: 'middle',
-    rotate: -10,
+    rotate: -5,
   });
   if (stage !== 'chant')
-    svg += text(677, 169, heading, win ? 70 : loss ? 88 : 58, {
-      fill: win ? yellow : loss || outcome === 'draw' ? pink : paper,
-      outline: ink,
-      anchor: 'middle',
-      rotate: -6,
-    });
+    svg += text(
+      resultHeading ? 480 : 677,
+      resultHeading ? 128 : 169,
+      heading,
+      win ? 44 : loss ? 64 : 58,
+      {
+        fill: win ? yellow : loss || outcome === 'draw' ? pink : paper,
+        outline: ink,
+        anchor: 'middle',
+        rotate: -6,
+      },
+    );
   if (match.state === 'draw') {
     svg += text(655, 503, copy.double, 58, {
       anchor: 'middle',

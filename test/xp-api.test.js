@@ -154,7 +154,9 @@ describe('Dashboard API configuration and admission limits', () => {
   it('reports active-game conflicts and expired uncharged preparation with explicit Korean errors', () => {
     const busy = xpApiError(new XpError('GAME_IN_PROGRESS'));
     expect(busy.status).to.equal(409);
-    expect(busy.body.error.message).to.include('결과 표시가 끝난 뒤');
+    expect(busy.body.error.message).to.equal(
+      '게임은 한 번에 하나만 진행할 수 있습니다. 진행 중인 게임이 끝난 뒤 다시 실행해 주세요.',
+    );
     expect(busy.body.error.message).not.to.match(/\d+초/);
     const reserved = xpApiError(new XpError('GAME_FUNDS_RESERVED'));
     expect(reserved.status).to.equal(409);

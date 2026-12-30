@@ -286,7 +286,7 @@ export const XP_ERRORS_KO = Object.freeze({
   GAME_TABLE_EMBED_PERMISSION:
     '확률표를 표시하려면 봇에 이 채널의 링크 첨부 권한이 필요합니다.',
   GAME_IN_PROGRESS:
-    '진행 중인 게임이 있습니다. 슬롯·돌림판·홀짝·주사위는 한 번에 하나만 진행할 수 있습니다. 결과 표시가 끝난 뒤 다시 실행해 주세요.',
+    '게임은 한 번에 하나만 진행할 수 있습니다. 진행 중인 게임이 끝난 뒤 다시 실행해 주세요.',
   GAME_FUNDS_RESERVED:
     '진행 중인 게임의 참여 경험치는 결과가 나올 때까지 다른 거래에 사용할 수 없습니다.',
   GAME_TIMEOUT:

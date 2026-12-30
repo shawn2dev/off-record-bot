@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { Resvg } from '@resvg/resvg-js';
 import { beforeEach, afterEach, describe, it } from 'mocha';
 import sharp from 'sharp';
 import { XpProfile } from '../src/xp-profile.js';
@@ -6,6 +8,28 @@ import { rpsSvg } from '../src/xp-rps-image.js';
 
 describe('Bounded comic RPS WebP rendering', () => {
   let images;
+  const fragment = (content) =>
+    new Resvg(
+      `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="700" font-family="Noto Sans KR">${content}</svg>`,
+      {
+        font: {
+          fontFiles: [
+            fileURLToPath(
+              new URL('../assets/profile/NotoSansKR.ttf', import.meta.url),
+            ),
+          ],
+          loadSystemFonts: false,
+          defaultFontFamily: 'Noto Sans KR',
+        },
+      },
+    );
+  const textNode = (svg, value) => {
+    const node = svg
+      .match(/<text\b[^>]*>[^<]*<\/text>/g)
+      .find((item) => item.endsWith(`>${value}</text>`));
+    assert.ok(node, `Missing text: ${value}`);
+    return node;
+  };
   const revealing = {
     state: 'revealing',
     roundIndex: 1,
@@ -41,6 +65,61 @@ describe('Bounded comic RPS WebP rendering', () => {
       const svg = rpsSvg({ ...completed, roundIndex });
       assert.ok(svg.includes(`>${label}</text>`), label);
       assert.ok(!svg.includes('라운드'));
+    }
+  });
+
+  it('centers the five-degree VS on the divider at its actual visual midpoint', () => {
+    const node = textNode(rpsSvg(completed), 'VS');
+    assert.match(node, /transform="rotate\(-5 /);
+    const bounds = fragment(node).getBBox();
+    assert.ok(bounds);
+    const centerY = bounds.y + bounds.height / 2;
+    const dividerX = 641 + ((centerY - 196) * (535 - 641)) / (432 - 196);
+    assert.ok(Math.abs(bounds.x + bounds.width / 2 - dividerX) < 2);
+  });
+
+  it('keeps win/loss headings on the challenger side without touching the title, avatar or crown', () => {
+    for (const [type, heading] of [
+      ['win', '내가 이겼다!'],
+      ['lose', '졌다...'],
+    ]) {
+      const svg = rpsSvg({
+        ...completed,
+        result: { type, payoutXp: type === 'win' ? 1880 : 0, netXp: 0 },
+      });
+      const node = textNode(svg, heading);
+      const bounds = fragment(node).getBBox();
+      assert.ok(bounds);
+      const bottom = bounds.y + bounds.height;
+      const dividerX = 695 + ((bottom + 20) * (604 - 695)) / (152 + 20);
+      assert.ok(bounds.x + bounds.width < dividerX - 8, heading);
+      const defs = svg.match(/<defs>[\s\S]*?<\/defs>/)?.[0];
+      const challenger = svg.match(
+        /<g data-challenger-x="[^"]+"[\s\S]*?<\/g><\/g>/,
+      )?.[0];
+      const crown = svg.match(/<path d="m[^"]+"[^>]*\/>/)?.[0];
+      assert.ok(defs && challenger && crown);
+      const foreground = fragment(node).render().pixels;
+      const obstacles = fragment(
+        `${defs}${challenger}${crown}${textNode(svg, '가위바위보')}`,
+      ).render().pixels;
+      let overlaps = 0;
+      for (let index = 3; index < foreground.length; index += 4)
+        if (foreground[index] > 16 && obstacles[index] > 16) overlaps++;
+      assert.equal(overlaps, 0, heading);
+    }
+  });
+
+  it('keeps shared hand and draw prompts between the players', () => {
+    for (const [match, options, heading] of [
+      [revealing, { stage: 'hand' }, '바위 대 가위!'],
+      [{ ...revealing, state: 'draw', drawCount: 1 }, {}, '또 똑같잖아?!'],
+    ]) {
+      const bounds = fragment(
+        textNode(rpsSvg(match, options), heading),
+      ).getBBox();
+      assert.ok(bounds);
+      assert.ok(bounds.x + bounds.width / 2 > 600);
     }
   });
 
