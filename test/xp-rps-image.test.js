@@ -29,7 +29,8 @@ describe('Bounded comic RPS WebP rendering', () => {
     await images.close();
   });
 
-  it('labels the initial contest and repeated doubles without numbered rounds', () => {
+  it('labels the initial contest, repeated doubles and upfront match fee', () => {
+    assert.ok(rpsSvg(completed).includes('>대전료 선차감 '));
     for (const [roundIndex, label] of [
       [1, '승부'],
       [2, '묻고 더블'],

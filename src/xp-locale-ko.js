@@ -779,7 +779,7 @@ export const XP_KO = Object.freeze({
       drawEnd: '이번 승부는 여기까지!',
     }),
     stake: '지금 걸린 경험치',
-    fee: '처음 차감',
+    fee: '대전료 선차감',
     payout: '획득한 경험치',
     net: '경험치 변동',
     possible: '승리하면',
