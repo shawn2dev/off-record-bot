@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { beforeEach, afterEach, describe, it } from 'mocha';
-import { MessageFlags } from 'discord.js';
+import { Client, MessageFlags, User } from 'discord.js';
+import { PNG } from 'pngjs';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
 import { XP_OWNER_ID } from '../src/xp-settings.js';
@@ -15,6 +16,7 @@ import { economyReply } from '../src/xp-economy-ui.js';
 import { handleRpsInteraction, rpsPose, rpsSvg } from '../src/xp-rps-ui.js';
 import { XP_KO } from '../src/xp-locale-ko.js';
 import { migrateXpDatabase } from '../src/xp-migrations.js';
+import { XpProfile } from '../src/xp-profile.js';
 
 const guildId = '111111111111111111';
 const channelId = '444444444444444444';
@@ -503,6 +505,83 @@ describe('PvE rock paper scissors and private owner game tests', () => {
     assert.equal(publicMessages.length, 0);
     assert.equal(balance(), 9900);
   });
+
+  for (const source of ['guild', 'global'])
+    it(`starts normally with an animated ${source} avatar using the bounded static PNG path`, async () => {
+      const client = new Client({ intents: [] });
+      const hash = `a_${'a'.repeat(32)}`;
+      const user = new User(client, {
+        id: XP_OWNER_ID,
+        username: 'avatar-owner',
+        avatar: source === 'global' ? hash : 'b'.repeat(32),
+      });
+      const photo = PNG.sync.write(new PNG({ width: 1, height: 1 }));
+      const downloads = [];
+      const rendered = [];
+      const responses = [];
+      const images = new XpProfile({
+        store,
+        clock: () => now,
+        fetcher: async (url) => {
+          downloads.push(url);
+          return new Response(photo, {
+            headers: { 'content-type': 'image/png' },
+          });
+        },
+      });
+      images.render = async (svg) => {
+        rendered.push(svg);
+        return Buffer.from('webp');
+      };
+      try {
+        await handleRpsInteraction(
+          economy,
+          {
+            id: key(),
+            user,
+            ...(source === 'guild'
+              ? {
+                  member: {
+                    displayName: 'avatar-owner',
+                    displayAvatarURL: (options) =>
+                      client.rest.cdn.guildMemberAvatar(
+                        guildId,
+                        user.id,
+                        hash,
+                        options,
+                      ),
+                  },
+                }
+              : {}),
+            commandName: XP_KO.games.rps.command,
+            channelId,
+            options: { get: () => ({ value: '1000' }) },
+          },
+          { images, reply: async (response) => responses.push(response) },
+        );
+        assert.equal(downloads.length, 1);
+        assert.equal(
+          downloads[0],
+          `https://cdn.discordapp.com/${
+            source === 'guild'
+              ? `guilds/${guildId}/users/${user.id}/avatars`
+              : `avatars/${user.id}`
+          }/${hash}.png?size=128`,
+        );
+        assert.ok(rendered[0].includes(photo.toString('base64')));
+        assert.equal(responses[0].files[0].name, 'rps.webp');
+        assert.equal(
+          store.database.prepare('SELECT state FROM xp_rps_rounds').get().state,
+          'choosing',
+        );
+        assert.equal(balance(), 9000);
+        assert.deepEqual(await images.avatar(downloads[0]), photo);
+        assert.equal(downloads.length, 1);
+      } finally {
+        await images.close();
+        await client.destroy();
+      }
+    });
 
   it('settles at the reveal boundary and replaces the animation with its static final image', async () => {
     const responses = [];

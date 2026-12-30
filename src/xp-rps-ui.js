@@ -152,8 +152,13 @@ export async function handleRpsInteraction(
           interaction.member?.displayAvatarURL?.({
             extension: 'png',
             size: 128,
+            forceStatic: true,
           }) ??
-          interaction.user.displayAvatarURL?.({ extension: 'png', size: 128 });
+          interaction.user.displayAvatarURL?.({
+            extension: 'png',
+            size: 128,
+            forceStatic: true,
+          });
         const avatar = await images.avatar(avatarUrl);
         const options = {
           avatar,

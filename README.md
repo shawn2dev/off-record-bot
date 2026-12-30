@@ -1274,6 +1274,9 @@ Numbered character crops come from the supplied nine-panel artwork, with panel
 dividers, paper gaps, white fringe and artificial floor shadows removed;
 regenerate from the original with
 `node scripts/build-rps-art.mjs /path/to/banana.png`.
+Guild and global animated avatars use the profile service's existing static
+128-pixel PNG download and cache path, without an additional lookup, conversion
+or request stage. Card attachments remain WebP.
 Avatars and native rendering reuse the profile service's bounded queue. WebP
 encoding uses sharp in a fresh child with only the Korean font, one encoder
 thread and no sharp cache. Animation-and-still children also use one Node worker
