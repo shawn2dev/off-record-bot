@@ -251,15 +251,20 @@ export class XpProfile {
     return bytes;
   }
 
-  render(svg, { format = 'png', frames = [svg], delays = [] } = {}) {
+  render(
+    svg,
+    { format = 'png', frames = [svg], delays = [], includeStill = false } = {},
+  ) {
     if (this.closed)
       return Promise.reject(new Error('Profile renderer is closed.'));
     if (this.jobs.size >= 4) return Promise.reject(new XpError('PROFILE_BUSY'));
     if (
       !['png', 'webp'].includes(format) ||
+      typeof includeStill !== 'boolean' ||
       !Array.isArray(frames) ||
       !frames.length ||
       frames.length > 3 ||
+      (includeStill && (format !== 'webp' || frames.length < 2)) ||
       frames.some((frame) => typeof frame !== 'string') ||
       (format === 'png' && frames.length !== 1) ||
       (frames.length > 1 &&
@@ -303,6 +308,7 @@ export class XpProfile {
         frames,
         delays,
         format,
+        includeStill,
       });
       this.start();
     });
@@ -310,6 +316,15 @@ export class XpProfile {
 
   renderAnimation(frames, delays) {
     return this.render(frames[0], { format: 'webp', frames, delays });
+  }
+
+  renderAnimationWithStill(frames, delays) {
+    return this.render(frames[0], {
+      format: 'webp',
+      frames,
+      delays,
+      includeStill: true,
+    });
   }
 
   start() {
@@ -338,7 +353,9 @@ export class XpProfile {
     if (this.closed || !this.jobs.has(id)) return;
     if (!this.worker) {
       const worker = fork(new URL('./xp-profile-worker.js', import.meta.url), {
-        env: {},
+        env: job.includeStill
+          ? { UV_THREADPOOL_SIZE: '1', MALLOC_ARENA_MAX: '2' }
+          : {},
         serialization: 'advanced',
         execArgv: ['--max-old-space-size=32'],
         stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
@@ -366,6 +383,7 @@ export class XpProfile {
         frames: job.frames,
         delays: job.delays,
         format: job.format,
+        includeStill: job.includeStill,
       },
       (error) => {
         if (error && this.worker === worker) this.fail(error);
@@ -373,7 +391,7 @@ export class XpProfile {
     );
   }
 
-  async complete(worker, { id, bytes, error }) {
+  async complete(worker, { id, bytes, still, error }) {
     const job = this.jobs.get(id);
     if (!job) return;
     if (job.format === 'webp') {
@@ -381,6 +399,11 @@ export class XpProfile {
       await stopRenderer(worker);
     }
     if (!this.jobs.has(id)) return;
+    const result = error
+      ? null
+      : job.includeStill
+        ? { animation: Buffer.from(bytes), still: Buffer.from(still) }
+        : Buffer.from(bytes);
     clearTimeout(job.timer);
     this.jobs.delete(id);
     this.currentJob = null;
@@ -388,7 +411,7 @@ export class XpProfile {
       job.reject(
         Object.assign(new Error(error.message), { stack: error.stack }),
       );
-    else job.resolve(Buffer.from(bytes));
+    else job.resolve(result);
     if (this.jobs.size) this.start();
     else if (this.worker === worker)
       this.idleTimer = setTimeout(() => {

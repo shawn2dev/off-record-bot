@@ -37,7 +37,8 @@ const text = (
   `<text x="${x}" y="${y}" fill="${fill}" font-size="${size}" font-weight="900" text-anchor="${anchor}"${rotate ? ` transform="rotate(${rotate} ${x} ${y})"` : ''}${outline ? ` stroke="${outline}" stroke-width="7" paint-order="stroke fill" stroke-linejoin="round"` : ''}>${escape(value)}</text>`;
 const image = (data, x, y, width, height, extra = '') =>
   `<image x="${x}" y="${y}" width="${width}" height="${height}" xlink:href="data:image/png;base64,${data}" ${extra}/>`;
-const fit = (value) => Math.min(53, Math.floor(400 / (value.length * 0.62)));
+const fit = (value, width = 400, maximum = 53) =>
+  Math.min(maximum, Math.floor(width / (value.length * 0.62)));
 
 function burst(cx, cy, rx, ry, points = 18) {
   return Array.from({ length: points * 2 }, (_, index) => {
@@ -127,14 +128,15 @@ export function rpsSvg(match, { avatar = null, stage = 'result' } = {}) {
   const win = complete && outcome === 'win';
   const loss = complete && outcome === 'lose';
   const challengerX = showingHand ? 170 : 290;
+  const round = copy.round(match.roundIndex);
   const heading = showingHand
     ? copy.versus(copy.hands[match.hand], copy.hands[match.opponentHand])
     : complete && outcome === 'draw'
       ? copy.states.drawEnd
       : copy.states[outcome];
-  let svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="700"><title>${escape(stage === 'chant' ? copy.states.revealing : copy.title)}</title><defs><pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="2" fill="${ink}" opacity=".16"/></pattern><clipPath id="avatar"><circle cx="170" cy="325" r="128"/></clipPath></defs><rect width="1200" height="700" fill="${paper}"/><path d="M0 0 H716 L478 700 H0 Z" fill="${cyan}"/><path d="M1050 0 H1200 V700 H616 Z" fill="${yellow}"/><path d="M0 0 H716 L478 700 H0 Z" fill="url(#dots)"/><path d="M1004 0 H1200 V580 H774 Z" fill="url(#dots)"/><path d="M695 -20 604 152 641 196 535 432 576 466 476 720" fill="none" stroke="${ink}" stroke-width="8"/><g font-family="Noto Sans KR">`;
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="720" height="420" viewBox="0 0 1200 700"><title>${escape(stage === 'chant' ? copy.states.revealing : copy.title)}</title><defs><pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="2" fill="${ink}" opacity=".16"/></pattern><clipPath id="avatar"><circle cx="170" cy="325" r="128"/></clipPath></defs><rect width="1200" height="700" fill="${paper}"/><path d="M0 0 H716 L478 700 H0 Z" fill="${cyan}"/><path d="M1050 0 H1200 V700 H616 Z" fill="${yellow}"/><path d="M0 0 H716 L478 700 H0 Z" fill="url(#dots)"/><path d="M1004 0 H1200 V580 H774 Z" fill="url(#dots)"/><path d="M695 -20 604 152 641 196 535 432 576 466 476 720" fill="none" stroke="${ink}" stroke-width="8"/><g font-family="Noto Sans KR">`;
   svg += text(48, 96, copy.title, 64, { fill: pink, outline: ink, rotate: -4 });
-  svg += `<g transform="rotate(6 1075 56)"><path d="M1008 28 H1152 V78 H1008 Z" fill="${ink}"/><path d="M999 19 H1143 V69 H999 Z" fill="${paper}" stroke="${ink}" stroke-width="4"/>${text(1071, 53, copy.round(match.roundIndex), 25, { anchor: 'middle' })}</g>`;
+  svg += `<g transform="rotate(6 1031 56)"><path d="M928 28 H1152 V78 H928 Z" fill="${ink}"/><path d="M919 19 H1143 V69 H919 Z" fill="${paper}" stroke="${ink}" stroke-width="4"/>${text(1031, 53, round, fit(round, 190, 25), { anchor: 'middle' })}</g>`;
   svg += `<g data-challenger-x="${challengerX}" transform="translate(${challengerX - 170} 0)"><polygon points="${burst(170, 335, 165, 200, 15)}" fill="${yellow}" stroke="${ink}" stroke-width="6"/><circle cx="180" cy="335" r="139" fill="${ink}"/><circle cx="170" cy="325" r="139" fill="${paper}" stroke="${ink}" stroke-width="7"/>`;
   svg += avatar
     ? image(

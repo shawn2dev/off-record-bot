@@ -45,20 +45,20 @@ describe('Bounded heavy-command queue', () => {
     release();
     const recovered = await queue.acquire();
     recovered();
-    await clock.tickAsync(5000);
+    await clock.tickAsync(10000);
     assert.equal(onWait.callCount, 0);
   });
 
-  it('notifies once at five seconds and expires without consuming the next slot', async () => {
+  it('notifies once at ten seconds and expires without consuming the next slot', async () => {
     const release = await queue.acquire();
     const onWait = sinon.spy();
     const pending = queue.acquire({ onWait });
     const expired = assert.rejects(pending, { code: 'COMMAND_QUEUE_TIMEOUT' });
-    await clock.tickAsync(4999);
+    await clock.tickAsync(9999);
     assert.equal(onWait.callCount, 0);
     await clock.tickAsync(1);
     assert.equal(onWait.callCount, 1);
-    await clock.tickAsync(25000);
+    await clock.tickAsync(20000);
     await expired;
     assert.equal(onWait.callCount, 1);
     release();
@@ -76,7 +76,7 @@ describe('Bounded heavy-command queue', () => {
         nextRelease();
       });
     const expired = assert.rejects(pending, { code: 'COMMAND_QUEUE_TIMEOUT' });
-    await clock.tickAsync(5000);
+    await clock.tickAsync(10000);
     release();
     await clock.tickAsync(30000);
     assert.equal(admitted, false);
@@ -95,7 +95,7 @@ describe('Bounded heavy-command queue', () => {
       },
       onWaitError,
     });
-    await clock.tickAsync(5000);
+    await clock.tickAsync(10000);
     assert.equal(onWaitError.callCount, 1);
     assert.equal(onWaitError.firstCall.args[0], error);
     release();
@@ -282,7 +282,7 @@ describe('Shared command admission and private waiting notices', () => {
     assert.equal(game.replies.at(-1).files[0].name, 'rps.webp');
   });
 
-  it('delivers the five-second notice privately before clearing the public placeholder on the final card', async () => {
+  it('delivers the ten-second notice privately before clearing the public placeholder on the final card', async () => {
     const release = await queue.acquire();
     const notice = Promise.withResolvers();
     const card = request();
@@ -291,11 +291,18 @@ describe('Shared command admission and private waiting notices', () => {
       await notice.promise;
     };
     const pending = run(card);
-    await clock.tickAsync(5000);
+    await clock.tickAsync(9999);
+    assert.equal(card.notices.length, 0);
+    assert.equal(card.replies.length, 0);
+    await clock.tickAsync(1);
     assert.equal(card.ack, undefined);
     assert.equal(card.replies[0].content, XP_KO.commandQueueProcessing);
     assert.equal(card.notices.length, 1);
     assert.equal(card.notices[0].flags, MessageFlags.Ephemeral);
+    assert.equal(
+      card.notices[0].content,
+      '요청이 많아 순서대로 처리하고 있어요.',
+    );
     release();
     await clock.tickAsync(0);
     assert.equal(card.replies.length, 1);
@@ -329,7 +336,7 @@ describe('Shared command admission and private waiting notices', () => {
       flags: { has: (flag) => flag === MessageFlags.Ephemeral },
     };
     const pending = run(button);
-    await clock.tickAsync(5000);
+    await clock.tickAsync(10000);
     assert.equal(button.updated, true);
     assert.equal(button.replies.length, 0);
     assert.equal(button.notices[0].flags, MessageFlags.Ephemeral);

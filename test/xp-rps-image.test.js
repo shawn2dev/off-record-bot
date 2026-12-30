@@ -29,6 +29,51 @@ describe('Bounded comic RPS WebP rendering', () => {
     await images.close();
   });
 
+  it('labels the initial contest and repeated doubles without numbered rounds', () => {
+    for (const [roundIndex, label] of [
+      [1, '승부'],
+      [2, '묻고 더블'],
+      [3, '묻고 더블 2차'],
+      [4, '묻고 더블 3차'],
+      [12, '묻고 더블 11차'],
+    ]) {
+      const svg = rpsSvg({ ...completed, roundIndex });
+      assert.ok(svg.includes(`>${label}</text>`), label);
+      assert.ok(!svg.includes('라운드'));
+    }
+  });
+
+  it('encodes a static last frame alongside the animation and releases the shared worker', async () => {
+    const finalSvg = rpsSvg({ ...completed, roundIndex: 3 });
+    const pending = images.renderAnimationWithStill(
+      [
+        rpsSvg(revealing, { stage: 'chant' }),
+        rpsSvg(revealing, { stage: 'hand' }),
+        finalSvg,
+      ],
+      [700, 1500, 2200],
+    );
+    const worker = images.worker;
+    const { animation, still } = await pending;
+    assert.equal(images.worker, null);
+    assert.ok(worker.exitCode !== null || worker.signalCode !== null);
+    const animated = await sharp(animation, { animated: true }).metadata();
+    assert.equal(animated.pages, 3);
+    assert.deepEqual(animated.delay, [700, 1500, 2200]);
+    const metadata = await sharp(still, { animated: true }).metadata();
+    assert.equal(metadata.format, 'webp');
+    assert.equal(metadata.width, 720);
+    assert.equal(metadata.height, 420);
+    assert.equal(metadata.pages ?? 1, 1);
+    assert.ok(still.length < 128 * 1024, `${still.length} bytes`);
+    const expected = await images.render(finalSvg, { format: 'webp' });
+    assert.deepEqual(still, expected);
+    const png = await images.render(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>',
+    );
+    assert.equal((await sharp(png).metadata()).format, 'png');
+  });
+
   it('encodes exactly three once-only frames at the required dimensions and durations, then releases the child', async () => {
     const pending = images.renderAnimation(
       [
@@ -42,8 +87,8 @@ describe('Bounded comic RPS WebP rendering', () => {
     const bytes = await pending;
     const metadata = await sharp(bytes, { animated: true }).metadata();
     assert.equal(metadata.format, 'webp');
-    assert.equal(metadata.width, 1200);
-    assert.equal(metadata.pageHeight, 700);
+    assert.equal(metadata.width, 720);
+    assert.equal(metadata.pageHeight, 420);
     assert.equal(metadata.pages, 3);
     assert.equal(metadata.loop, 1);
     assert.deepEqual(metadata.delay, [700, 1500, 2200]);
@@ -53,6 +98,14 @@ describe('Bounded comic RPS WebP rendering', () => {
   });
 
   it('preserves ordinary PNG rendering after a static WebP and rejects mismatched frame dimensions', async () => {
+    await assert.rejects(
+      images.render(rpsSvg(completed), {
+        format: 'webp',
+        frames: null,
+        includeStill: true,
+      }),
+      /Invalid image sequence/,
+    );
     await assert.rejects(
       images.renderAnimation(
         [

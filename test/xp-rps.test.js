@@ -504,7 +504,7 @@ describe('PvE rock paper scissors and private owner game tests', () => {
     assert.equal(balance(), 9900);
   });
 
-  it('uploads one three-frame animation, settles at its reveal boundary and retains that attachment', async () => {
+  it('settles at the reveal boundary and replaces the animation with its static final image', async () => {
     const responses = [];
     const svgs = [];
     const images = {
@@ -513,10 +513,13 @@ describe('PvE rock paper scissors and private owner game tests', () => {
         svgs.push(svg);
         return Buffer.from('webp');
       },
-      renderAnimation: async (frames, delays) => {
+      renderAnimationWithStill: async (frames, delays) => {
         svgs.push(...frames);
         assert.deepEqual(delays, [700, 1500, 2200]);
-        return Buffer.from('animated-webp');
+        return {
+          animation: Buffer.from('animated-webp'),
+          still: Buffer.from('static-final-webp'),
+        };
       },
     };
     const interaction = {
@@ -558,9 +561,17 @@ describe('PvE rock paper scissors and private owner game tests', () => {
     await run();
     assert.equal(responses.length, 3);
     assert.equal(responses[1].files[0].name, 'rps.webp');
-    assert.equal(responses[2].files, undefined);
-    assert.equal(responses[2].attachments, undefined);
-    assert.ok(svgs.every((svg) => svg.includes('width="1200" height="700"')));
+    assert.equal(responses[2].files[0].name, 'rps-result.webp');
+    assert.deepEqual(
+      responses[2].files[0].attachment,
+      Buffer.from('static-final-webp'),
+    );
+    assert.deepEqual(responses[2].attachments, []);
+    assert.ok(
+      svgs.every((svg) =>
+        svg.includes('width="720" height="420" viewBox="0 0 1200 700"'),
+      ),
+    );
     assert.ok(svgs.some((svg) => svg.includes('가위! 바위! 보!')));
     assert.ok(svgs.every((svg) => !svg.includes('<@everyone>')));
     assert.ok(
@@ -585,6 +596,58 @@ describe('PvE rock paper scissors and private owner game tests', () => {
       [4, 6, 7, 7],
     );
   });
+
+  for (const phase of ['encoding', 'delivery'])
+    it(`preserves the settlement boundary when static-result ${phase} fails`, async () => {
+      const responses = [];
+      const failure = new Error(`Static-result ${phase} failed`);
+      const images = {
+        avatar: async () => null,
+        render: async () => Buffer.from('initial-webp'),
+        renderAnimationWithStill: async () => {
+          if (phase === 'encoding') throw failure;
+          return {
+            animation: Buffer.from('animated-webp'),
+            still: Buffer.from('static-final-webp'),
+          };
+        },
+      };
+      const interaction = {
+        id: key(),
+        user: { id: XP_OWNER_ID, username: 'owner' },
+        commandName: XP_KO.games.rps.command,
+        channelId,
+        options: { get: () => ({ value: '1000' }) },
+      };
+      const run = () =>
+        handleRpsInteraction(economy, interaction, {
+          images,
+          reply: async (response) => {
+            if (
+              phase === 'delivery' &&
+              response.files?.[0]?.name === 'rps-result.webp'
+            )
+              throw failure;
+            responses.push(response);
+          },
+          pause: async () => {},
+        });
+      await run();
+      interaction.commandName = undefined;
+      interaction.customId = responses[0].components[0].components[1].custom_id;
+      interaction.id = key();
+      if (phase === 'encoding') await run();
+      else
+        await assert.rejects(run(), {
+          code: 'REPLY_DELIVERY_FAILED',
+          cause: failure,
+        });
+      assert.equal(balance(), phase === 'encoding' ? 10000 : 10880);
+      assert.equal(
+        economy.rps.get(interaction.customId.split(':')[3]).state,
+        phase === 'encoding' ? 'cancelled' : 'completed',
+      );
+    });
 
   it('acknowledges disabled nonowner commands privately without touching balances', async () => {
     for (const game of ['rps', 'slots', 'wheel', 'dice', 'oddEven']) {

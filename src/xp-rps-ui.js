@@ -164,7 +164,7 @@ export async function handleRpsInteraction(
         };
         if (match.state === 'revealing') {
           const projected = economy.rps.project(economy.rps.get(match.id));
-          const animation = await images.renderAnimation(
+          const { animation, still } = await images.renderAnimationWithStill(
             [
               rpsSvg(match, { ...options, stage: 'chant' }),
               rpsSvg(match, { ...options, stage: 'hand' }),
@@ -192,6 +192,8 @@ export async function handleRpsInteraction(
               ? rpsCancelledReply(current)
               : {
                   content: rpsContent(current),
+                  attachments: [],
+                  files: [{ name: 'rps-result.webp', attachment: still }],
                   components: controls(current),
                   allowedMentions: { parse: [] },
                 },

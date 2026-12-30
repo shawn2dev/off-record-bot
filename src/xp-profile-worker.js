@@ -31,6 +31,7 @@ async function render({
   frames = [svg],
   format = 'png',
   delays = [],
+  includeStill = false,
 }) {
   try {
     const options = {
@@ -40,7 +41,7 @@ async function render({
         defaultFontFamily: 'Noto Sans KR',
       },
     };
-    let bytes;
+    let bytes, still;
     if (format === 'webp') {
       const { default: sharp } = await import('sharp');
       sharp.cache(false);
@@ -73,10 +74,24 @@ async function render({
             : {}),
         })
         .toBuffer();
+      if (includeStill)
+        still = await sharp(
+          pixels.subarray((frames.length - 1) * width * height * 4),
+          {
+            raw: { width, height, channels: 4 },
+            limitInputPixels: 8 * 1024 * 1024,
+          },
+        )
+          .webp({ quality: 40, effort: 0 })
+          .toBuffer();
     } else {
       bytes = new Resvg(svg, options).render().asPng();
     }
-    process.send({ id, bytes: Uint8Array.from(bytes) });
+    process.send({
+      id,
+      bytes: Uint8Array.from(bytes),
+      ...(includeStill ? { still: Uint8Array.from(still) } : {}),
+    });
   } catch (error) {
     process.send({
       id,

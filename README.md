@@ -1252,12 +1252,19 @@ Committed wins/losses are final: a later delivery error is logged and never adds
 another payout or refund. Persistent reservations protect both refund and maximum
 winning-payout capacity while other XP operations continue.
 
-Cards are 1,200x700 quality-40 WebP attachments, matching the landscape profile
-aspect ratio; Discord's actual display size remains client-dependent. Each hand
+Cards are 720x420 quality-40 WebP attachments, preserving the landscape profile
+aspect ratio at 60% of its linear resolution and 36% of its raw pixel volume;
+Discord's actual display size remains client-dependent. Each hand
 uploads one three-frame animation: a 700-ms comic shout, a 1,500-ms hand reveal,
-then a 2,200-ms final frame. The animation plays once and freezes on its result.
-The final content/button edit retains that attachment rather than uploading
-another image. Choosing and post-double cards are static WebP. The avatar is
+then a 2,200-ms final frame. At the result boundary, the existing final
+content/button edit replaces the animation with a static WebP of its last frame,
+so reopening a completed result cannot restart the animation. Discord can still
+restart an animated attachment when remounting it during the initial reveal.
+Both files are encoded sequentially in one worker from the same raw frames;
+there is no extra SVG render or worker, but each reveal uploads one additional
+static image. Choosing and post-double cards are static WebP. The badge reads
+the initial contest, first double and numbered subsequent doubles.
+The avatar is
 centered except during hand reveal, which adds the compact fist/V/palm sticker.
 Winner-only confetti and loser-only rain are static. Poses 4/7 are mirrored.
 Numbered character crops come from the supplied nine-panel artwork, with panel
@@ -1266,8 +1273,10 @@ regenerate from the original with
 `node scripts/build-rps-art.mjs /path/to/banana.png`.
 Avatars and native rendering reuse the profile service's bounded queue. WebP
 encoding uses sharp in a fresh child with only the Korean font, one encoder
-thread and no sharp cache. The child exits before its request resolves, releasing
-native memory before another command can render; ordinary profile PNG rendering
+thread and no sharp cache. Animation-and-still children also use one Node worker
+pool thread and at most two glibc allocator arenas. The child exits before its
+request resolves, releasing native memory before another command can render.
+Ordinary profile PNG rendering
 keeps its existing fonts/cache behavior. Frames are capped at three and at
 32 MiB of raw pixels per job. Files omit attachment descriptions/ALT.
 Settlement commits before revealing the opponent hand, so leaving or resetting
@@ -1581,7 +1590,7 @@ be resubmitted so its public/private test visibility cannot change underneath it
 Existing game decision deadlines are not extended; expired buttons follow the
 game's normal cancellation/settlement rules rather than executing a stale action.
 
-After five seconds in the queue, a request receives one ephemeral waiting notice.
+After ten seconds in the queue, a request receives one ephemeral waiting notice.
 For a deferred new response, the runtime first edits its original response to a
 generic processing placeholder so Discord cannot inherit public visibility for
 the first follow-up. Component updates never replace the existing game card with

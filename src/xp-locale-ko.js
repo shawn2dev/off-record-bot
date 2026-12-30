@@ -567,8 +567,7 @@ export const XP_KO = Object.freeze({
     '아직 이 서버의 활동 기록을 준비하고 있습니다. 잠시 후 다시 시도해 주세요.',
   commandFailure: '명령어를 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.',
   commandQueueProcessing: '요청을 처리하고 있습니다.',
-  commandQueueWaiting:
-    '이미지·게임 요청이 많아 순서대로 처리하고 있어요. 아직 실행 전이며, 이 요청으로 경험치를 차감하지 않았어요. 잠시만 기다려 주세요.',
+  commandQueueWaiting: '요청이 많아 순서대로 처리하고 있어요.',
   dashboardCommand: '대시보드',
   dashboardDescription: '오프레코드 대시보드 웹페이지를 엽니다.',
   dashboardIntro: '아래 버튼을 눌러 오프레코드 대시보드를 열어 주세요.',
@@ -789,7 +788,12 @@ export const XP_KO = Object.freeze({
     eitherStop: '또는 포기',
     shouts: Object.freeze(['가위!', '바위!', '보!!']),
     multiplier: (value) => `승리 시 ${numberValue(value)}배`,
-    round: (value) => `${wholeXpNumber(value)}라운드`,
+    round: (value) =>
+      value === 1
+        ? '승부'
+        : value === 2
+          ? '묻고 더블'
+          : `묻고 더블 ${wholeXpNumber(value - 1)}차`,
     choose: '아래에서 하나를 골라!',
     double: '묻고 더블',
     stop: '포기',

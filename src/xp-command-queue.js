@@ -1,7 +1,7 @@
 import { XpError } from './xp-errors.js';
 
 export class XpCommandQueue {
-  constructor({ maxPending = 10, waitMs = 30000, noticeMs = 5000 } = {}) {
+  constructor({ maxPending = 10, waitMs = 30000, noticeMs = 10000 } = {}) {
     this.maxPending = maxPending;
     this.waitMs = waitMs;
     this.noticeMs = noticeMs;
