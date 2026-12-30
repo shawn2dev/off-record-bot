@@ -41,6 +41,7 @@ import {
   XP_SETTINGS,
 } from './xp.js';
 import { cancelMemberPvp } from './xp-pvp.js';
+import { cancelMemberRps } from './xp-rps.js';
 import { quizRewardRoleIds, quizSettingsAudit } from './xp-quiz.js';
 import { SANTA_REWARD_ROLE_ID } from './xp-santa.js';
 import { archiveXpHistory, HISTORY_BATCH_INTERVAL_MS } from './xp-history.js';
@@ -62,6 +63,7 @@ export class XpStore {
     this.activityRoleRevision = 0;
     this.missingActivityRoles = new Set();
     this.gameReservations = new Map();
+    this.closed = false;
     this.levelJobDelayMs = LEVEL_JOB_DELAY_MS;
     this.lastHistoryPrune = -Infinity;
     try {
@@ -231,8 +233,8 @@ export class XpStore {
     if (section === 'activity' && !Object.hasOwn(value, 'levelTips'))
       value.levelTips = fallback.levelTips;
     if (section === 'logs') {
-      for (const kind of ['forum', 'quiz'])
-        if (!Object.hasOwn(value, kind)) value[kind] = null;
+      for (const kind of Object.keys(fallback))
+        if (!Object.hasOwn(value, kind)) value[kind] = fallback[kind];
     }
     if (section === 'quiz' && !Object.hasOwn(value, 'ending'))
       value.ending = fallback.ending;
@@ -1056,13 +1058,28 @@ export class XpStore {
     return this.database
       .prepare(
         `
-      SELECT COALESCE(SUM(amount_xp * 1000), 0) AS amount
-      FROM xp_pvp_matches WHERE guild_id = ? AND state IN ('selection', 'waiting', 'draw')
-        AND ((creator_id = ? AND creator_reset_version = ?)
-          OR (opponent_id = ? AND opponent_reset_version = ?))
+      SELECT COALESCE(SUM(amount),0) AS amount FROM (
+        SELECT amount_xp * 1000 AS amount
+        FROM xp_pvp_matches WHERE guild_id = ? AND state IN ('selection', 'waiting', 'draw')
+          AND ((creator_id = ? AND creator_reset_version = ?)
+            OR (opponent_id = ? AND opponent_reset_version = ?))
+        UNION ALL
+        SELECT reserve_milli AS amount FROM xp_rps_rounds
+          WHERE guild_id=? AND user_id=? AND reset_version=?
+            AND state IN ('choosing','revealing','draw')
+      )
     `,
       )
-      .get(guildId, userId, resetVersion, userId, resetVersion).amount;
+      .get(
+        guildId,
+        userId,
+        resetVersion,
+        userId,
+        resetVersion,
+        guildId,
+        userId,
+        resetVersion,
+      ).amount;
   }
 
   gameReservation(guildId, userId, member = this.member(guildId, userId)) {
@@ -1109,6 +1126,7 @@ export class XpStore {
   resetBalance(guildId, userId, timestamp, reason) {
     const levelRoleIds = pendingLevelRoleIds(this, guildId, userId);
     cancelMemberPvp(this, guildId, userId, timestamp, reason);
+    cancelMemberRps(this, guildId, userId, timestamp, reason);
     const member = this.member(guildId, userId);
     this.applyXp(guildId, userId, -member.xp_milli, {
       key: `reset:${reason}:${member.generation}:${member.reset_version}`,
@@ -1700,7 +1718,10 @@ export class XpStore {
         this.settings(guildId, 'lifecycle').value.resetOnLeave
       ) {
         this.resetBalance(guildId, userId, timestamp, 'leave');
-      } else cancelMemberPvp(this, guildId, userId, timestamp, 'leave');
+      } else {
+        cancelMemberPvp(this, guildId, userId, timestamp, 'leave');
+        cancelMemberRps(this, guildId, userId, timestamp, 'leave');
+      }
       this.database
         .prepare('DELETE FROM xp_voice WHERE guild_id = ? AND user_id = ?')
         .run(guildId, userId);
@@ -1920,5 +1941,6 @@ export class XpStore {
 
   close() {
     this.database.close();
+    this.closed = true;
   }
 }

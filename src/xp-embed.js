@@ -11,7 +11,7 @@ export function gameRecordFields(
       inline: false,
     },
     ...[
-      { name: XP_KO.gameRecordsPveLabel, games: ['slots', 'wheel'] },
+      { name: XP_KO.gameRecordsPveLabel, games: ['slots', 'wheel', 'rps'] },
       { name: XP_KO.gameRecordsPvpLabel, games: ['oddEven', 'dice'] },
     ].map(({ name, games }, index) => ({
       name,

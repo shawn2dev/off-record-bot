@@ -251,20 +251,42 @@ export class XpProfile {
     return bytes;
   }
 
-  render(svg) {
+  render(svg, { format = 'png', frames = [svg], delays = [] } = {}) {
     if (this.closed)
       return Promise.reject(new Error('Profile renderer is closed.'));
     if (this.jobs.size >= 4) return Promise.reject(new XpError('PROFILE_BUSY'));
+    if (
+      !['png', 'webp'].includes(format) ||
+      !Array.isArray(frames) ||
+      !frames.length ||
+      frames.length > 3 ||
+      frames.some((frame) => typeof frame !== 'string') ||
+      (format === 'png' && frames.length !== 1) ||
+      (frames.length > 1 &&
+        (delays.length !== frames.length ||
+          delays.some((value) => !Number.isInteger(value) || value <= 0)))
+    )
+      return Promise.reject(new Error('Invalid image sequence.'));
     const root = /^<svg\b[^>]*>/.exec(svg)?.[0] ?? '';
     const width = Number(/\swidth="(\d+)"/.exec(root)?.[1]);
     const height = Number(/\sheight="(\d+)"/.exec(root)?.[1]);
-    const pixelBytes = width * height * 4;
+    const pixelBytes = width * height * 4 * frames.length;
     if (
       !Number.isSafeInteger(pixelBytes) ||
       pixelBytes <= 0 ||
       pixelBytes > 32 * 1024 * 1024
     )
       return Promise.reject(new Error('Invalid profile image dimensions.'));
+    if (
+      frames.some((frame) => {
+        const tag = /^<svg\b[^>]*>/.exec(frame)?.[0] ?? '';
+        return (
+          Number(/\swidth="(\d+)"/.exec(tag)?.[1]) !== width ||
+          Number(/\sheight="(\d+)"/.exec(tag)?.[1]) !== height
+        );
+      })
+    )
+      return Promise.reject(new Error('Image sequence dimensions differ.'));
     clearTimeout(this.idleTimer);
     const id = ++this.sequence;
     return new Promise((resolve, reject) => {
@@ -272,9 +294,22 @@ export class XpProfile {
         () => this.fail(new Error('Profile rendering timed out.')),
         15000,
       );
-      this.jobs.set(id, { resolve, reject, timer, svg, pixelBytes });
+      this.jobs.set(id, {
+        resolve,
+        reject,
+        timer,
+        svg,
+        pixelBytes,
+        frames,
+        delays,
+        format,
+      });
       this.start();
     });
+  }
+
+  renderAnimation(frames, delays) {
+    return this.render(frames[0], { format: 'webp', frames, delays });
   }
 
   start() {
@@ -291,7 +326,11 @@ export class XpProfile {
     const [id, job] = this.jobs.entries().next().value;
     this.currentJob = id;
     // Native allocations must be released by the OS, not left to the JS collector.
-    if (this.worker && this.workerPixels + job.pixelBytes > 8 * 1024 * 1024) {
+    if (
+      this.worker &&
+      (job.format === 'webp' ||
+        this.workerPixels + job.pixelBytes > 8 * 1024 * 1024)
+    ) {
       const previous = this.worker;
       this.worker = null;
       await stopRenderer(previous);
@@ -306,23 +345,8 @@ export class XpProfile {
       });
       this.worker = worker;
       this.workerPixels = 0;
-      worker.on('message', ({ id, bytes, error }) => {
-        const job = this.jobs.get(id);
-        if (!job) return;
-        clearTimeout(job.timer);
-        this.jobs.delete(id);
-        this.currentJob = null;
-        if (error)
-          job.reject(
-            Object.assign(new Error(error.message), { stack: error.stack }),
-          );
-        else job.resolve(Buffer.from(bytes));
-        if (!this.jobs.size)
-          this.idleTimer = setTimeout(() => {
-            if (this.worker === worker) this.worker = null;
-            void stopRenderer(worker);
-          }, 60000).unref();
-        else this.start();
+      worker.on('message', (message) => {
+        void this.complete(worker, message).catch((error) => this.fail(error));
       });
       const fail = (error) => {
         if (this.worker !== worker) return;
@@ -335,9 +359,42 @@ export class XpProfile {
     }
     this.workerPixels += job.pixelBytes;
     const worker = this.worker;
-    worker.send({ id, svg: job.svg }, (error) => {
-      if (error && this.worker === worker) this.fail(error);
-    });
+    worker.send(
+      {
+        id,
+        svg: job.svg,
+        frames: job.frames,
+        delays: job.delays,
+        format: job.format,
+      },
+      (error) => {
+        if (error && this.worker === worker) this.fail(error);
+      },
+    );
+  }
+
+  async complete(worker, { id, bytes, error }) {
+    const job = this.jobs.get(id);
+    if (!job) return;
+    if (job.format === 'webp') {
+      this.worker = null;
+      await stopRenderer(worker);
+    }
+    if (!this.jobs.has(id)) return;
+    clearTimeout(job.timer);
+    this.jobs.delete(id);
+    this.currentJob = null;
+    if (error)
+      job.reject(
+        Object.assign(new Error(error.message), { stack: error.stack }),
+      );
+    else job.resolve(Buffer.from(bytes));
+    if (this.jobs.size) this.start();
+    else if (this.worker === worker)
+      this.idleTimer = setTimeout(() => {
+        if (this.worker === worker) this.worker = null;
+        void stopRenderer(worker);
+      }, 60000).unref();
   }
 
   fail(error) {

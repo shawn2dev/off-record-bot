@@ -72,6 +72,14 @@ describe('Personal and shared role management', () => {
     });
   const authorize = () => economy.personalRoles.authorize(alice, channel);
   const balance = () => store.member(guildId, alice).xp_milli;
+  const configureLogs = (patch) =>
+    economy.execute('settings.update', XP_OWNER_ID, {
+      section: 'logs',
+      version: store.settings(guildId, 'logs').version,
+      patch,
+    });
+  const logRecords = () =>
+    store.database.prepare('SELECT * FROM xp_log_deliveries ORDER BY id').all();
   const interaction = (customId, extra = {}) => ({
     id: request(),
     guildId,
@@ -167,6 +175,9 @@ describe('Personal and shared role management', () => {
       async channels() {
         return [{ id: channel, sendable: true }];
       },
+      async logChannel(channelId) {
+        assert.equal(channelId, channel);
+      },
       async personalRoleMembers(roleId) {
         return [...members.values()].filter((member) =>
           member.roleIds.includes(roleId),
@@ -257,6 +268,116 @@ describe('Personal and shared role management', () => {
     sinon.restore();
     await economy.close();
     store.close();
+  });
+
+  it('logs configured management changes without image data, no-op grants or historical replay', async () => {
+    const service = economy.personalRoles;
+    await service.edit(await authorize(), personal, { name: '기존 이름' });
+    assert.deepEqual(logRecords(), []);
+    await configureLogs({ personalRoleManage: channel });
+    await service.edit(await authorize(), personal, {
+      name: '변경 이름',
+      colors: {
+        primary_color: 0x123456,
+        secondary_color: 0xabcdef,
+        tertiary_color: null,
+      },
+      icon: 'data:image/png;base64,AAAA',
+    });
+    const row = logRecords()[0];
+    assert.equal(row.kind, 'personalRoleManage');
+    assert.equal(row.channel_id, channel);
+    for (const text of [
+      `<@${alice}>`,
+      `<@&${personal}>`,
+      '기존 이름',
+      '변경 이름',
+      '#123456 / #ABCDEF',
+      '이름, 색상, 아이콘',
+    ])
+      assert.ok(row.payload_json.includes(text), text);
+    assert.ok(!row.payload_json.includes('data:image'));
+    assert.deepEqual(JSON.parse(row.payload_json).allowed_mentions, {
+      parse: [],
+      replied_user: false,
+    });
+    await service.share(await authorize(), bob, false);
+    await service.share(await authorize(), bob, false);
+    await service.share(await authorize(), bob, true);
+    assert.equal(logRecords().length, 3);
+    assert.ok(logRecords()[1].payload_json.includes(`<@${bob}>`));
+    assert.ok(logRecords()[2].payload_json.includes('나눔역 회수'));
+    await assert.rejects(
+      service.edit(await authorize(), personal, { name: '' }),
+    );
+    assert.equal(logRecords().length, 3);
+  });
+
+  it('logs all shop products once and keeps them separate from management logs', async () => {
+    const service = economy.personalRoles;
+    await configureLogs({
+      personalRolePurchase: channel,
+      personalRoleManage: channel,
+    });
+    await save({
+      shop: {
+        ...service.settings().value.shop,
+        quotaCostXp: 7,
+        channelCostXp: 11,
+        channelMinRecipients: 2,
+        creationCostXp: 13,
+      },
+    });
+    const key = request();
+    const context = await authorize();
+    await service.purchase(context, key, 'quota', 7);
+    await service.purchase(context, key, 'quota', 7);
+    await service.purchase(await authorize(), request(), 'channel', 11);
+    await service.promote(await authorize(), request(), 25000);
+    await save({
+      owners: [
+        {
+          ...service.registration(alice),
+          sharedRoleId: null,
+        },
+      ],
+    });
+    await service.purchase(await authorize(), request(), 'creation', 13);
+    const rows = logRecords();
+    assert.equal(rows.length, 4);
+    assert.ok(rows.every((row) => row.kind === 'personalRolePurchase'));
+    for (const [index, product] of [
+      '나눔 인원 한도 추가',
+      '전용 채널 개설',
+      '나눔역 순서 상승',
+      '나눔역 개설',
+    ].entries()) {
+      assert.ok(rows[index].payload_json.includes(product));
+      assert.ok(rows[index].payload_json.includes(`<@${alice}>`));
+      assert.ok(rows[index].payload_json.includes('갠역 상점 구매 완료'));
+    }
+  });
+
+  it('records enabled and disabled welcome settings without exposing message contents', async () => {
+    const service = economy.personalRoles;
+    await save({
+      owners: [
+        {
+          ...service.registration(alice),
+          hasDedicatedChannel: true,
+          dedicatedChannelId: channel,
+        },
+      ],
+    });
+    await configureLogs({ personalRoleManage: channel });
+    service.setWelcome(await authorize(), '테스트 환영 내용');
+    service.setWelcome(await authorize(), '');
+    const rows = logRecords();
+    assert.equal(rows.length, 2);
+    assert.ok(rows[0].payload_json.includes(`<#${channel}>`));
+    assert.ok(rows[0].payload_json.includes('환영메시지 설정'));
+    assert.ok(!rows[0].payload_json.includes('테스트 환영 내용'));
+    assert.ok(rows[1].payload_json.includes('사용 안 함'));
   });
 
   it('waits for both deliveries before releasing a failed worker', async () => {
@@ -520,7 +641,7 @@ describe('Personal and shared role management', () => {
     );
     assert.equal(
       store.database.prepare('PRAGMA user_version').get().user_version,
-      36,
+      37,
     );
     const service = economy.personalRoles;
     await save({
@@ -1232,6 +1353,7 @@ describe('Personal and shared role management', () => {
   });
 
   it('deletes a newly created role and refunds a definite positioning failure', async () => {
+    await configureLogs({ personalRolePurchase: channel });
     await save({
       owners: [{ ...configuration().owners[0], sharedRoleId: null }],
     });
@@ -1251,6 +1373,10 @@ describe('Personal and shared role management', () => {
     assert.equal(balance(), 100000000);
     assert.equal(economy.personalRoles.registration(alice).sharedRoleId, null);
     assert.equal(economy.personalRoles.creation(key).state, 'refunded');
+    assert.equal(logRecords().length, 1);
+    assert.ok(logRecords()[0].payload_json.includes('갠역 상점 구매 취소'));
+    assert.ok(logRecords()[0].payload_json.includes('나눔역 개설'));
+    assert.ok(!logRecords()[0].payload_json.includes('갠역 상점 구매 완료'));
     assert.deepEqual(
       calls.map((call) => call[0]),
       ['create', 'delete'],
@@ -1352,7 +1478,7 @@ describe('Personal and shared role management', () => {
     migrateXpDatabase(store.database);
     assert.equal(
       store.database.prepare('PRAGMA user_version').get().user_version,
-      36,
+      37,
     );
     tables.forEach(({ name }, index) =>
       assert.deepEqual(
@@ -1612,7 +1738,7 @@ describe('Personal and shared role management', () => {
     migrateXpDatabase(store.database);
     assert.equal(
       store.database.prepare('PRAGMA user_version').get().user_version,
-      36,
+      37,
     );
     tables.forEach((table, index) =>
       assert.deepEqual(
@@ -1957,6 +2083,7 @@ describe('Personal and shared role management', () => {
   });
 
   it('refunds definite hierarchy or guard failures without starting the cooldown', async () => {
+    await configureLogs({ personalRolePurchase: channel });
     discord.promotePersonalRole = async () => {
       throw Object.assign(new Error('forbidden'), { status: 403 });
     };
@@ -1964,6 +2091,9 @@ describe('Personal and shared role management', () => {
       economy.personalRoles.promote(await authorize(), request(), 25000),
     );
     assert.equal(balance(), 100000000);
+    assert.equal(logRecords().length, 1);
+    assert.ok(logRecords()[0].payload_json.includes('나눔역 순서 상승'));
+    assert.ok(logRecords()[0].payload_json.includes('경험치 반환 완료'));
     assert.equal(
       store.database.prepare('SELECT state FROM xp_personal_role_moves').get()
         .state,
@@ -2019,6 +2149,7 @@ describe('Personal and shared role management', () => {
   });
 
   it('recovers interrupted moves and does not restore XP erased by an account reset', async () => {
+    await configureLogs({ personalRolePurchase: channel });
     const id = request();
     discord.promotePersonalRole = async () => {
       throw new Error('connection lost');
@@ -2043,6 +2174,13 @@ describe('Personal and shared role management', () => {
     });
     assert.equal(result.state, 'refund_forfeited');
     assert.equal(balance(), 0);
+    assert.equal(logRecords().length, 1);
+    const body = logRecords()[0].payload_json;
+    assert.ok(body.includes('초기화로 경험치 반환 없음'));
+    assert.ok(body.includes('돌려받은 경험치'));
+    assert.ok(body.includes(XP_KO.xpValue(0)));
+    assert.ok(body.includes(`<@${XP_OWNER_ID}>`));
+    assert.ok(body.includes(`<@${alice}>`));
   });
 
   it('renders public owner-bound controls, modal uploads and clickable rankings', async () => {

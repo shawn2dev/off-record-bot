@@ -77,6 +77,8 @@ const defaults = {
     xp: null,
     forum: null,
     quiz: null,
+    personalRolePurchase: null,
+    personalRoleManage: null,
   },
   rolepolicy: { blockedPermissions: [...DEFAULT_BLOCKED_ROLE_PERMISSIONS] },
   attendance: { rewardXp: XP_SETTINGS.attendanceXp },

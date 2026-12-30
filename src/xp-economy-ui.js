@@ -15,7 +15,7 @@ import { XpError } from './xp-errors.js';
 import { levelProgress } from './xp.js';
 import { CASINO_BAN_ROLE_ID, XP_GAMES, XP_PVP_GAMES } from './xp-games.js';
 import { gameReplyAsync, slotOddsReply, wheelOddsReply } from './xp-game-ui.js';
-import { pvpSelectionReply } from './xp-pvp-ui.js';
+import { pvpSelectionReply, pvpMessage, pvpMessageFiles } from './xp-pvp-ui.js';
 import { readXpDashboardUrl } from './xp-api-config.js';
 
 const mentions = { parse: [], repliedUser: false };
@@ -498,6 +498,17 @@ export async function economyReply(
     const current = economy.pvp.view(economy.pvp.get(result.id));
     if (current.state === 'selection')
       return { ...pvpSelectionReply(current), allowedMentions: mentions };
+    if (current.testMode) {
+      return {
+        ...pvpMessage(current),
+        attachments: [],
+        files: pvpMessageFiles(current).map(({ name, data }) => ({
+          name,
+          attachment: data,
+        })),
+        allowedMentions: mentions,
+      };
+    }
     return payload(
       current.deliveryPending
         ? XP_KO.pvpDeliveryPending

@@ -25,6 +25,7 @@ import { XpQuiz, quizRewardRoleIds } from './xp-quiz.js';
 import { SANTA_REWARD_ROLE_ID } from './xp-santa.js';
 import { XpLogs } from './xp-logs.js';
 import { XpPvp } from './xp-pvp.js';
+import { XpRps } from './xp-rps.js';
 import { XpBotControl } from './xp-bot-control.js';
 import { assertXpRequestEpoch } from './xp-data-epoch.js';
 import { assertXpRequestAge } from './xp-history.js';
@@ -69,6 +70,10 @@ const xpActions = new Set([
   'pvp.join',
   'pvp.decide',
   'pvp.cancel',
+  'rps.start',
+  'rps.choose',
+  'rps.double',
+  'rps.stop',
   'raffle.start',
   'raffle.join',
   'raffle.finish',
@@ -195,6 +200,7 @@ export class XpEconomy {
     this.raffles = new XpRaffles(this);
     this.pvp = new XpPvp(this);
     this.casino = new XpCasinoBan(this);
+    this.rps = new XpRps(this);
     this.logs = new XpLogs(store, {
       guildId,
       discord,
@@ -296,6 +302,69 @@ export class XpEconomy {
         actorId,
         ...details,
       });
+    if (
+      [
+        'personalroles.purchase',
+        'personalroles.promotion',
+        'personalroles.creation',
+      ].includes(action)
+    )
+      this.logs.enqueue(
+        'personalRolePurchase',
+        `audit:${record.lastInsertRowid}`,
+        details.state && details.state !== 'completed'
+          ? 'personalRoleRefund'
+          : 'personalRolePurchase',
+        {
+          actorId,
+          userId: details.userId ?? actorId,
+          roleId: details.roleId,
+          personalRoleProduct:
+            action === 'personalroles.promotion'
+              ? 'promotion'
+              : details.product,
+          amountXp: details.amountXp,
+          refundXp:
+            details.state === 'refunded'
+              ? details.amountXp
+              : details.state === 'refund_forfeited'
+                ? 0
+                : undefined,
+          personalRoleState: details.state ?? 'completed',
+          maxRecipients: details.maxRecipients,
+        },
+      );
+    if (
+      [
+        'personalroles.edit',
+        'personalroles.give',
+        'personalroles.remove',
+        'personalroles.welcome.edit',
+      ].includes(action)
+    )
+      this.logs.enqueue(
+        'personalRoleManage',
+        `audit:${record.lastInsertRowid}`,
+        'personalRoleManage',
+        {
+          actorId,
+          userId: details.userId,
+          roleId: details.roleId,
+          personalRoleAction: action,
+          personalRoleFields: details.fields,
+          personalRolePreviousName: details.previousName,
+          personalRoleName: details.name,
+          personalRoleColors: details.colors,
+          personalRoleIcon: details.iconState,
+          personalRoleState:
+            action === 'personalroles.welcome.edit'
+              ? details.enabled
+                ? 'enabled'
+                : 'disabled'
+              : undefined,
+          dedicatedChannelId: details.dedicatedChannelId,
+        },
+      );
     if (
       (action === 'xp.adjust' && !details.roleId) ||
       action === 'xp.adjustRole'
@@ -455,6 +524,11 @@ export class XpEconomy {
     if (action.startsWith('casinoban.'))
       return this.casino.execute(action, actor, input);
     switch (action) {
+      case 'rps.start':
+      case 'rps.choose':
+      case 'rps.double':
+      case 'rps.stop':
+        return this.rps.execute(action.slice(4), actor, input, presentGame);
       case 'pvp.create':
       case 'pvp.select':
       case 'pvp.join':
@@ -647,11 +721,25 @@ export class XpEconomy {
       )
       .get(this.guildId, userId, userId, this.clock());
     if (match) fail('GAME_IN_PROGRESS');
+    if (
+      this.db
+        .prepare(
+          "SELECT id FROM xp_rps_rounds WHERE guild_id=? AND user_id=? AND state IN ('choosing','revealing','draw') LIMIT 1",
+        )
+        .get(this.guildId, userId)
+    )
+      fail('GAME_IN_PROGRESS');
     for (const id of this.pvp.publishing.keys()) {
       const row = this.pvp.get(id);
       if ([row.creator_id, row.opponent_id].includes(userId))
         fail('GAME_IN_PROGRESS');
     }
+  }
+
+  gameTestMode(config, userId) {
+    if (config.enabled) return false;
+    if (userId !== XP_OWNER_ID) fail('DISABLED');
+    return true;
   }
 
   async updateSettings(actor, input) {
@@ -1528,10 +1616,11 @@ export class XpEconomy {
       );
       if (receipt !== undefined) return { receipt };
       if (XP_PVP_GAMES.includes(input.game)) fail('PVP_DISCORD_ONLY');
+      if (input.game === 'rps') fail('RPS_DISCORD_ONLY');
       this.assertGameIdle(actor.userId, lease);
       const settings = this.store.settings(this.guildId, 'games');
       const config = settings.value[input.game];
-      if (!config.enabled) fail('DISABLED');
+      this.gameTestMode(config, actor.userId);
       if (
         config.allowedRoleIds.length &&
         !config.allowedRoleIds.some((id) => actor.roleIds.includes(id))
@@ -2362,6 +2451,7 @@ export class XpEconomy {
     await this.casino.tick();
     if (!this.closed && this.isAvailable()) void this.forum.tick();
     await this.pvp.tick();
+    await this.rps.tick();
     if (!this.closed && this.isAvailable()) sweepLevelRoles(this);
     if (this.activeOrders.size) {
       await Promise.all(this.activeOrders.values());
@@ -2446,6 +2536,7 @@ export class XpEconomy {
 
   async close() {
     this.closed = true;
+    this.rps.close();
     for (const [userId, lease] of this.activeGames) {
       clearTimeout(lease.timer);
       lease.controller.abort();

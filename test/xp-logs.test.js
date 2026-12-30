@@ -115,6 +115,8 @@ describe('Durable configured Discord logs', () => {
       xp: null,
       forum: null,
       quiz: null,
+      personalRolePurchase: null,
+      personalRoleManage: null,
     });
     for (const patch of [
       { gift: '' },
@@ -122,6 +124,8 @@ describe('Durable configured Discord logs', () => {
       { purchase: false },
       { raffle: 'not-a-channel' },
       { quiz: false },
+      { personalRolePurchase: false },
+      { personalRoleManage: 'not-a-channel' },
       { unknown: null },
     ]) {
       expect(() => validateXpSettings('logs', patch, current)).to.throw(
@@ -150,6 +154,30 @@ describe('Durable configured Discord logs', () => {
     }
     expect(error.code).to.equal('LOG_CHANNEL');
     expect(store.settings(guildId, 'logs')).to.deep.equal(before);
+  });
+
+  it('fills missing destinations for legacy settings and preserves configured personal role channels on partial saves', async () => {
+    store.database
+      .prepare(
+        `INSERT INTO xp_settings(guild_id,section,version,value_json,updated_at,updated_by)
+         VALUES (?,'logs',1,?,0,?)`,
+      )
+      .run(guildId, JSON.stringify({ purchase: channelId }), XP_OWNER_ID);
+    const value = store.settings(guildId, 'logs').value;
+    expect(value.personalRolePurchase).to.equal(null);
+    expect(value.personalRoleManage).to.equal(null);
+    expect(value.purchase).to.equal(channelId);
+    await configure({
+      personalRolePurchase: channelId,
+      personalRoleManage: channelId,
+    });
+    await configure({ purchase: null });
+    expect(store.settings(guildId, 'logs').value).to.include({
+      purchase: null,
+      personalRolePurchase: channelId,
+      personalRoleManage: channelId,
+    });
+    expect(records()).to.deep.equal([]);
   });
 
   it('logs first Santa and quiz rewards through the same channel without duplicates or notifications on later wins', async () => {

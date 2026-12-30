@@ -311,6 +311,7 @@ export class XpPersonalRoles {
       const updated = { ...owner, welcomeMessage: message.trim() };
       const saved = this.saveOwner(settings, updated, context.actor.userId);
       this.e.audit(owner.userId, 'personalroles.welcome.edit', {
+        roleId: owner.personalRoleId,
         enabled: Boolean(updated.welcomeMessage),
         dedicatedChannelId: updated.dedicatedChannelId,
       });
@@ -607,6 +608,22 @@ export class XpPersonalRoles {
       this.e.audit(context.actor.userId, 'personalroles.edit', {
         roleId,
         fields: Object.keys(patch),
+        ...(patch.name === undefined
+          ? {}
+          : { previousName: before.name, name: patch.name.trim() }),
+        ...(patch.colors === undefined
+          ? {}
+          : {
+              colors: [
+                patch.colors.primary_color,
+                ...(patch.colors.secondary_color === null
+                  ? []
+                  : [patch.colors.secondary_color]),
+              ],
+            }),
+        ...(patch.icon === undefined
+          ? {}
+          : { iconState: patch.icon === null ? 'removed' : 'updated' }),
       });
       return { changed: true, before };
     });
@@ -929,6 +946,8 @@ export class XpPersonalRoles {
           this.e.audit(owner.userId, 'personalroles.purchase', {
             requestId,
             product,
+            roleId:
+              product === 'quota' ? owner.sharedRoleId : owner.personalRoleId,
             amountXp: quotedCost,
             maxRecipients: updated.maxRecipients,
             hasDedicatedChannel: updated.hasDedicatedChannel,
@@ -1019,6 +1038,7 @@ export class XpPersonalRoles {
         );
       this.e.audit(actorId, 'personalroles.creation', {
         requestId: row.request_id,
+        userId: row.user_id,
         ...result,
       });
       return result;

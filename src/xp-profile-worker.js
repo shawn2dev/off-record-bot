@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
+import { Buffer } from 'node:buffer';
 import { accessSync, constants } from 'node:fs';
 import { Resvg } from '@resvg/resvg-js';
 
@@ -24,17 +25,58 @@ const fonts = [
 for (const font of fonts) accessSync(font, constants.R_OK);
 
 let pending = Promise.resolve();
-function render({ id, svg }) {
+async function render({
+  id,
+  svg,
+  frames = [svg],
+  format = 'png',
+  delays = [],
+}) {
   try {
-    const image = new Resvg(svg, {
+    const options = {
       font: {
-        fontFiles: fonts,
+        fontFiles: format === 'webp' ? [fonts[0]] : fonts,
         loadSystemFonts: false,
         defaultFontFamily: 'Noto Sans KR',
       },
-    }).render();
-    const bytes = Uint8Array.from(image.asPng());
-    process.send({ id, bytes });
+    };
+    let bytes;
+    if (format === 'webp') {
+      const { default: sharp } = await import('sharp');
+      sharp.cache(false);
+      sharp.concurrency(1);
+      let pixels, width, height;
+      for (let index = 0; index < frames.length; index++) {
+        const image = new Resvg(frames[index], options).render();
+        if (!pixels) {
+          width = image.width;
+          height = image.height;
+          pixels = Buffer.alloc(width * height * 4 * frames.length);
+        }
+        pixels.set(image.pixels, index * width * height * 4);
+      }
+      bytes = await sharp(pixels, {
+        raw: {
+          width,
+          height: height * frames.length,
+          channels: 4,
+          pageHeight: height,
+        },
+        limitInputPixels: 8 * 1024 * 1024,
+      })
+        .webp({
+          quality: 40,
+          effort: 0,
+          loop: 1,
+          ...(frames.length > 1
+            ? { delay: delays, mixed: true, minSize: true }
+            : {}),
+        })
+        .toBuffer();
+    } else {
+      bytes = new Resvg(svg, options).render().asPng();
+    }
+    process.send({ id, bytes: Uint8Array.from(bytes) });
   } catch (error) {
     process.send({
       id,

@@ -2,7 +2,7 @@ import { defaultXpSettings } from './xp-settings.js';
 import { validateGameSettings, XP_PVP_GAMES } from './xp-games.js';
 import { roundXpMilli } from './xp.js';
 
-const SCHEMA_VERSION = 36;
+const SCHEMA_VERSION = 37;
 
 function attendanceSummarySql(filter = '') {
   return `
@@ -973,6 +973,49 @@ export function migrateXpDatabase(database, onBalanceRounded) {
           ON xp_personal_role_creations(completed_at)
           WHERE state IN ('completed','refunded','refund_forfeited');
       `);
+    if (version < 37) {
+      if (
+        !database
+          .prepare('PRAGMA table_info(xp_pvp_matches)')
+          .all()
+          .some((column) => column.name === 'test_mode')
+      )
+        database.exec(
+          'ALTER TABLE xp_pvp_matches ADD COLUMN test_mode INTEGER NOT NULL DEFAULT 0;',
+        );
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS xp_rps_rounds (
+          id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          channel_id TEXT NOT NULL, generation INTEGER NOT NULL, reset_version INTEGER NOT NULL,
+          settings_version INTEGER NOT NULL, snapshot_json TEXT NOT NULL,
+          test_mode INTEGER NOT NULL CHECK(test_mode IN (0,1)),
+          state TEXT NOT NULL CHECK(state IN ('choosing','revealing','draw','completed','cancelled')),
+          amount_xp INTEGER NOT NULL CHECK(amount_xp>0),
+          stake_xp INTEGER NOT NULL CHECK(stake_xp>0), fee_xp INTEGER NOT NULL CHECK(fee_xp>=0),
+          reserve_milli INTEGER NOT NULL CHECK(reserve_milli>=0),
+          round_index INTEGER NOT NULL DEFAULT 1, draw_count INTEGER NOT NULL DEFAULT 0,
+          hand TEXT, opponent_hand TEXT, outcome TEXT, result_json TEXT,
+          deadline INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+          CHECK(amount_xp=stake_xp+fee_xp)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS xp_rps_active ON xp_rps_rounds(guild_id,user_id)
+          WHERE state IN ('choosing','revealing','draw');
+        CREATE INDEX IF NOT EXISTS xp_rps_due ON xp_rps_rounds(guild_id,state,deadline);
+      `);
+      const update = database.prepare(
+        "UPDATE xp_settings SET value_json=?, version=version+1 WHERE guild_id=? AND section='games'",
+      );
+      for (const row of database
+        .prepare(
+          "SELECT guild_id,value_json FROM xp_settings WHERE section='games'",
+        )
+        .all()) {
+        const value = JSON.parse(row.value_json);
+        if (Object.hasOwn(value, 'rps')) continue;
+        value.rps = defaultXpSettings('games').rps;
+        update.run(JSON.stringify(value), row.guild_id);
+      }
+    }
     database.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT;`);
   } catch (error) {
     database.exec('ROLLBACK');

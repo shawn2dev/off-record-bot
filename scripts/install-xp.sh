@@ -18,7 +18,7 @@ application=/opt/off-record-xp
 if ! id -u off-record-xp >/dev/null 2>&1; then
   useradd --system --user-group --home-dir /var/lib/off-record-xp --shell /usr/sbin/nologin off-record-xp
 fi
-install -d -m 755 "$application/src" "$application/assets/profile" /usr/local/lib/off-record-xp
+install -d -m 755 "$application/src" "$application/assets/profile" "$application/assets/rps" /usr/local/lib/off-record-xp
 install -d -m 700 -o off-record-xp -g off-record-xp /var/lib/off-record-xp
 install_dependencies=true
 if cmp -s "$project/deploy/xp/package.json" "$application/package.json" &&
@@ -28,6 +28,7 @@ if cmp -s "$project/deploy/xp/package.json" "$application/package.json" &&
 fi
 install -m 644 "$project"/src/xp*.js "$application/src/"
 install -m 644 "$project"/assets/profile/*.ttf "$project"/assets/profile/OFL*.txt "$application/assets/profile/"
+install -m 644 "$project"/assets/rps/*.png "$application/assets/rps/"
 install -m 644 "$project"/deploy/xp/package.json "$project"/deploy/xp/package-lock.json "$application/"
 if [[ "$install_dependencies" == true ]]; then
   npm ci --prefix "$application" --omit=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org

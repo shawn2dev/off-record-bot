@@ -566,6 +566,9 @@ export const XP_KO = Object.freeze({
   trackingUnavailable:
     '아직 이 서버의 활동 기록을 준비하고 있습니다. 잠시 후 다시 시도해 주세요.',
   commandFailure: '명령어를 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+  commandQueueProcessing: '요청을 처리하고 있습니다.',
+  commandQueueWaiting:
+    '이미지·게임 요청이 많아 순서대로 처리하고 있어요. 아직 실행 전이며, 이 요청으로 경험치를 차감하지 않았어요. 잠시만 기다려 주세요.',
   dashboardCommand: '대시보드',
   dashboardDescription: '오프레코드 대시보드 웹페이지를 엽니다.',
   dashboardIntro: '아래 버튼을 눌러 오프레코드 대시보드를 열어 주세요.',
@@ -629,6 +632,9 @@ export const XP_KO = Object.freeze({
     quizReward: '퀴즈 전체 정답 보상',
     quizCompleted: '퀴즈 완수',
     santaReward: '산타 미니게임 성공 보상',
+    personalRolePurchase: '갠역 상점 구매 완료',
+    personalRoleRefund: '갠역 상점 구매 취소',
+    personalRoleManage: '갠역 관리 내역',
   }),
   logFields: Object.freeze({
     actorId: '실행자',
@@ -655,6 +661,42 @@ export const XP_KO = Object.freeze({
     roleIds: '회수 검토 역할',
     rewardRoleIds: '보상 역할',
     attempts: '도전 횟수',
+    personalRoleProduct: '구매 항목',
+    personalRoleAction: '관리 작업',
+    personalRoleState: '처리 결과',
+    personalRoleFields: '변경 항목',
+    personalRolePreviousName: '변경 전 이름',
+    personalRoleName: '변경 후 이름',
+    personalRoleColors: '변경 후 색상',
+    personalRoleIcon: '아이콘',
+    maxRecipients: '나눔 인원 한도',
+    dedicatedChannelId: '전용 채널',
+  }),
+  logPersonalRoleProducts: Object.freeze({
+    promotion: '나눔역 순서 상승',
+    quota: '나눔 인원 한도 추가',
+    channel: '전용 채널 개설',
+    creation: '나눔역 개설',
+  }),
+  logPersonalRoleActions: Object.freeze({
+    'personalroles.edit': '역할 꾸미기',
+    'personalroles.give': '나눔역 지급',
+    'personalroles.remove': '나눔역 회수',
+    'personalroles.welcome.edit': '환영메시지 설정',
+  }),
+  logPersonalRoleStates: Object.freeze({
+    completed: '완료',
+    refunded: '경험치 반환 완료',
+    refund_forfeited: '초기화로 경험치 반환 없음',
+    enabled: '사용',
+    disabled: '사용 안 함',
+    updated: '변경',
+    removed: '삭제',
+  }),
+  logPersonalRoleFields: Object.freeze({
+    name: '이름',
+    colors: '색상',
+    icon: '아이콘',
   }),
   logOperations: Object.freeze({ add: '추가', remove: '제거', set: '설정' }),
   logReasons: Object.freeze({
@@ -697,6 +739,11 @@ export const XP_KO = Object.freeze({
   choiceDescription:
     '맞힐 결과를 선택합니다. 획득 경험치는 사용한 경험치를 포함합니다.',
   games: Object.freeze({
+    rps: {
+      command: '가위바위보',
+      description:
+        '봇과 경험치를 걸고 가위바위보를 합니다. 비기면 묻고 더블을 선택할 수 있습니다.',
+    },
     slots: {
       command: '슬롯',
       description: '슬롯을 돌립니다. 기본 장기 총 지급률은 94%입니다.',
@@ -717,6 +764,47 @@ export const XP_KO = Object.freeze({
     },
   }),
   gameChoices: Object.freeze({ odd: '홀', even: '짝' }),
+  gameTestNotice: '오너 전용 비공개 테스트 · 실제 경험치로 정산됩니다.',
+  gameNpc: '테스트 봇',
+  gameNpcWin: '테스트 봇 승리!',
+  rps: Object.freeze({
+    title: '가위바위보',
+    player: '도전자',
+    hands: Object.freeze({ rock: '바위', scissors: '가위', paper: '보' }),
+    states: Object.freeze({
+      choosing: '너의 선택은?',
+      revealing: '가위! 바위! 보!',
+      draw: '또 똑같잖아?!',
+      win: '내가 이겼다!',
+      lose: '졌다...',
+      drawEnd: '이번 승부는 여기까지!',
+    }),
+    stake: '지금 걸린 경험치',
+    fee: '처음 차감',
+    payout: '획득한 경험치',
+    net: '경험치 변동',
+    possible: '승리하면',
+    selection: (hand) => `내 선택 · ${hand}`,
+    versus: (left, right) => `${left} 대 ${right}!`,
+    eitherStop: '또는 포기',
+    shouts: Object.freeze(['가위!', '바위!', '보!!']),
+    multiplier: (value) => `승리 시 ${numberValue(value)}배`,
+    round: (value) => `${wholeXpNumber(value)}라운드`,
+    choose: '아래에서 하나를 골라!',
+    double: '묻고 더블',
+    stop: '포기',
+    drawHelp:
+      '묻고 더블: 현재 걸린 경험치만큼 추가해 다시 선택합니다. 남은 경험치가 부족하면 가능한 만큼만 추가하며, 추가 차감분은 없습니다.\n포기: 현재 걸린 경험치를 반환하고 최초 차감분만 유지합니다.',
+    timeout: (deadline) =>
+      `<t:${Math.floor(deadline / 1000)}:R>까지 선택하지 않으면 취소하고 최초 차감분까지 반환합니다.`,
+    feeHelp: '처음 사용한 경험치의 6% 차감 · 경험치는 정수 반올림',
+    cancelled: (refund) =>
+      `가위바위보가 취소되었습니다. 최초 차감분을 포함해 ${wholeXpNumber(refund)} xp를 반환했습니다.`,
+    completed: (balance) =>
+      `정산 완료 · 잔여 경험치 ${wholeXpNumber(balance)} xp`,
+    insufficientDouble:
+      '남은 경험치가 없으면 추가 차감 없이 현재 걸린 경험치로 계속합니다.',
+  }),
   pvpVersus: '대',
   pvpCancel: '대결 취소',
   pvpRoll: '주사위 굴리기',

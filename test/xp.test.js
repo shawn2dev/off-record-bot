@@ -523,6 +523,7 @@ describe('XP commands and configuration', () => {
       '돌림판',
       '홀짝',
       '주사위',
+      '가위바위보',
       '갠역관리',
       '경고',
       '경고차감',

@@ -13,6 +13,8 @@ const logColors = Object.freeze({
   xp: 0xf1c40f,
   forum: 0xe67e22,
   quiz: 0x49dccf,
+  personalRolePurchase: 0x24805a,
+  personalRoleManage: 0x3498db,
 });
 export const XP_LOG_KINDS = Object.freeze(Object.keys(logColors));
 const FORUM_NOTICE_KIND = 'forumNotice';
@@ -141,10 +143,22 @@ const fieldValue = (key, value) => {
   if (key === 'roleId') return `<@&${value}>`;
   if (['roleIds', 'rewardRoleIds'].includes(key))
     return value.map((id) => `<@&${id}>`).join(' ');
-  if (key === 'forumId') return `<#${value}>`;
+  if (['forumId', 'dedicatedChannelId'].includes(key)) return `<#${value}>`;
   if (['threshold', 'reactionCount', 'attempts'].includes(key))
     return XP_KO.numberValue(value);
   if (key === 'operation') return XP_KO.logOperations[value];
+  if (key === 'personalRoleProduct')
+    return XP_KO.logPersonalRoleProducts[value];
+  if (key === 'personalRoleAction') return XP_KO.logPersonalRoleActions[value];
+  if (['personalRoleState', 'personalRoleIcon'].includes(key))
+    return XP_KO.logPersonalRoleStates[value];
+  if (key === 'personalRoleFields')
+    return value.map((field) => XP_KO.logPersonalRoleFields[field]).join(', ');
+  if (key === 'personalRoleColors')
+    return value
+      .map((color) => `#${color.toString(16).padStart(6, '0').toUpperCase()}`)
+      .join(' / ');
+  if (key === 'maxRecipients') return XP_KO.numberValue(value);
   if (key === 'forfeited') return XP_KO.logFields.forfeited;
   if (key === 'reason')
     return (

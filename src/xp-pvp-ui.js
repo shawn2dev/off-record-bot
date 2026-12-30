@@ -33,6 +33,8 @@ const controls = (match, action, choices) =>
     .toJSON();
 const title = (match) =>
   `${match.game === 'dice' ? '🎲' : '⚪⚫'} ${XP_KO.games[match.game].command}`;
+const opponent = (match) =>
+  match.testMode ? XP_KO.gameNpc : userMention(match.opponentId);
 const body = (embed, components = []) => ({
   content: '',
   embeds: [compactXpEmbed(embed.toJSON(), { columns: 1 })],
@@ -91,7 +93,7 @@ export function pvpRollingMessage(match) {
         .setColor(0x7654d9),
       [],
       {
-        people: `${userMention(match.creatorId)} ${XP_KO.pvpVersus} ${userMention(match.opponentId)}`,
+        people: `${userMention(match.creatorId)} ${XP_KO.pvpVersus} ${opponent(match)}`,
         filename,
       },
     ),
@@ -110,7 +112,12 @@ export function pvpSelectionReply(match) {
       new EmbedBuilder()
         .setTitle(title(match))
         .setColor(0x7654d9)
-        .setDescription(XP_KO.pvpSelectHelp(match.amountXp)),
+        .setDescription(XP_KO.pvpSelectHelp(match.amountXp))
+        .setFooter({
+          text: match.testMode
+            ? XP_KO.gameTestNotice
+            : XP_KO.pvpWinFee(match.feePercent),
+        }),
     ),
     components: [
       controls(match, 'select', [
@@ -125,9 +132,10 @@ export function pvpSelectionReply(match) {
 export function pvpMessage(match) {
   const embed = new EmbedBuilder().setTitle(title(match)).setColor(0x24805a);
   const components = [];
-  const people = match.opponentId
-    ? `${userMention(match.creatorId)} ${XP_KO.pvpVersus} ${userMention(match.opponentId)}`
-    : userMention(match.creatorId);
+  const people =
+    match.opponentId || match.testMode
+      ? `${userMention(match.creatorId)} ${XP_KO.pvpVersus} ${opponent(match)}`
+      : userMention(match.creatorId);
   if (match.state === 'waiting') {
     embed
       .setDescription(
@@ -159,7 +167,7 @@ export function pvpMessage(match) {
         name: XP_KO.pvpDecisionLabel,
         value: [
           `${userMention(match.creatorId)}: ${match.creatorDouble ? XP_KO.pvpDoubleSelected : XP_KO.pvpChoiceWaiting}`,
-          `${userMention(match.opponentId)}: ${match.opponentDouble ? XP_KO.pvpDoubleSelected : XP_KO.pvpChoiceWaiting}`,
+          `${opponent(match)}: ${match.opponentDouble ? XP_KO.pvpDoubleSelected : XP_KO.pvpChoiceWaiting}`,
           XP_KO.pvpDrawDeadline(match.deadline, match.drawFeePercent),
         ].join('\n'),
       });
@@ -179,7 +187,11 @@ export function pvpMessage(match) {
           ...(!hasDiceResult(match)
             ? [people, XP_KO.pvpAnswer(XP_KO.gameChoices[result.answer])]
             : []),
-          result.winnerId ? XP_KO.pvpWinner(result.winnerId) : XP_KO.pvpDraw,
+          result.winnerId === 'npc'
+            ? XP_KO.gameNpcWin
+            : result.winnerId
+              ? XP_KO.pvpWinner(result.winnerId)
+              : XP_KO.pvpDraw,
         ].join('\n\n'),
       )
       .addFields(
@@ -212,6 +224,12 @@ export function pvpMessage(match) {
         ].join('\n'),
       );
   } else throw new TypeError('Only public PVP states may be rendered.');
+  if (match.testMode) {
+    const footer = embed.data.footer?.text;
+    embed.setFooter({
+      text: [XP_KO.gameTestNotice, footer].filter(Boolean).join('\n'),
+    });
+  }
   return match.game === 'dice'
     ? diceBody(
         embed,

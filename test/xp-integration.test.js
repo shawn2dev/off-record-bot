@@ -171,6 +171,7 @@ describe('Dashboard and bot shared-service integration', () => {
       'wheel',
       'oddEven',
       'dice',
+      'rps',
     ]);
     expect((await call(OTHER, '/api/games/records')).total.wageredXp).to.equal(
       0,

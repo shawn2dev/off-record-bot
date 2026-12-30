@@ -436,13 +436,16 @@ describe('All-in experience amounts', () => {
       }
     });
 
-  it('publishes all-in help and string options only for the requested six commands', () => {
+  it('publishes all-in help and string options for the seven supported commands', () => {
     for (const command of economyCommands()) {
       const option = command.options?.find(
         (item) => item.name === XP_KO.amountOption,
       );
       if (!option) continue;
-      if (commands.includes(command.name)) {
+      if (
+        commands.includes(command.name) ||
+        command.name === XP_KO.games.rps.command
+      ) {
         assert.equal(option.type, ApplicationCommandOptionType.String);
         assert.equal(option.description, XP_KO.allInAmountDescription);
         assert.equal(option.min_length, 1);

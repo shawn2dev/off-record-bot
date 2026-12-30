@@ -7,7 +7,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Events } from 'discord.js';
+import sinon from 'sinon';
 import { XpStore } from '../src/xp-store.js';
+import { XpProfile } from '../src/xp-profile.js';
+import { XP_KO } from '../src/xp-locale-ko.js';
 import { XpAuth } from '../src/xp-auth.js';
 import { activeXpGuild } from '../src/xp-guild-control.js';
 import { runXpRuntime } from '../src/xp-bot.js';
@@ -85,6 +88,83 @@ class FakeClient extends EventEmitter {
 }
 
 describe('Guild-bound runtime replacement', () => {
+  it('shares profile admission across Discord events and rejects waiters before shutdown drains active work', async () => {
+    const store = new XpStore(':memory:');
+    const client = new FakeClient();
+    const finish = Promise.withResolvers();
+    const render = sinon
+      .stub(XpProfile.prototype, 'reply')
+      .callsFake(async () => {
+        await finish.promise;
+        return { content: '' };
+      });
+    let options;
+    const completed = runXpRuntime(
+      {
+        token: 'test-token',
+        guildId: OLD,
+        applicationId: APP,
+        databasePath: ':memory:',
+        nicknamePaused: true,
+      },
+      store,
+      {
+        environment: env,
+        makeClient: () => client,
+        makeApi: async (value) => {
+          options = value;
+          return { close: async () => {} };
+        },
+      },
+    );
+    const interaction = (offset) => ({
+      id: `${((BigInt(Date.now()) - 1420070400000n) << 22n) + offset}`,
+      guildId: OLD,
+      user: { id: XP_OWNER_ID },
+      commandName: XP_KO.profileCommand,
+      isChatInputCommand: () => true,
+      replies: [],
+      async deferReply() {
+        this.deferred = true;
+      },
+      async editReply(response) {
+        this.replies.push(response);
+      },
+    });
+    try {
+      for (let count = 0; count < 10 && !options?.isAvailable(); count++)
+        await setImmediate();
+      expect(options.isAvailable()).to.equal(true);
+      client.emit(Events.InteractionCreate, interaction(1n));
+      for (let count = 0; count < 10 && !render.called; count++)
+        await setImmediate();
+      expect(render.callCount).to.equal(1);
+      const waiting = interaction(2n);
+      client.emit(Events.InteractionCreate, waiting);
+      await setImmediate();
+      expect(waiting.deferred).to.equal(true);
+      expect(render.callCount).to.equal(1);
+      options.onGuildChanged();
+      for (let count = 0; count < 10 && !waiting.replies.length; count++)
+        await setImmediate();
+      expect(waiting.replies[0].content).to.equal(
+        XP_KO.errors.COMMAND_QUEUE_CLOSED,
+      );
+      expect(render.callCount).to.equal(1);
+      finish.resolve();
+      await completed;
+      expect(client.destroyed).to.equal(true);
+    } finally {
+      finish.resolve();
+      options?.onGuildChanged();
+      try {
+        await completed;
+      } finally {
+        render.restore();
+      }
+    }
+  });
+
   it('records an escaped interaction rejection and continues serving subsequent commands', async () => {
     const store = new XpStore(':memory:');
     const client = new FakeClient();

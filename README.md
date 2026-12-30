@@ -1146,7 +1146,7 @@ Odd/even and dice are Discord-only PVP duels, not solo probability-table games.
 other member to guess it. `/주사위` invites one other member, then rolls two
 independent dice. Both participants escrow the same stake. Self-joining and
 competing challengers cannot cause duplicate charges or settlements.
-Each member may run only one game across slots, wheel, odd/even and dice.
+Each member may run only one game across slots, wheel, odd/even, dice and RPS.
 Creating or joining a duel checks both persistent matches and in-flight solo
 presentations before any debit. Waiting, private selection, draw decisions and
 dice presentation all block another game for that member; other members remain
@@ -1209,7 +1209,7 @@ Matches, escrow, private choices, consent, deadlines and delivery retries surviv
 restarts. Final settlement creates one historical round per participant; tied
 rerolls do not inflate personal play counts. A duel therefore contributes one
 play to each personal record and two participant plays to the server aggregate.
-Member departure/reset or game disable cancels and refunds pending matches.
+Member departure/reset or game disable cancels and refunds ordinary pending matches.
 Other rules retain their creation-time snapshot. Ordinary public bot messages
 can be edited after interaction tokens expire, and delivery failures do not undo
 settlement.
@@ -1226,10 +1226,72 @@ matches, settings, financial rounds or receipts. Back up before upgrading;
 schema-v10 code cannot open a v11 database. Existing active matches also enforce
 the new per-member game limit after restart.
 
+### PvE rock paper scissors and private game testing (schema v37)
+
+`/가위바위보` starts a button-driven PvE game. Each choice independently samples
+win, loss or draw with probability 1/3 and derives a consistent opponent hand.
+The initial maximum wager defaults to 10,000 XP; `winMultiplierMilli` defaults
+to 2,000 (2x) and is configurable alongside the initial limit in the dashboard.
+The game starts **disabled**, allowing the owner to test privately before release.
+
+The fixed 6% initial fee is deducted from the submitted wager, using existing
+whole-XP rounding. A 1,000 XP wager escrows 940 XP after a 60 XP fee: a default
+win pays 1,880 XP, a loss pays zero, and **포기** after a draw returns 940 XP.
+**묻고 더블** adds up to the current net stake, limited by available whole XP
+and safe balance/payout capacity, without another fee. It returns to hand
+selection. Like dice, the initial configured limit does not cap later doubles.
+With no available XP, play can continue at the existing stake without another
+debit. Repeated draws remain one historical game, including all contributions
+and the initial fee when calculating net profit.
+
+Choosing/draw decisions expire after five minutes. Cancellation, restart,
+shutdown, member reset/departure or pre-settlement rendering/delivery failure
+refund all contributions **including the initial fee**, exactly once.
+Member reset rules still prevent payment into a replacement account epoch.
+Committed wins/losses are final: a later delivery error is logged and never adds
+another payout or refund. Persistent reservations protect both refund and maximum
+winning-payout capacity while other XP operations continue.
+
+Cards are 1,200x700 quality-40 WebP attachments, matching the landscape profile
+aspect ratio; Discord's actual display size remains client-dependent. Each hand
+uploads one three-frame animation: a 700-ms comic shout, a 1,500-ms hand reveal,
+then a 2,200-ms final frame. The animation plays once and freezes on its result.
+The final content/button edit retains that attachment rather than uploading
+another image. Choosing and post-double cards are static WebP. The avatar is
+centered except during hand reveal, which adds the compact fist/V/palm sticker.
+Winner-only confetti and loser-only rain are static. Poses 4/7 are mirrored.
+Numbered character crops come from the supplied nine-panel artwork, with panel
+dividers, paper gaps, white fringe and artificial floor shadows removed;
+regenerate from the original with
+`node scripts/build-rps-art.mjs /path/to/banana.png`.
+Avatars and native rendering reuse the profile service's bounded queue. WebP
+encoding uses sharp in a fresh child with only the Korean font, one encoder
+thread and no sharp cache. The child exits before its request resolves, releasing
+native memory before another command can render; ordinary profile PNG rendering
+keeps its existing fonts/cache behavior. Frames are capped at three and at
+32 MiB of raw pixels per job. Files omit attachment descriptions/ALT.
+Settlement commits before revealing the opponent hand, so leaving or resetting
+after seeing a losing hand cannot turn a committed loss into a cancellation.
+
+All game commands remain registered when disabled. Nonowners receive an ephemeral
+disabled error. The owner can still play, but all replies and game-table buttons
+remain ephemeral. Disabled odd/even and dice use a private NPC opponent with
+automatic NPC consent to dice doubles; no NPC member/account is created and no
+channel-message publisher is called. **Tests use real owner XP and records.**
+A test round remains private even if its setting is enabled before it finishes.
+Enabled games retain their existing public behavior and access restrictions.
+
+Game settings use keyboard-accessible tabs and preserve edits across switches.
+Schema v37 adds RPS escrow and the PvP test-mode marker, preserving existing
+game configuration and financial records. Back up the DB, deploy this backend
+before the matching dashboard, rebuild standalone dashboard assets and
+re-register slash commands. Schema-v36 binaries cannot reopen a v37 database;
+do not roll back by replacing a live database with an older backup.
+
 ### Lifetime game records
 
 Personal records retain the all-game total at the top and group per-game
-statistics into **PVE** (slots and wheel) and **PVP** (odd/even and dice) in both
+statistics into **PVE** (slots, wheel and RPS) and **PVP** (odd/even and dice) in both
 Discord and the dashboard. New PVP records use actual two-player settlement;
 historical solo odd/even and dice records remain included without rewriting.
 Discord renders the all-game total, PVE and PVP as full-width stacked sections,
@@ -1504,6 +1566,34 @@ samples plus the current frame instead of thirty full RGBA frames (roughly
 process or network request is created, and animation bytes, timing, outcomes
 and settlement boundaries remain unchanged. Aborted animations stop at the next
 render step, before an expired presentation can reveal an unsettled wager.
+The Discord runtime shares a single heavy-command admission queue across profile
+and attendance cards, game commands, game-play components and slot odds images.
+One request runs at a time, with at most ten waiting and a 30-second admission
+deadline. The slot is
+held through rendering, animation and final delivery, not while waiting for the
+player's next button press. Admission happens after Discord acknowledgement but
+before game execution or XP reservation/debit; overflow, expiry and shutdown do
+not start the queued game. Availability and Discord data epochs are checked again
+after admission. Text-only records, rankings, moderation, shop actions and PvP
+cancellation bypass this queue.
+If the game's enabled/disabled setting changes while waiting, the request must
+be resubmitted so its public/private test visibility cannot change underneath it.
+Existing game decision deadlines are not extended; expired buttons follow the
+game's normal cancellation/settlement rules rather than executing a stale action.
+
+After five seconds in the queue, a request receives one ephemeral waiting notice.
+For a deferred new response, the runtime first edits its original response to a
+generic processing placeholder so Discord cannot inherit public visibility for
+the first follow-up. Component updates never replace the existing game card with
+that placeholder. These notices add no polling, rendering or financial writes;
+only delayed requests add a follow-up and, for new responses, one placeholder edit.
+Final image responses clear the placeholder. In-flight notice delivery completes
+before execution or rejection, preventing late edits from replacing the result.
+Notice failures are diagnosed without discarding the request. Runtime shutdown
+rejects pending requests; guild switching cancels waiters before draining active
+work. This bounds concurrent command-driven image work, not total process RSS or
+background/API work, and does not change the service memory limit or guarantee
+that unrelated leaks or native allocations cannot exhaust memory.
 The existing one-second runtime tick records `EVENT_LOOP_DELAY` when a
 100-ms-resolution event-loop sample reaches 350 ms, including process RSS.
 These bounded diagnostics distinguish observed local stalls from interaction
@@ -2071,9 +2161,17 @@ such as `/구매관리`.
 ### Configurable Discord logs
 
 The dashboard's server-operation **로그 설정** page (`#/admin/logs`) assigns
-one optional text/announcement channel to each log type. The four types are
+one optional text/announcement channel to each log type. The types include
 role purchases (completed or refunded), timed raffles (result or cancellation),
 experience gifts and administrator experience adjustments (add/remove/set).
+Forum rewards, quiz/Santa completions and rewards, personal-role shop purchases,
+and personal-role management have separate destinations.
+Personal-role purchase logs cover completed or refunded promotion, recipient
+quota, dedicated-channel and shared-role creation purchases. Management logs
+cover role names/colors/icons, shared-role grants/revocations and welcome-message
+settings. They reuse successful audit events and the existing durable delivery
+queue; failed, rolled-back and replayed purchases do not create success logs.
+Icons are described by their change status, never by image data.
 Role-wide adjustments emit one summary rather than one message per member.
 Start, join, pending, review and rejected requests do not produce these logs.
 Existing dashboard audit history remains unchanged.
@@ -2102,7 +2200,7 @@ guild's text/announcement channels in category/channel order, including an
 explicit `sendable` flag. Threads, forums, voice channels and other guilds are
 not valid targets. A fresh permission check is required when saving or sending:
 the bot needs View Channel, Send Messages and Embed Links. Several log types
-may share one channel. All four settings default to `null` (off); no historical
+may share one channel. All destinations default to `null` (off); no historical
 events are replayed when a channel is enabled.
 
 Schema v9 adds `xp_log_deliveries` without modifying existing tables or balances.

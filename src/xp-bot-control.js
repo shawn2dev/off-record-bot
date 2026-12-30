@@ -1,6 +1,7 @@
 import { XP_OWNER_ID } from './xp-settings.js';
 import { XpError } from './xp-errors.js';
 import { cancelGuildPvp } from './xp-pvp.js';
+import { cancelGuildRps } from './xp-rps.js';
 
 const fail = (code) => {
   throw new XpError(code);
@@ -50,7 +51,7 @@ export class XpBotControl {
       return this.e.store.transaction(() => {
         if (this.status().version !== version) fail('SETTINGS_CONFLICT');
         const timestamp = this.e.clock();
-        const cancelled = { orders: 0, pvp: 0, raffles: 0 };
+        const cancelled = { orders: 0, pvp: 0, rps: 0, raffles: 0 };
         if (paused) {
           for (const order of orders) {
             const fresh = this.e.order(order.id);
@@ -66,6 +67,12 @@ export class XpBotControl {
             }
           }
           cancelled.pvp = cancelGuildPvp(
+            this.e.store,
+            this.e.guildId,
+            timestamp,
+            'BOT_PAUSED',
+          );
+          cancelled.rps = cancelGuildRps(
             this.e.store,
             this.e.guildId,
             timestamp,

@@ -42,9 +42,11 @@ import {
   CASINO_BAN_ROLE_ID,
   SLOT_ANIMATION_FRAME_COUNT,
   XP_PVP_GAMES,
+  XP_GAMES,
 } from './xp-games.js';
 import { WHEEL_ANIMATION_MS } from './xp-wheel-image.js';
 import { XpError } from './xp-errors.js';
+import { XpCommandQueue } from './xp-command-queue.js';
 import { recordXpDiagnostic } from './xp-audit.js';
 import { isQuizInteraction, quizCommand } from './xp-quiz.js';
 import {
@@ -77,6 +79,12 @@ import {
 } from './xp-economy-ui.js';
 import { readXpApiConfig, startXpApi } from './xp-api.js';
 import { readXpOwnerId } from './xp-settings.js';
+import { XP_OWNER_ID } from './xp-settings.js';
+import {
+  isRpsInteraction,
+  parseRpsButton,
+  handleRpsInteraction,
+} from './xp-rps-ui.js';
 import { XpHosting, recoverHostingRestore } from './xp-hosting.js';
 import { editFinalXpReply, isTransientReplyError } from './xp-replies.js';
 import {
@@ -444,6 +452,7 @@ export function handleXpInteraction(
   economy = null,
   runtimeContext = () => ({}),
   profile = null,
+  commandQueue = null,
 ) {
   return withXpLogSource(interaction, () =>
     executeXpInteraction(
@@ -454,6 +463,7 @@ export function handleXpInteraction(
       economy,
       runtimeContext,
       profile,
+      commandQueue,
     ),
   );
 }
@@ -466,6 +476,7 @@ async function executeXpInteraction(
   economy = null,
   runtimeContext = () => ({}),
   profile = null,
+  commandQueue = null,
 ) {
   const startedAt = Date.now();
   if (isSanctionInteraction(interaction)) {
@@ -541,21 +552,60 @@ async function executeXpInteraction(
       (isEconomyComponent && interaction.customId.startsWith('xe:casino:'))) &&
     interaction.customId.split(':')[2] === interaction.user.id &&
     interaction.message?.flags?.has(MessageFlags.Ephemeral);
+  const gameCommand =
+    isCommand &&
+    XP_GAMES.find(
+      (game) => XP_KO.games[game].command === interaction.commandName,
+    );
+  const rpsButton = parseRpsButton(interaction.customId);
+  const disabledGame = Boolean(
+    (gameCommand || isRpsInteraction(interaction)) &&
+    !store.settings(tracker.guildId, 'games').value[gameCommand || 'rps']
+      .enabled,
+  );
+  const privateGameComponent = Boolean(
+    isEconomyComponent &&
+    /^xe:(p:|rps:|slot-table:|wheel-table:)/.test(interaction.customId) &&
+    interaction.message?.flags?.has(MessageFlags.Ephemeral),
+  );
+  const updateRps = Boolean(
+    rpsButton?.userId === interaction.user.id &&
+    (!disabledGame || privateGameComponent),
+  );
+  const updatePrivatePvp =
+    privateGameComponent && /^xe:p:/.test(interaction.customId);
+  const heavyCommand = Boolean(
+    gameCommand ||
+    (isCommand &&
+      [XP_KO.profileCommand, XP_KO.attendanceCommand].includes(
+        interaction.commandName,
+      )) ||
+    /^xe:(rps:|p:(select|join|decide):|slot-table:)/.test(
+      interaction.customId ?? '',
+    ),
+  );
   if (!isCommand && !isRankingButton && !isProfileButton && !isEconomyComponent)
     return;
   interaction.xpFinalResponse = false;
   let reconcileReply = false;
+  let queuePlaceholder = false;
+  const prepareReply = (response) =>
+    queuePlaceholder &&
+    typeof response === 'object' &&
+    response.content === undefined
+      ? { content: '', ...response }
+      : response;
   const finalReply = async (response, { error = false } = {}) => {
     interaction.xpFinalResponse = true;
     const message =
-      updateGiftPage && error
+      (updateGiftPage || updateRps || updatePrivatePvp) && error
         ? await interaction.followUp({
             ...(typeof response === 'string'
               ? { content: response }
               : response),
             flags: MessageFlags.Ephemeral,
           })
-        : await editFinalXpReply(interaction, response, {
+        : await editFinalXpReply(interaction, prepareReply(response), {
             reconcile: reconcileReply,
             onRetry: (error, attempt) =>
               diagnostic(
@@ -610,8 +660,12 @@ async function executeXpInteraction(
   }
   let settledGame = null;
   let gameReplySent = false;
+  let releaseCommand;
   try {
     const ephemeral =
+      disabledGame ||
+      privateGameComponent ||
+      Boolean(rpsButton && rpsButton.userId !== interaction.user.id) ||
       interaction.ephemeral === true ||
       isShopInteraction ||
       (isCommand &&
@@ -628,7 +682,8 @@ async function executeXpInteraction(
     setXpLogSourceVisibility(Boolean(ephemeral));
     const acknowledgeHere = !interaction.deferred && !interaction.replied;
     if (acknowledgeHere) {
-      if (updateShop || updateGiftPage) await interaction.deferUpdate();
+      if (updateShop || updateGiftPage || updateRps || updatePrivatePvp)
+        await interaction.deferUpdate();
       else
         await interaction.deferReply(
           ephemeral ? { flags: MessageFlags.Ephemeral } : undefined,
@@ -654,7 +709,54 @@ async function executeXpInteraction(
       return;
     }
     assertXpDiscordEpoch(store.database, tracker.guildId, interaction);
+    if (disabledGame && interaction.user.id !== XP_OWNER_ID)
+      throw new XpError('DISABLED');
+    if (commandQueue && heavyCommand) {
+      phase = 'queue';
+      releaseCommand = await commandQueue.acquire({
+        onWait: async () => {
+          if (
+            !(updateShop || updateGiftPage || updateRps || updatePrivatePvp)
+          ) {
+            // The first follow-up after deferReply otherwise inherits its visibility.
+            await interaction.editReply({
+              content: XP_KO.commandQueueProcessing,
+              allowedMentions: { parse: [] },
+            });
+            queuePlaceholder = true;
+          }
+          await interaction.followUp({
+            content: XP_KO.commandQueueWaiting,
+            flags: MessageFlags.Ephemeral,
+            allowedMentions: { parse: [] },
+          });
+        },
+        onWaitError: (error) =>
+          diagnostic(
+            { code: 'COMMAND_QUEUE_NOTICE_FAILED', level: 'warning' },
+            error,
+          ),
+      });
+      if (isStopping()) throw new XpError('COMMAND_QUEUE_CLOSED');
+      if (interaction.guildId !== tracker.guildId || !tracker.active)
+        throw new XpError('UNAVAILABLE');
+      assertXpDiscordEpoch(store.database, tracker.guildId, interaction);
+      if (
+        gameCommand &&
+        !store.settings(tracker.guildId, 'games').value[gameCommand].enabled !==
+          disabledGame
+      )
+        throw new XpError('COMMAND_QUEUE_CHANGED');
+      phase = 'execute';
+    }
     const timestamp = Date.now();
+    if (economy && isRpsInteraction(interaction)) {
+      await handleRpsInteraction(economy, interaction, {
+        images: profile,
+        reply: finalReply,
+      });
+      return;
+    }
     if (
       economy &&
       (isEconomyComponent || isEconomyCommand(interaction.commandName))
@@ -668,7 +770,7 @@ async function executeXpInteraction(
             })) {
               if (isStopping() || signal.aborted) return false;
               stage = 'upload';
-              const message = await interaction.editReply(frame);
+              const message = await interaction.editReply(prepareReply(frame));
               if (result.game === 'slots') {
                 stage = 'acknowledgement';
                 uploadedSlotAttachment(result, message);
@@ -802,7 +904,14 @@ async function executeXpInteraction(
     const primary = diagnostic({}, error);
     recorded = true;
     if (error.code === 'REPLY_DELIVERY_FAILED') throw error;
-    if (!isStopping()) {
+    if (
+      !isStopping() ||
+      [
+        'COMMAND_QUEUE_CLOSED',
+        'COMMAND_QUEUE_TIMEOUT',
+        'COMMAND_QUEUE_FULL',
+      ].includes(error.code)
+    ) {
       const response = {
         content: settledGame
           ? `${XP_KO.gameAnimationInterrupted}\n${XP_KO.gameCompactResult({
@@ -848,6 +957,7 @@ async function executeXpInteraction(
       );
     }
   } finally {
+    releaseCommand?.();
     if (!recorded)
       diagnostic({
         code:
@@ -976,6 +1086,7 @@ export async function runXpRuntime(
         error,
       ),
   });
+  const commandQueue = new XpCommandQueue();
   const economyAvailable = () =>
     tracker.active && !stopping && client.isReady();
   const isAvailable = () => economyAvailable() && !switching;
@@ -999,6 +1110,7 @@ export async function runXpRuntime(
     pause: async (drain) => {
       if (hosting?.busy) throw new XpError('HOST_BUSY');
       switching = true;
+      commandQueue.cancelPending();
       await drain();
       await Promise.allSettled([...interactions]);
       await economy.idle();
@@ -1009,6 +1121,7 @@ export async function runXpRuntime(
   });
   const stopRuntime = async () => {
     stopping = true;
+    commandQueue.close();
     discord.invalidateReadCache();
     clearInterval(timer);
     clearInterval(workerTimer);
@@ -1406,6 +1519,7 @@ export async function runXpRuntime(
         switching,
       }),
       profile,
+      commandQueue,
     );
     interactions.add(task);
     void task.then(

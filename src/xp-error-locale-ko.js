@@ -135,6 +135,14 @@ export const XP_ERRORS_KO = Object.freeze({
   EMBED_UNCERTAIN:
     '게시 완료 여부를 확인하지 못했습니다. Discord 채널에 이미 게시되었는지 확인한 뒤 재시도해 주세요.',
   PROFILE_BUSY: '프로필 생성 요청이 많습니다. 잠시 후 다시 시도해 주세요.',
+  COMMAND_QUEUE_FULL:
+    '이미지·게임 요청 대기열이 가득 찼어요. 이 요청은 실행하지 않았습니다. 잠시 후 다시 시도해 주세요.',
+  COMMAND_QUEUE_TIMEOUT:
+    '요청이 많아 30초 안에 시작하지 못했어요. 이 요청은 실행하지 않았습니다. 잠시 후 다시 시도해 주세요.',
+  COMMAND_QUEUE_CLOSED:
+    '봇의 종료 또는 서버 전환으로 대기 중인 요청을 실행하지 않았어요. 잠시 후 다시 시도해 주세요.',
+  COMMAND_QUEUE_CHANGED:
+    '대기 중 게임의 활성화 설정이 바뀌어 요청을 실행하지 않았어요. 명령어를 다시 실행해 주세요.',
   PROFILE_ROLES_MISSING:
     '히든 역할 구간의 기준 역할을 찾을 수 없습니다. 관리자에게 문의해 주세요.',
   PROFILE_TIERS_MISSING:
@@ -246,6 +254,12 @@ export const XP_ERRORS_KO = Object.freeze({
   ROLE_ALREADY_GRANTED:
     '현재 역할을 보유 중이므로 사용 경험치를 반환할 수 없습니다.',
   DISABLED: '현재 비활성화된 기능입니다.',
+  RPS_DISCORD_ONLY:
+    '가위바위보는 디스코드의 /가위바위보 명령어로 이용해 주세요.',
+  RPS_NOT_FOUND: '가위바위보 게임을 찾을 수 없습니다.',
+  RPS_CLOSED: '이미 종료되었거나 현재 단계에서 사용할 수 없는 게임입니다.',
+  RPS_CANCELLED:
+    '이미지 표시 오류로 게임을 취소하고 사용 경험치와 최초 차감분을 반환했습니다.',
   INVALID_BET: '최소·최대 참여 범위 안의 정수 경험치를 입력해 주세요.',
   PVP_DISCORD_ONLY:
     '홀짝과 주사위는 서버원끼리 대결하는 게임입니다. 디스코드 봇 명령어로 시작해 주세요.',

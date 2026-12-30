@@ -722,9 +722,11 @@ describe('Actual two-player games, escrow and durable settlement', () => {
       db.prepare(`SELECT * FROM "${name}"`).all(),
     );
     const version = store.settings(guildId, 'games').version;
-    db.exec('DROP TABLE xp_pvp_matches; PRAGMA user_version=9;');
+    db.exec(
+      'DROP TABLE xp_pvp_matches; DROP TABLE xp_rps_rounds; PRAGMA user_version=9;',
+    );
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 32);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 37);
     assert.deepEqual(
       tables.map(({ name }) => db.prepare(`SELECT * FROM "${name}"`).all()),
       before,
@@ -1510,7 +1512,7 @@ describe('Actual two-player games, escrow and durable settlement', () => {
     const match = await create('oddEven', 100);
     const db = store.database;
     db.exec(
-      'ALTER TABLE xp_pvp_matches DROP COLUMN animation_pending; ALTER TABLE xp_pvp_matches DROP COLUMN animation_until; PRAGMA user_version=10;',
+      'ALTER TABLE xp_pvp_matches DROP COLUMN animation_pending; ALTER TABLE xp_pvp_matches DROP COLUMN animation_until; ALTER TABLE xp_pvp_matches DROP COLUMN test_mode; DROP TABLE xp_rps_rounds; PRAGMA user_version=10;',
     );
     const before = db.prepare('SELECT * FROM xp_pvp_matches').all();
     const tables = db
@@ -1522,13 +1524,14 @@ describe('Actual two-player games, escrow and durable settlement', () => {
       db.prepare(`SELECT * FROM "${name}"`).all(),
     );
     migrateXpDatabase(db);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 32);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 37);
     const migrated = db.prepare('SELECT * FROM xp_pvp_matches').all();
     assert.deepEqual(
       migrated.map((person) => {
         const row = { ...person };
         delete row.animation_pending;
         delete row.animation_until;
+        delete row.test_mode;
         return row;
       }),
       before.map((row) => ({ ...row })),
@@ -1550,7 +1553,7 @@ describe('Actual two-player games, escrow and durable settlement', () => {
   it('rolls back all schema11 changes if its second column alteration fails', () => {
     const db = store.database;
     db.exec(
-      'ALTER TABLE xp_pvp_matches DROP COLUMN animation_pending; PRAGMA user_version=10;',
+      'ALTER TABLE xp_pvp_matches DROP COLUMN animation_pending; ALTER TABLE xp_pvp_matches DROP COLUMN test_mode; DROP TABLE xp_rps_rounds; PRAGMA user_version=10;',
     );
     const columns = db.prepare('PRAGMA table_info(xp_pvp_matches)').all();
     assert.throws(() => migrateXpDatabase(db), /duplicate column/);

@@ -15,6 +15,8 @@ const protectedUsers = `
     WHERE state IN ('waiting','selection','draw') AND created_at < ?
   UNION SELECT guild_id,opponent_id FROM xp_pvp_matches
     WHERE state IN ('waiting','selection','draw') AND created_at < ?
+  UNION SELECT guild_id,user_id FROM xp_rps_rounds
+    WHERE state IN ('choosing','revealing','draw') AND created_at < ?
   UNION SELECT guild_id,user_id FROM xp_casino_bans
     WHERE state='removing' AND created_at < ?
   UNION SELECT guild_id,actor_id FROM xp_timed_raffles
@@ -82,7 +84,7 @@ function remove(database, table, ids) {
 
 export function archiveXpHistory(database, timestamp) {
   const cutoff = timestamp - HISTORY_RETENTION_MS;
-  const protectedParams = Array(5).fill(cutoff);
+  const protectedParams = Array(6).fill(cutoff);
   const protectedMembers = new Set(
     database
       .prepare(protectedUsers)

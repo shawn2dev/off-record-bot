@@ -3,7 +3,29 @@ import { XpError } from './xp-errors.js';
 import { XP_KO } from './xp-locale-ko.js';
 import { roundXpMilli } from './xp.js';
 
-export const XP_GAMES = Object.freeze(['slots', 'wheel', 'oddEven', 'dice']);
+export const XP_GAMES = Object.freeze([
+  'slots',
+  'wheel',
+  'oddEven',
+  'dice',
+  'rps',
+]);
+
+export const RPS_FEE_PERCENT = 6;
+export const RPS_HANDS = Object.freeze(['rock', 'scissors', 'paper']);
+
+export function drawRps(hand, rng = randomInt) {
+  const index = RPS_HANDS.indexOf(hand);
+  if (index < 0) throw new XpError('INVALID_CHOICE');
+  const outcome = ['win', 'lose', 'draw'][randomIndex(3, rng)];
+  return {
+    outcome,
+    opponentHand:
+      RPS_HANDS[
+        (index + (outcome === 'win' ? 1 : outcome === 'lose' ? 2 : 0)) % 3
+      ],
+  };
+}
 export const CASINO_BAN_ROLE_ID = '1580968574577803284';
 export const XP_PVP_GAMES = Object.freeze(['oddEven', 'dice']);
 export const GAME_ANIMATION_FRAME_COUNT = 4;
@@ -141,6 +163,16 @@ export function basicOutcomes(game, targetRtp = 94) {
 }
 
 export function defaultGameSettings(game) {
+  if (game === 'rps')
+    return {
+      enabled: false,
+      mode: 'pve',
+      minBetXp: 1,
+      maxBetXp: 10000,
+      winMultiplierMilli: 2000,
+      allowedRoleIds: [],
+      allowedChannelIds: [],
+    };
   if (XP_PVP_GAMES.includes(game))
     return {
       enabled: true,
@@ -340,6 +372,33 @@ export function slotOdds(config, amount) {
 
 export function validateGameSettings(game, value) {
   const baseline = defaultGameSettings(game);
+  if (game === 'rps') {
+    if (
+      !value ||
+      Object.keys(value).some((key) => !Object.hasOwn(baseline, key)) ||
+      typeof value.enabled !== 'boolean' ||
+      value.mode !== 'pve' ||
+      !Number.isSafeInteger(value.minBetXp) ||
+      !Number.isSafeInteger(value.maxBetXp) ||
+      value.minBetXp < 1 ||
+      value.maxBetXp > 1000000 ||
+      value.minBetXp > value.maxBetXp ||
+      !Number.isSafeInteger(value.winMultiplierMilli) ||
+      value.winMultiplierMilli < 1000 ||
+      value.winMultiplierMilli > 1000000 ||
+      ['allowedRoleIds', 'allowedChannelIds'].some(
+        (key) =>
+          !Array.isArray(value[key]) ||
+          value[key].length > 100 ||
+          new Set(value[key]).size !== value[key].length ||
+          value[key].some(
+            (id) => typeof id !== 'string' || !/^\d{17,20}$/.test(id),
+          ),
+      )
+    )
+      throw new XpError('INVALID_SETTINGS');
+    return value;
+  }
   const pvp = XP_PVP_GAMES.includes(game);
   if (
     !value ||
@@ -497,6 +556,7 @@ export function drawGame(
   visualRng = randomInt,
   previousWheelFirst,
 ) {
+  if (game === 'rps') throw new XpError('RPS_DISCORD_ONLY');
   if (XP_PVP_GAMES.includes(game)) throw new XpError('PVP_DISCORD_ONLY');
   if (
     !Number.isSafeInteger(amount) ||

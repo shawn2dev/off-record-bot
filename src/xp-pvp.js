@@ -127,6 +127,7 @@ export class XpPvp {
       messageId: row.message_id,
       game: row.game,
       state: row.state,
+      testMode: Boolean(row.test_mode),
       amountXp: row.amount_xp,
       creatorId: row.creator_id,
       opponentId: row.opponent_id,
@@ -169,6 +170,7 @@ export class XpPvp {
     else if (!this.validMembers(row))
       cancelMatch(this.e.store, row, this.e.clock(), 'MEMBER_CHANGED');
     else if (
+      !row.test_mode &&
       !this.e.store.settings(this.e.guildId, 'games').value[row.game].enabled
     )
       cancelMatch(this.e.store, row, this.e.clock(), 'DISABLED');
@@ -208,6 +210,8 @@ export class XpPvp {
       fail('INVALID_TRANSACTION');
     if (action === 'pvp.create') return this.create(actor, input);
     const initial = this.get(input.id);
+    if (initial.test_mode && actor.userId !== initial.creator_id)
+      fail('PVP_OWNER_ONLY');
     if (action === 'pvp.join' && actor.userId === initial.creator_id)
       fail('PVP_SELF');
     if (
@@ -250,7 +254,7 @@ export class XpPvp {
         this.phase(row, input, ['selection']);
         if (row.game !== 'oddEven' || !['odd', 'even'].includes(input.choice))
           fail('INVALID_CHOICE');
-        if (this.advance(row))
+        if (this.advance(row)) {
           this.db
             .prepare(
               `
@@ -264,6 +268,15 @@ export class XpPvp {
               this.e.clock(),
               row.id,
             );
+          if (row.test_mode) {
+            const guess = this.e.rng(2);
+            if (![0, 1].includes(guess)) fail('INVALID_RANDOM');
+            this.settle(
+              this.get(row.id),
+              ['odd', 'even'][guess] === input.choice ? 'npc' : row.creator_id,
+            );
+          }
+        }
       } else if (action === 'pvp.join') {
         if (actor.userId === row.creator_id) fail('PVP_SELF');
         this.phase(row, input, ['waiting']);
@@ -351,11 +364,15 @@ export class XpPvp {
       !/^\d{17,20}$/.test(input.channelId)
     )
       fail('INVALID_BET');
-    await this.e.discord.pvpChannel(input.channelId, input.game);
+    const config = this.e.store.settings(this.e.guildId, 'games').value[
+      input.game
+    ];
+    const testMode = this.e.gameTestMode(config, actor.userId);
+    if (!testMode) await this.e.discord.pvpChannel(input.channelId, input.game);
     return this.commit('pvp.create', actor, input, () => {
       const settings = this.e.store.settings(this.e.guildId, 'games');
       const config = settings.value[input.game];
-      if (!config.enabled) fail('DISABLED');
+      const privateTest = this.e.gameTestMode(config, actor.userId);
       this.access(actor, config);
       if (
         config.allowedChannelIds.length &&
@@ -413,6 +430,12 @@ export class XpPvp {
         game: input.game,
         amountXp: amount,
       });
+      if (privateTest) {
+        this.db
+          .prepare('UPDATE xp_pvp_matches SET test_mode=1 WHERE id=?')
+          .run(id);
+        if (input.game === 'dice') this.roll(this.get(id));
+      }
       return { id };
     });
   }
@@ -497,7 +520,7 @@ export class XpPvp {
     if (creator !== opponent)
       this.settle(
         this.get(row.id),
-        creator > opponent ? row.creator_id : row.opponent_id,
+        creator > opponent ? row.creator_id : (row.opponent_id ?? 'npc'),
       );
     else {
       const config = JSON.parse(row.snapshot_json);
@@ -515,6 +538,10 @@ export class XpPvp {
           this.e.clock(),
           row.id,
         );
+      if (row.test_mode)
+        this.db
+          .prepare('UPDATE xp_pvp_matches SET opponent_double=1 WHERE id=?')
+          .run(row.id);
     }
   }
 
@@ -541,7 +568,7 @@ export class XpPvp {
     const result = {
       type: winnerId ? 'win' : 'draw',
       winnerId,
-      feeXp: (fee * (winnerId ? 1 : 2)) / 1000,
+      feeXp: (fee * (winnerId ? 1 : payouts.length)) / 1000,
       ...(row.game === 'oddEven' ? { answer: row.creator_choice } : {}),
       payouts: payouts.map(({ userId, payoutMilli, netXp }) => ({
         userId,
@@ -594,6 +621,7 @@ export class XpPvp {
           row.settings_version,
           JSON.stringify({
             ...config,
+            testMode: Boolean(row.test_mode),
             matchId: row.id,
             rolls: JSON.parse(row.rolls_json),
             result,
@@ -621,6 +649,22 @@ export class XpPvp {
 
   async publishOnce(id) {
     let row = this.get(id);
+    if (row.test_mode) {
+      const deadline =
+        row.game === 'dice'
+          ? this.e.clock() +
+            JSON.parse(row.snapshot_json).decisionSeconds * 1000
+          : row.deadline;
+      this.db
+        .prepare(
+          `
+        UPDATE xp_pvp_matches SET notify_pending=0,animation_pending=0,animation_until=0,
+          deadline=CASE WHEN state='draw' THEN ? ELSE deadline END WHERE id=?
+      `,
+        )
+        .run(deadline, id);
+      return;
+    }
     if (!row.notify_pending) return;
     try {
       this.e.assertAvailable();
