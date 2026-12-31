@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { beforeEach, afterEach, describe, it } from 'mocha';
 import sinon from 'sinon';
-import { ModalBuilder } from 'discord.js';
+import { MessageFlags, MessageFlagsBitField, ModalBuilder } from 'discord.js';
 import { XpStore } from '../src/xp-store.js';
 import { XpEconomy } from '../src/xp-economy.js';
 import { XpError } from '../src/xp-errors.js';
@@ -117,11 +117,12 @@ describe('Personal and shared role management', () => {
     },
     ...extra,
   });
-  const messageInteraction = (customId, message, extra = {}) =>
-    interaction(customId, {
+  const messageInteraction = (customId, message, extra = {}) => {
+    message.flags ??= new MessageFlagsBitField(MessageFlags.Ephemeral);
+    return interaction(customId, {
       message,
       async deferReply() {
-        assert.fail('Message-originated interactions must not create replies');
+        assert.fail('Private panels must be updated without new replies');
       },
       async editReply(value) {
         this.response = value;
@@ -129,6 +130,7 @@ describe('Personal and shared role management', () => {
       },
       ...extra,
     });
+  };
   beforeEach(async () => {
     now = Date.UTC(2026, 11, 23);
     sequence = 0;
@@ -2183,7 +2185,7 @@ describe('Personal and shared role management', () => {
     assert.ok(body.includes(`<@${alice}>`));
   });
 
-  it('renders public owner-bound controls, modal uploads and clickable rankings', async () => {
+  it('renders private owner-bound controls, modal uploads and clickable rankings', async () => {
     const initial = interaction();
     await handlePersonalRoleInteraction(
       economy.personalRoles,
@@ -2191,7 +2193,7 @@ describe('Personal and shared role management', () => {
       { active: true },
       () => false,
     );
-    assert.equal(initial.deferValue.flags ?? 0, 0);
+    assert.equal(initial.deferValue.flags, MessageFlags.Ephemeral);
     assert.ok(
       initial.response.embeds[0].description.includes('나눔 한도: 2명'),
     );
@@ -2215,6 +2217,7 @@ describe('Personal and shared role management', () => {
       { active: true },
       () => false,
     );
+    assert.equal(ranking.deferValue.flags, MessageFlags.Ephemeral);
     assert.equal(
       ranking.response.content,
       `1번: ${XP_KO.personalRoles.unregisteredOwner} - <@&${above}>\n2번: <@${alice}> - <@&${shared}>`,
@@ -2293,7 +2296,7 @@ describe('Personal and shared role management', () => {
         value: bob,
       },
     ]);
-    assert.equal(removal.deferValue.flags ?? 0, 0);
+    assert.equal(removal.deferValue.flags, MessageFlags.Ephemeral);
     assert.equal(removal.response.components[1].components[0].disabled, true);
     assert.equal(removal.response.components[1].components[0].style, 4);
     const giving = interaction(`xppr:give:${alice}:${shared}`);
@@ -2351,11 +2354,11 @@ describe('Personal and shared role management', () => {
       embeds: [{ description: XP_KO.personalRoles.title }],
       components: [],
     };
-    const original = structuredClone(message);
     const submitted = messageInteraction(
       `xppr:give-confirm:${alice}:${shared}:0:${bob}`,
       message,
     );
+    const original = JSON.stringify(message);
     await handlePersonalRoleInteraction(
       economy.personalRoles,
       submitted,
@@ -2367,7 +2370,7 @@ describe('Personal and shared role management', () => {
     assert.equal(submitted.response.flags, 64);
     assert.equal(submitted.updated, true);
     assert.equal(submitted.deletedReply, undefined);
-    assert.deepEqual(message, original);
+    assert.equal(JSON.stringify(message), original);
     const record = JSON.parse(
       store.database
         .prepare(
@@ -2644,10 +2647,10 @@ describe('Personal and shared role management', () => {
       `이미 요청한 상태입니다.\n대상 역할: <@&${personal}>`,
     );
     assert.deepEqual(submitted.response.allowedMentions, { parse: [] });
-    assert.equal(submitted.deferValue.flags, undefined);
+    assert.equal(submitted.deferValue.flags, MessageFlags.Ephemeral);
   });
 
-  it('identifies the uploaded icon file in the public edit result without exposing its image data', async () => {
+  it('identifies the uploaded icon file in the private edit result without exposing its image data', async () => {
     const png = Buffer.concat([
       Buffer.from('89504e470d0a1a0a', 'hex'),
       Buffer.alloc(16),
@@ -2753,11 +2756,64 @@ describe('Personal and shared role management', () => {
     assert.equal(calls.length, 1);
   });
 
-  it('privately reports post-acknowledgement command failures and removes only the pending reply', async () => {
+  for (const origin of ['button', 'select', 'modal'])
+    it(`opens a private response for a legacy public ${origin} without changing the public panel`, async () => {
+      const message = {
+        id: request(),
+        flags: new MessageFlagsBitField(),
+        embeds: [{ title: XP_KO.personalRoles.title }],
+        components: [],
+      };
+      const original = JSON.stringify(message);
+      const action =
+        origin === 'modal'
+          ? 'name-submit'
+          : origin === 'select'
+            ? 'choose'
+            : 'shop';
+      const value = interaction(`xppr:${action}:${alice}:${personal}`, {
+        message,
+        isButton: () => origin === 'button',
+        isStringSelectMenu: () => origin === 'select',
+        isModalSubmit: () => origin === 'modal',
+        ...(origin === 'select' ? { values: [personal] } : {}),
+        fields: { getTextInputValue: () => '새 역할 이름' },
+        async deferUpdate() {
+          assert.fail('Legacy public panels must not be updated');
+        },
+        async followUp() {
+          assert.fail('Normal results need no additional follow-up');
+        },
+      });
+      await handlePersonalRoleInteraction(
+        economy.personalRoles,
+        value,
+        { active: true },
+        () => false,
+      );
+      assert.deepEqual(value.deferValue, {
+        flags: MessageFlags.Ephemeral,
+      });
+      assert.equal(value.updated, undefined);
+      assert.equal(
+        value.response.embeds[0].title,
+        origin === 'button'
+          ? XP_KO.personalRoles.shop
+          : XP_KO.personalRoles.title,
+      );
+      assert.ok(value.response.components.length > 0);
+      assert.equal(JSON.stringify(message), original);
+    });
+
+  it('keeps post-acknowledgement errors in the private command response without extra sends or deletion', async () => {
     discord.member = async () => {
       throw new XpError('UNAVAILABLE');
     };
-    const initial = interaction();
+    const initial = interaction(undefined, {
+      async followUp() {
+        assert.fail('A private deferred command can edit its error directly');
+      },
+    });
     await handlePersonalRoleInteraction(
       economy.personalRoles,
       initial,
@@ -2765,9 +2821,10 @@ describe('Personal and shared role management', () => {
       () => false,
     );
     assert.equal(initial.deferred, true);
-    assert.equal(initial.response.flags, 64);
+    assert.equal(initial.deferValue.flags, MessageFlags.Ephemeral);
+    assert.equal(initial.response.flags, undefined);
     assert.equal(initial.response.content, XP_KO.errors.UNAVAILABLE);
-    assert.equal(initial.deletedReply, true);
+    assert.equal(initial.deletedReply, undefined);
     assert.deepEqual(calls, []);
   });
 

@@ -100,7 +100,7 @@ timers are introduced. Register the new guild slash commands when deploying.
 
 ## Personal and shared role management
 
-`/갠역관리` posts public channel messages and requires dashboard registration, not a separate
+`/갠역관리` opens ephemeral messages and requires dashboard registration, not a separate
 eligibility role. Role `1522533166554943628` is not required. Commands, buttons
 and modal submissions check the current registration; removing it revokes
 access, including existing controls. Delegate `personalroles.manage` for the dashboard's
@@ -110,12 +110,14 @@ grant or remove roles. Empty allowed-channel settings permit every guild
 channel; an allowed parent channel also permits its threads. The dashboard uses
 multi-channel checkboxes and a nickname-based registration table with explicit
 editing. Its personal-role choices exclude the shared-role interval.
-Panels, selection lists and successful results are public, while controls remain
-bound to the registered owner. All management errors are ephemeral, including
-unregistered users and failed buttons or modal submissions. Errors do not replace
-the original public panel; failed commands remove their pending public reply.
-Native Discord input/upload modals are visible only to their invoker; their
-successful submitted results are public.
+Panels, selection lists, shop confirmations, successful results and errors are
+visible only to the invoker, while controls remain bound to the registered owner.
+Private component messages update in place. Buttons, menus and modal submissions
+from older public panels open a new ephemeral response without modifying the
+public message; previously posted messages are not retroactively hidden.
+Command errors edit the existing private reply rather than sending and deleting
+another response. Native Discord input/upload modals and their submitted results
+remain private. These flows add no Discord API calls.
 
 Owners can edit either role's name, one color or two-color gradient, and a
 PNG/JPEG/WebP icon. Icon removal is not exposed, including through older
@@ -129,7 +131,7 @@ Each opening uses interaction-scoped modal and text-field identifiers to avoid
 reusing client-side drafts. Defaults are rebuilt from the role's current state,
 not the last input; the bot does not persist edit-modal drafts. Existing open
 forms without scoped identifiers can still be submitted.
-Public edit results identify the affected role and list changed names/colors
+Private edit results identify the affected role and list changed names/colors
 with their before/after values, or the new icon filename. Unchanged inputs are
 reported explicitly; the comparison uses the current role cache, not modal drafts,
 and adds no Discord reads.

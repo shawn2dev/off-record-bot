@@ -456,7 +456,7 @@ export async function handlePersonalRoleInteraction(
     const openingModal =
       interaction.isButton?.() &&
       ['name', 'color', 'icon', 'welcome'].includes(action);
-    const updatingMessage = !command && Boolean(interaction.message);
+    const fromMessage = !command && Boolean(interaction.message);
     phase = 'authorization';
     const owner = localAccess(
       service,
@@ -489,9 +489,10 @@ export async function handlePersonalRoleInteraction(
       return;
     }
     phase = 'acknowledgement';
-    if (updatingMessage) await interaction.deferUpdate();
+    if (fromMessage && interaction.message.flags?.has?.(MessageFlags.Ephemeral))
+      await interaction.deferUpdate();
     else {
-      await interaction.deferReply();
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       deferredNewReply = true;
     }
     phase = 'authorization';
@@ -815,7 +816,7 @@ export async function handlePersonalRoleInteraction(
         controls.length ? [row(...controls)] : [],
       );
     } else fail('PERSONAL_ROLE_STALE');
-    if (updatingMessage && (shopActions.has(action) || !response.embeds.length))
+    if (fromMessage && (shopActions.has(action) || !response.embeds.length))
       response.components.push(
         row(
           button(copy.title, custom('panel', owner.userId, roleId)),
@@ -829,7 +830,7 @@ export async function handlePersonalRoleInteraction(
             : []),
         ),
       );
-    if (updatingMessage && !response.embeds.length && response.content)
+    if (fromMessage && !response.embeds.length && response.content)
       response = {
         ...response,
         content: '',
@@ -873,12 +874,18 @@ export async function handlePersonalRoleInteraction(
           : (XP_KO.errors[error.code] ?? XP_KO.commandFailure)
         : XP_KO.commandFailure,
     );
-    response.flags = MessageFlags.Ephemeral;
     try {
-      if (interaction.deferred || interaction.replied) {
-        await interaction.followUp(response);
-        if (deferredNewReply) await interaction.deleteReply();
-      } else await interaction.reply(response);
+      if (deferredNewReply) await interaction.editReply(response);
+      else if (interaction.deferred || interaction.replied)
+        await interaction.followUp({
+          ...response,
+          flags: MessageFlags.Ephemeral,
+        });
+      else
+        await interaction.reply({
+          ...response,
+          flags: MessageFlags.Ephemeral,
+        });
     } catch (replyError) {
       recordXpDiagnostic(
         service.e.store,
